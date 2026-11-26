@@ -266,3 +266,131 @@ test('applyPurchaseEdit supports WALLET payment mode and restores prior payment 
   assert.equal(tx.paymentMode, 'WALLET');
   assert.equal(tx.amount, 520000);
 });
+
+test('applySaleEdit supports WALLET payment mode and switches deposit location cleanly', () => {
+  const state = createSampleState();
+  // sale-204 originally received Rs. 396,000 via BANK_UPI (bankBalance = 1,250,000, walletBalance = 600,000).
+  // Switch sale-204 deposit to WALLET and adjust paid amount to Rs. 400,000.
+  const okRes = applySaleEdit(state, {
+    id: 'sale-204',
+    date: '2026-10-28',
+    buyerName: 'Southern Fresh Produce',
+    buyerPhone: '071-224-6677',
+    items: [
+      {
+        varietyId: 'var-mich',
+        bagsCount: 15,
+        netWeightKg: 600,
+        ratePerKg: 700, // total 420,000
+      },
+    ],
+    cashPaidTotal: 400000,
+    paymentMode: 'WALLET',
+    dueDate: '2026-10-30',
+    notes: 'Moved sale collection into Wallet',
+  });
+
+  assert.equal(okRes.success, true);
+  const next = okRes.nextState!;
+  // Bank reversed Rs. 396,000 => 1,250,000 - 396,000 = 854,000
+  assert.equal(next.bankBalance, 854000);
+  // Wallet received Rs. 400,000 => 600,000 + 400,000 = 1,000,000
+  assert.equal(next.walletBalance, 1000000);
+
+  const editedSale = next.buyerSales.find((s) => s.id === 'sale-204')!;
+  assert.equal(editedSale.paymentHistory[0].paymentMode, 'WALLET');
+  assert.equal(editedSale.paymentHistory[0].amount, 400000);
+
+  const tx = next.cashTransactions.find((t) => t.relatedEntityId === 'sale-204' && t.type === 'BUYER_CASH_SALE')!;
+  assert.equal(tx.paymentMode, 'WALLET');
+  assert.equal(tx.amount, 400000);
+
+  // Attempting to switch back from WALLET (if wallet only had 100,000 left) must fail safely
+  const lowWalletState: LedgerEditableState = {
+    ...next,
+    walletBalance: 100000,
+  };
+  const failSwitch = applySaleEdit(lowWalletState, {
+    id: 'sale-204',
+    date: '2026-10-28',
+    buyerName: 'Southern Fresh Produce',
+    buyerPhone: '071-224-6677',
+    items: [{ varietyId: 'var-mich', bagsCount: 15, netWeightKg: 600, ratePerKg: 700 }],
+    cashPaidTotal: 400000,
+    paymentMode: 'CASH',
+    dueDate: '2026-10-30',
+  });
+  assert.equal(failSwitch.success, false);
+});
+
+test('applyPurchaseEdit reconciles multi-payout farmer settlements across Drawer and Wallet accurately', () => {
+  const base = createSampleState();
+  // Simulate pur-103 (net payable 282,900) paid in 2 steps: 100,000 from CASH_DRAWER + 182,900 from WALLET
+  const state: LedgerEditableState = {
+    ...base,
+    farmerPurchases: base.farmerPurchases.map((p) =>
+      p.id === 'pur-103'
+        ? {
+            ...p,
+            netCashPaidToFarmer: 282900,
+            unpaidPayableToFarmer: 0,
+            paymentStatus: 'PAID' as const,
+          }
+        : p
+    ),
+    cashTransactions: [
+      {
+        id: 'tx-settle-wallet',
+        date: '2026-10-28',
+        time: '11:00 AM',
+        type: 'FARMER_PAYOUT',
+        category: 'Farmer Pay-Later Settlement',
+        amount: 182900,
+        description: 'Settled via Wallet',
+        paymentMode: 'WALLET',
+        relatedEntityId: 'pur-103',
+      },
+      {
+        id: 'tx-advance-drawer',
+        date: '2026-10-27',
+        time: '09:00 AM',
+        type: 'FARMER_PAYOUT',
+        category: 'Farmer Cash Purchase',
+        amount: 100000,
+        description: 'Advance via Drawer',
+        paymentMode: 'CASH_DRAWER',
+        relatedEntityId: 'pur-103',
+      },
+      ...base.cashTransactions,
+    ],
+  };
+
+  // Now edit pur-103 to 282,900 paid entirely from BANK_UPI
+  const pur103 = state.farmerPurchases.find((p) => p.id === 'pur-103')!;
+  const res = applyPurchaseEdit(state, {
+    id: 'pur-103',
+    date: pur103.date,
+    farmerName: pur103.farmerName,
+    phone: pur103.phone,
+    village: pur103.village,
+    varietyId: pur103.varietyId,
+    bagsCount: pur103.bagsCount,
+    netWeightKg: pur103.netWeightKg,
+    ratePerKg: pur103.ratePerKg,
+    unloadingLaborFee: pur103.unloadingLaborFee,
+    weighScaleFee: pur103.weighScaleFee,
+    cashPaidTotal: 282900,
+    paymentMode: 'BANK_UPI',
+  });
+
+  assert.equal(res.success, true);
+  const next = res.nextState!;
+  assert.equal(next.drawerCash, state.drawerCash + 100000);
+  assert.equal(next.walletBalance, state.walletBalance + 182900);
+  assert.equal(next.bankBalance, state.bankBalance - 282900);
+  const txs = next.cashTransactions.filter((t) => t.relatedEntityId === 'pur-103' && t.type === 'FARMER_PAYOUT');
+  assert.equal(txs.length, 1);
+  assert.equal(txs[0].paymentMode, 'BANK_UPI');
+  assert.equal(txs[0].amount, 282900);
+});
+

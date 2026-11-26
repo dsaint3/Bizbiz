@@ -37,8 +37,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 }) => {
   const {
     totalWorkingCapital,
+    totalLiquidCash,
     drawerCash,
     bankBalance,
+    walletBalance,
     inventoryValue,
     uncollectedCredits,
     creditAging,
@@ -188,24 +190,28 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <Wallet className="w-4 h-4" />
                 <span>Liquid Cash</span>
               </span>
-              <span className="font-mono">
+              <span className="font-mono tabular-nums">
                 {totalWorkingCapital > 0
-                  ? (((drawerCash + bankBalance) / totalWorkingCapital) * 100).toFixed(1)
+                  ? ((totalLiquidCash / totalWorkingCapital) * 100).toFixed(1)
                   : '0.0'}
                 %
               </span>
             </div>
-            <div className="text-lg font-bold text-white font-mono">
-              {formatCurrency(drawerCash + bankBalance)}
+            <div className="text-lg font-bold text-white font-mono tabular-nums">
+              {formatCurrency(totalLiquidCash)}
             </div>
             <div className="text-slate-400 space-y-1 pt-1 border-t border-slate-700/40">
               <div className="flex justify-between">
-                <span>Shop Cash Drawer:</span>
-                <span className="font-mono text-slate-200">{formatCurrency(drawerCash)}</span>
+                <span>Drawer:</span>
+                <span className="font-mono text-slate-200 tabular-nums">{formatCurrency(drawerCash)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Bank Account:</span>
-                <span className="font-mono text-slate-200">{formatCurrency(bankBalance)}</span>
+                <span className="font-mono text-slate-200 tabular-nums">{formatCurrency(bankBalance)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Wallet:</span>
+                <span className="font-mono text-violet-300 tabular-nums">{formatCurrency(walletBalance)}</span>
               </div>
             </div>
           </div>

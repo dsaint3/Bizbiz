@@ -165,7 +165,7 @@ interface ChiliContextType {
     ratePerKg?: number;
     cashReceivedNow: number;
     dueDate: string;
-    paymentModeForCash: 'CASH' | 'BANK_UPI';
+    paymentModeForCash: 'CASH' | 'BANK_UPI' | 'WALLET';
     notes?: string;
   }) => { success: boolean; message: string; sale?: BuyerSale };
 
@@ -177,7 +177,7 @@ interface ChiliContextType {
   recordCreditPayment: (
     saleId: string,
     amount: number,
-    paymentMode: 'CASH' | 'BANK_UPI',
+    paymentMode: 'CASH' | 'BANK_UPI' | 'WALLET',
     referenceNo?: string,
     notes?: string
   ) => { success: boolean; message: string };
@@ -1026,7 +1026,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ratePerKg?: number;
     cashReceivedNow: number;
     dueDate: string;
-    paymentModeForCash: 'CASH' | 'BANK_UPI';
+    paymentModeForCash: 'CASH' | 'BANK_UPI' | 'WALLET';
     notes?: string;
   }) => {
     // 1. Normalize items list
@@ -1229,12 +1229,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setStockLots(updatedStockLots);
     setVarieties((prev) => prev.map((v) => summarizeVarietyStockFromLots(v, updatedStockLots)));
 
-    // If cash received immediately, credit to drawer or bank
+    // If cash received immediately, credit to drawer, bank, or wallet
     if (cashNow > 0) {
       if (data.paymentModeForCash === 'CASH') {
         setDrawerCash((prev) => prev + cashNow);
-      } else {
+      } else if (data.paymentModeForCash === 'BANK_UPI') {
         setBankBalance((prev) => prev + cashNow);
+      } else {
+        setWalletBalance((prev) => prev + cashNow);
       }
 
       setCashTransactions((prev) => [
@@ -1246,7 +1248,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           category: 'Sale Cash Receipt',
           amount: cashNow,
           description: `Advance receipt from ${data.buyerName} for ${totalBags} bags (${varietyName})`,
-          paymentMode: data.paymentModeForCash === 'CASH' ? 'CASH_DRAWER' : 'BANK_UPI',
+          paymentMode:
+            data.paymentModeForCash === 'CASH'
+              ? 'CASH_DRAWER'
+              : data.paymentModeForCash === 'WALLET'
+              ? 'WALLET'
+              : 'BANK_UPI',
           relatedEntityId: newSale.id,
         },
         ...prev,
@@ -1262,7 +1269,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const recordCreditPayment = (
     saleId: string,
     amount: number,
-    paymentMode: 'CASH' | 'BANK_UPI',
+    paymentMode: 'CASH' | 'BANK_UPI' | 'WALLET',
     referenceNo?: string,
     notes?: string
   ) => {
@@ -1305,11 +1312,13 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       )
     );
 
-    // Deposit to Drawer or Bank
+    // Deposit to Drawer, Bank, or Wallet
     if (paymentMode === 'CASH') {
       setDrawerCash((prev) => prev + amount);
-    } else {
+    } else if (paymentMode === 'BANK_UPI') {
       setBankBalance((prev) => prev + amount);
+    } else {
+      setWalletBalance((prev) => prev + amount);
     }
 
     // Add Cash Transaction Log
@@ -1322,7 +1331,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         category: 'Buyer Credit Collection',
         amount,
         description: `Credit collected from ${sale.buyerName} for invoice ${sale.invoiceNo}`,
-        paymentMode: paymentMode === 'CASH' ? 'CASH_DRAWER' : 'BANK_UPI',
+        paymentMode:
+          paymentMode === 'CASH'
+            ? 'CASH_DRAWER'
+            : paymentMode === 'WALLET'
+            ? 'WALLET'
+            : 'BANK_UPI',
         relatedEntityId: sale.id,
       },
       ...prev,

@@ -25,6 +25,7 @@ export const WarehouseStockView: React.FC = () => {
     stockLots,
     shrinkageLogs,
     farmerPurchases,
+    cashTransactions,
     totalFarmerPayables,
     recordShrinkage,
     settleFarmerPayment,
@@ -416,7 +417,29 @@ export const WarehouseStockView: React.FC = () => {
                         {formatCurrency(p.totalGrossAmount)}
                       </td>
                       <td className="px-4 py-3 font-mono text-emerald-400">
-                        {formatCurrency(p.netCashPaidToFarmer)}
+                        <div>{formatCurrency(p.netCashPaidToFarmer)}</div>
+                        {p.netCashPaidToFarmer > 0 && (() => {
+                          const linkedPayouts = cashTransactions.filter(
+                            (tx) => tx.type === 'FARMER_PAYOUT' && tx.relatedEntityId === p.id
+                          );
+                          const channels = Array.from(
+                            new Set(
+                              linkedPayouts.map((tx) =>
+                                tx.paymentMode === 'WALLET'
+                                  ? 'Wallet'
+                                  : tx.paymentMode === 'BANK_UPI'
+                                  ? 'Bank'
+                                  : 'Drawer'
+                              )
+                            )
+                          );
+                          const channelLabel = channels.length > 0 ? channels.join(' · ') : 'Drawer';
+                          return (
+                            <div className="text-[10px] text-slate-400 font-sans font-normal">
+                              via {channelLabel}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-3 font-mono">
                         {hasPayable ? (
@@ -591,48 +614,81 @@ export const WarehouseStockView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Payment Account *
+                  Pay from Money Location *
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                   <button
                     type="button"
-                    onClick={() => setSettleMode('CASH_DRAWER')}
-                    className={`p-2 rounded-lg border text-left cursor-pointer ${
+                    onClick={() => {
+                      setSettleMode('CASH_DRAWER');
+                      setSettleError(null);
+                    }}
+                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                       settleMode === 'CASH_DRAWER'
-                        ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold'
-                        : 'bg-slate-800 border-slate-700 text-slate-300'
+                        ? 'bg-emerald-600 border-emerald-500 text-white font-bold shadow-sm'
+                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
                     }`}
                   >
                     <div>Drawer</div>
-                    <div className="text-[10px] text-slate-400 font-mono mt-0.5">Avail: {formatCurrency(drawerCash)}</div>
+                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${settleMode === 'CASH_DRAWER' ? 'text-emerald-100' : 'text-slate-400'}`}>
+                      {formatCurrency(drawerCash)}
+                    </div>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => setSettleMode('BANK_UPI')}
-                    className={`p-2 rounded-lg border text-left cursor-pointer ${
+                    onClick={() => {
+                      setSettleMode('BANK_UPI');
+                      setSettleError(null);
+                    }}
+                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                       settleMode === 'BANK_UPI'
-                        ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold'
-                        : 'bg-slate-800 border-slate-700 text-slate-300'
+                        ? 'bg-blue-600 border-blue-500 text-white font-bold shadow-sm'
+                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
                     }`}
                   >
                     <div>Bank Account</div>
-                    <div className="text-[10px] text-slate-400 font-mono mt-0.5">Avail: {formatCurrency(bankBalance)}</div>
+                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${settleMode === 'BANK_UPI' ? 'text-blue-100' : 'text-slate-400'}`}>
+                      {formatCurrency(bankBalance)}
+                    </div>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => setSettleMode('WALLET')}
-                    className={`p-2 rounded-lg border text-left cursor-pointer ${
+                    onClick={() => {
+                      setSettleMode('WALLET');
+                      setSettleError(null);
+                    }}
+                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                       settleMode === 'WALLET'
-                        ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold'
-                        : 'bg-slate-800 border-slate-700 text-slate-300'
+                        ? 'bg-violet-600 border-violet-500 text-white font-bold shadow-sm'
+                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
                     }`}
                   >
                     <div>Wallet</div>
-                    <div className="text-[10px] text-slate-400 font-mono mt-0.5">Avail: {formatCurrency(walletBalance)}</div>
+                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${settleMode === 'WALLET' ? 'text-violet-100' : 'text-slate-400'}`}>
+                      {formatCurrency(walletBalance)}
+                    </div>
                   </button>
                 </div>
+                {typeof settleAmount === 'number' &&
+                  settleAmount > 0 &&
+                  settleAmount >
+                    (settleMode === 'CASH_DRAWER'
+                      ? drawerCash
+                      : settleMode === 'BANK_UPI'
+                      ? bankBalance
+                      : walletBalance) && (
+                    <p className="text-[11px] text-amber-300 mt-1.5">
+                      Insufficient balance in{' '}
+                      {settleMode === 'CASH_DRAWER'
+                        ? 'Drawer'
+                        : settleMode === 'BANK_UPI'
+                        ? 'Bank Account'
+                        : 'Wallet'}{' '}
+                      for {formatCurrency(settleAmount)}. Choose another money location or reduce the amount.
+                    </p>
+                  )}
               </div>
 
               <div>

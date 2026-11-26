@@ -25,8 +25,10 @@ export const QuickGraphs: React.FC = () => {
     todayDate,
     varieties,
     totalWorkingCapital,
+    totalLiquidCash,
     drawerCash,
     bankBalance,
+    walletBalance,
     inventoryValue,
     uncollectedCredits,
     totalFarmerPayables,
@@ -117,7 +119,7 @@ export const QuickGraphs: React.FC = () => {
   const michVariety = varieties.find((v) => v.name === 'MICH') || varieties[1];
 
   // Capital Distribution
-  const totalLiquid = drawerCash + bankBalance;
+  const totalLiquid = totalLiquidCash;
   const cashShare = totalWorkingCapital > 0 ? (totalLiquid / totalWorkingCapital) * 100 : 0;
   const stockShare = totalWorkingCapital > 0 ? (inventoryValue / totalWorkingCapital) * 100 : 0;
   const creditShare = totalWorkingCapital > 0 ? (uncollectedCredits / totalWorkingCapital) * 100 : 0;
@@ -561,15 +563,30 @@ export const QuickGraphs: React.FC = () => {
             <div className="grid grid-cols-3 gap-2 pt-1 text-center font-mono">
               <div className="p-2 bg-slate-800/50 rounded border border-slate-700/40">
                 <span className="text-[10px] text-emerald-400 uppercase font-sans font-semibold block">Liquid Cash</span>
-                <span className="text-xs font-bold text-white">{formatCurrency(totalLiquid)}</span>
+                <span className="text-xs font-bold text-white tabular-nums">{formatCurrency(totalLiquid)}</span>
               </div>
               <div className="p-2 bg-slate-800/50 rounded border border-slate-700/40">
                 <span className="text-[10px] text-amber-400 uppercase font-sans font-semibold block">Chilli Stock</span>
-                <span className="text-xs font-bold text-white">{formatCurrency(inventoryValue)}</span>
+                <span className="text-xs font-bold text-white tabular-nums">{formatCurrency(inventoryValue)}</span>
               </div>
               <div className="p-2 bg-slate-800/50 rounded border border-slate-700/40">
                 <span className="text-[10px] text-blue-400 uppercase font-sans font-semibold block">Buyer Credits</span>
-                <span className="text-xs font-bold text-white">{formatCurrency(uncollectedCredits)}</span>
+                <span className="text-xs font-bold text-white tabular-nums">{formatCurrency(uncollectedCredits)}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] font-mono text-slate-400 pt-1">
+              <div className="bg-slate-950/60 border border-slate-800 rounded px-2.5 py-1.5 flex justify-between gap-1">
+                <span className="font-sans">Drawer:</span>
+                <span className="text-slate-200 tabular-nums">{formatCurrency(drawerCash)}</span>
+              </div>
+              <div className="bg-slate-950/60 border border-slate-800 rounded px-2.5 py-1.5 flex justify-between gap-1">
+                <span className="font-sans">Bank:</span>
+                <span className="text-slate-200 tabular-nums">{formatCurrency(bankBalance)}</span>
+              </div>
+              <div className="bg-slate-950/60 border border-slate-800 rounded px-2.5 py-1.5 flex justify-between gap-1">
+                <span className="font-sans">Wallet:</span>
+                <span className="text-violet-300 tabular-nums">{formatCurrency(walletBalance)}</span>
               </div>
             </div>
           </div>

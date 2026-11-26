@@ -24,7 +24,16 @@ interface BuyerCreditsViewProps {
 }
 
 export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceipt }) => {
-  const { buyerSales, recordCreditPayment, todayDate, creditAging, uncollectedCredits } = useChili();
+  const {
+    buyerSales,
+    drawerCash,
+    bankBalance,
+    walletBalance,
+    recordCreditPayment,
+    todayDate,
+    creditAging,
+    uncollectedCredits,
+  } = useChili();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<'ALL' | 'DUE_TODAY' | 'OVERDUE' | 'PAID'>('ALL');
@@ -34,7 +43,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
 
   // Payment modal state
   const [paymentAmount, setPaymentAmount] = useState<number | ''>('');
-  const [paymentMode, setPaymentMode] = useState<'CASH' | 'BANK_UPI'>('CASH');
+  const [paymentMode, setPaymentMode] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
   const [referenceNo, setReferenceNo] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
   const [paymentError, setPaymentError] = useState<string | null>(null);
@@ -431,28 +440,48 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                 <label className="block text-xs font-medium text-slate-300 mb-1">
                   Payment Destination *
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setPaymentMode('CASH')}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer text-left ${
                       paymentMode === 'CASH'
                         ? 'bg-emerald-600 border-emerald-500 text-white'
                         : 'bg-slate-800 border-slate-700 text-slate-300'
                     }`}
                   >
-                    Cash Drawer
+                    <div>Drawer</div>
+                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentMode === 'CASH' ? 'text-emerald-100' : 'text-slate-400'}`}>
+                      {formatCurrency(drawerCash)}
+                    </div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setPaymentMode('BANK_UPI')}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer text-left ${
                       paymentMode === 'BANK_UPI'
                         ? 'bg-blue-600 border-blue-500 text-white'
                         : 'bg-slate-800 border-slate-700 text-slate-300'
                     }`}
                   >
-                    Bank / Online Transfer
+                    <div>Bank Account</div>
+                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentMode === 'BANK_UPI' ? 'text-blue-100' : 'text-slate-400'}`}>
+                      {formatCurrency(bankBalance)}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMode('WALLET')}
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer text-left ${
+                      paymentMode === 'WALLET'
+                        ? 'bg-violet-600 border-violet-500 text-white'
+                        : 'bg-slate-800 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    <div>Wallet</div>
+                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentMode === 'WALLET' ? 'text-violet-100' : 'text-slate-400'}`}>
+                      {formatCurrency(walletBalance)}
+                    </div>
                   </button>
                 </div>
               </div>

@@ -58,6 +58,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
   // Payment
   const [paymentType, setPaymentType] = useState<'FULL_CASH' | 'FULL_CREDIT' | 'SPLIT'>('FULL_CASH');
   const [cashPaidNow, setCashPaidNow] = useState<number | ''>('');
+  const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
   const [dueDate, setDueDate] = useState<string>(
     new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
   );
@@ -190,7 +191,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
         items: sale.items,
         cashReceivedNow: actualCash,
         dueDate: sale.dueDate,
-        paymentModeForCash: 'CASH',
+        paymentModeForCash,
         notes: sale.notes,
       });
     }
@@ -210,7 +211,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
         items: sale.items,
         cashReceivedNow: actualCash,
         dueDate: sale.dueDate,
-        paymentModeForCash: 'CASH',
+        paymentModeForCash,
         notes: sale.notes,
       });
     }
@@ -230,7 +231,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
         items: sale.items,
         cashReceivedNow: actualCash,
         dueDate: sale.dueDate,
-        paymentModeForCash: 'CASH',
+        paymentModeForCash,
         notes: sale.notes,
       });
     }
@@ -579,15 +580,37 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
           </div>
 
           {/* Option: Also Save to Ledger */}
-          <label className="flex items-center gap-2 p-3 bg-slate-800/40 rounded-xl border border-slate-700/60 text-xs text-slate-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={saveToLedger}
-              onChange={(e) => setSaveToLedger(e.target.checked)}
-              className="rounded text-emerald-500 focus:ring-0"
-            />
-            <span>Also save this transaction into my daily sales & credit ledger</span>
-          </label>
+          <div className="bg-slate-800/40 rounded-xl border border-slate-700/60 p-3 space-y-2.5">
+            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={saveToLedger}
+                onChange={(e) => setSaveToLedger(e.target.checked)}
+                className="rounded text-emerald-500 focus:ring-0"
+              />
+              <span>Also save this transaction into my daily sales &amp; credit ledger</span>
+            </label>
+
+            {saveToLedger && actualCash > 0 && (
+              <div className="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-slate-700/60">
+                <span className="text-slate-400">Deposit cash into:</span>
+                {([
+                  { id: 'CASH', label: 'Drawer' },
+                  { id: 'BANK_UPI', label: 'Bank Account' },
+                  { id: 'WALLET', label: 'Wallet' },
+                ] as const).map((loc) => (
+                  <label key={loc.id} className="flex items-center gap-1.5 cursor-pointer text-slate-200">
+                    <input
+                      type="radio"
+                      checked={paymentModeForCash === loc.id}
+                      onChange={() => setPaymentModeForCash(loc.id)}
+                    />
+                    <span>{loc.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Sticky Action Footer */}

@@ -37,7 +37,16 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
   initialBuyerPhone = '',
   onViewFullReceipt,
 }) => {
-  const { varieties, stockLots, buyersDirectory, todayDate, addBuyerSale } = useChili();
+  const {
+    varieties,
+    stockLots,
+    buyersDirectory,
+    drawerCash,
+    bankBalance,
+    walletBalance,
+    todayDate,
+    addBuyerSale,
+  } = useChili();
 
   const [buyerName, setBuyerName] = useState(initialBuyerName);
   const [buyerPhone, setBuyerPhone] = useState(initialBuyerPhone);
@@ -55,7 +64,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
   // Payment terms
   const [paymentType, setPaymentType] = useState<'FULL_CASH' | 'SPLIT' | 'FULL_CREDIT'>('FULL_CASH');
   const [cashReceivedNow, setCashReceivedNow] = useState<number | ''>('');
-  const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI'>('CASH');
+  const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
 
   // Due Date (default: 2 days after sale)
   const defaultDueDate = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -319,6 +328,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     setLotPicks({});
     setPaymentType('FULL_CASH');
     setCashReceivedNow('');
+    setPaymentModeForCash('CASH');
     setNotes('');
     setError(null);
     setSuccessReceipt(null);
@@ -752,28 +762,48 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                       {formatCurrency(totalInvoiceAmount)}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => setPaymentModeForCash('CASH')}
-                      className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                      className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer text-left ${
                         paymentModeForCash === 'CASH'
                           ? 'bg-emerald-600 border-emerald-500 text-white'
                           : 'bg-slate-800 border-slate-700 text-slate-300'
                       }`}
                     >
-                      Physical Cash Drawer
+                      <div>Drawer</div>
+                      <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentModeForCash === 'CASH' ? 'text-emerald-100' : 'text-slate-400'}`}>
+                        {formatCurrency(drawerCash)}
+                      </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPaymentModeForCash('BANK_UPI')}
-                      className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                      className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer text-left ${
                         paymentModeForCash === 'BANK_UPI'
                           ? 'bg-emerald-600 border-emerald-500 text-white'
                           : 'bg-slate-800 border-slate-700 text-slate-300'
                       }`}
                     >
-                      Bank / Online Transfer
+                      <div>Bank Account</div>
+                      <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentModeForCash === 'BANK_UPI' ? 'text-emerald-100' : 'text-slate-400'}`}>
+                        {formatCurrency(bankBalance)}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentModeForCash('WALLET')}
+                      className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer text-left ${
+                        paymentModeForCash === 'WALLET'
+                          ? 'bg-emerald-600 border-emerald-500 text-white'
+                          : 'bg-slate-800 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      <div>Wallet</div>
+                      <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentModeForCash === 'WALLET' ? 'text-emerald-100' : 'text-slate-400'}`}>
+                        {formatCurrency(walletBalance)}
+                      </div>
                     </button>
                   </div>
                 </div>
@@ -850,12 +880,14 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                         Advance Payment Channel
                       </label>
                       <select
+                        aria-label="Advance Payment Channel"
                         value={paymentModeForCash}
-                        onChange={(e) => setPaymentModeForCash(e.target.value as 'CASH' | 'BANK_UPI')}
+                        onChange={(e) => setPaymentModeForCash(e.target.value as 'CASH' | 'BANK_UPI' | 'WALLET')}
                         className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
                       >
-                        <option value="CASH">Physical Cash Drawer</option>
-                        <option value="BANK_UPI">Bank Account Transfer</option>
+                        <option value="CASH">Drawer ({formatCurrency(drawerCash)})</option>
+                        <option value="BANK_UPI">Bank Account ({formatCurrency(bankBalance)})</option>
+                        <option value="WALLET">Wallet ({formatCurrency(walletBalance)})</option>
                       </select>
                     </div>
                   </div>

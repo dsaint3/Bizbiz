@@ -41,7 +41,7 @@ interface UnifiedRecordRow {
 }
 
 export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt }) => {
-  const { farmerPurchases, buyerSales, varieties } = useChili();
+  const { farmerPurchases, buyerSales, varieties, cashTransactions } = useChili();
 
   const [filterType, setFilterType] = useState<RecordFilterType>('ALL');
   const [varietyFilter, setVarietyFilter] = useState<string>('ALL');
@@ -53,13 +53,24 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
     const purchaseRows: UnifiedRecordRow[] = farmerPurchases.map((p) => {
       const unpaid = p.unpaidPayableToFarmer || 0;
       const totalVal = p.netCashPaidToFarmer + unpaid;
+      const linkedTx = cashTransactions.find(
+        (tx) => tx.type === 'FARMER_PAYOUT' && tx.relatedEntityId === p.id
+      );
+      const purChannel =
+        p.netCashPaidToFarmer > 0
+          ? linkedTx?.paymentMode === 'WALLET'
+            ? 'Wallet'
+            : linkedTx?.paymentMode === 'BANK_UPI'
+            ? 'Bank'
+            : 'Drawer'
+          : null;
       const statusTone: UnifiedRecordRow['statusTone'] =
         unpaid <= 0 ? 'paid' : p.netCashPaidToFarmer > 0 ? 'partial' : 'unpaid';
       const statusLabel =
         unpaid <= 0
-          ? 'Paid'
+          ? `Paid${purChannel ? ` · ${purChannel}` : ''}`
           : p.netCashPaidToFarmer > 0
-          ? `Paid ${formatCurrency(p.netCashPaidToFarmer)}`
+          ? `Paid ${formatCurrency(p.netCashPaidToFarmer)}${purChannel ? ` (${purChannel})` : ''}`
           : `Pay Later (${formatCurrency(unpaid)})`;
 
       return {
@@ -109,15 +120,35 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
           ? `${items.length} lines`
           : `Rs. ${(items[0]?.ratePerKg || s.ratePerKg).toLocaleString('en-LK')}/kg`;
 
+      const linkedSaleTx = cashTransactions.find(
+        (tx) => tx.type === 'BUYER_CASH_SALE' && tx.relatedEntityId === s.id
+      );
+      const rawPayMode =
+        s.paymentHistory && s.paymentHistory.length > 0
+          ? s.paymentHistory[0].paymentMode
+          : linkedSaleTx?.paymentMode === 'WALLET'
+          ? 'WALLET'
+          : linkedSaleTx?.paymentMode === 'BANK_UPI'
+          ? 'BANK_UPI'
+          : 'CASH';
+      const saleChannel =
+        totalPaid > 0
+          ? rawPayMode === 'WALLET'
+            ? 'Wallet'
+            : rawPayMode === 'BANK_UPI'
+            ? 'Bank'
+            : 'Drawer'
+          : null;
+
       const statusTone: UnifiedRecordRow['statusTone'] = isPaidInFull
         ? 'paid'
         : totalPaid > 0
         ? 'partial'
         : 'unpaid';
       const statusLabel = isPaidInFull
-        ? 'Settled'
+        ? `Settled${saleChannel ? ` · ${saleChannel}` : ''}`
         : totalPaid > 0
-        ? `Credit ${formatCurrency(remainingCredit)}`
+        ? `Credit ${formatCurrency(remainingCredit)}${saleChannel ? ` (${saleChannel})` : ''}`
         : `Credit ${formatCurrency(remainingCredit)}`;
 
       return {
@@ -148,7 +179,7 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
       if (dateCmp !== 0) return dateCmp;
       return b.invoiceNo.localeCompare(a.invoiceNo);
     });
-  }, [farmerPurchases, buyerSales]);
+  }, [farmerPurchases, buyerSales, cashTransactions]);
 
   const filteredRecords = useMemo(() => {
     return allRecords.filter((row) => {

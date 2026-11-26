@@ -45,7 +45,7 @@ export interface CreditPaymentRecord {
   id: string;
   date: string;
   amount: number;
-  paymentMode: 'CASH' | 'BANK_UPI';
+  paymentMode: 'CASH' | 'BANK_UPI' | 'WALLET';
   referenceNo?: string;
   notes?: string;
 }

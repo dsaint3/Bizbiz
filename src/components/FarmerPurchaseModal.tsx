@@ -237,7 +237,14 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
               </div>
 
               <div className="text-xs text-slate-400 text-center">
-                Inventory updated. {successReceipt.netCashPaidToFarmer > 0 ? 'Cash deducted from register.' : 'No cash was deducted now.'}
+                Inventory updated.{' '}
+                {successReceipt.netCashPaidToFarmer > 0
+                  ? paymentModeForCash === 'CASH'
+                    ? 'Paid from Drawer.'
+                    : paymentModeForCash === 'BANK_UPI'
+                    ? 'Paid from Bank Account.'
+                    : 'Paid from Wallet.'
+                  : 'No cash was deducted now.'}
               </div>
 
               <button
@@ -493,50 +500,50 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                   </div>
                 )}
 
-                {/* Account selector if paying cash now */}
-                {actualCashPaid > 0 && (
+                {/* Account selector whenever paying now (Full Cash or Split Advance) */}
+                {paymentType !== 'PAY_LATER' && (
                   <div className="space-y-1.5 pt-1 text-xs">
-                    <span className="block text-slate-400 font-medium">Pay from Money Location:</span>
+                    <span className="block text-slate-300 font-semibold">Pay from Money Location:</span>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <button
                         type="button"
                         onClick={() => setPaymentModeForCash('CASH')}
-                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                           paymentModeForCash === 'CASH'
-                            ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold ring-1 ring-emerald-500'
+                            ? 'bg-emerald-600 border-emerald-500 text-white font-bold shadow-sm'
                             : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
                         }`}
                       >
                         <div>Drawer</div>
-                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                        <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentModeForCash === 'CASH' ? 'text-emerald-100' : 'text-slate-400'}`}>
                           {formatCurrency(drawerCash)}
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => setPaymentModeForCash('BANK_UPI')}
-                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                           paymentModeForCash === 'BANK_UPI'
-                            ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold ring-1 ring-emerald-500'
+                            ? 'bg-blue-600 border-blue-500 text-white font-bold shadow-sm'
                             : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
                         }`}
                       >
                         <div>Bank Account</div>
-                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                        <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentModeForCash === 'BANK_UPI' ? 'text-blue-100' : 'text-slate-400'}`}>
                           {formatCurrency(bankBalance)}
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => setPaymentModeForCash('WALLET')}
-                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                           paymentModeForCash === 'WALLET'
-                            ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold ring-1 ring-emerald-500'
+                            ? 'bg-violet-600 border-violet-500 text-white font-bold shadow-sm'
                             : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
                         }`}
                       >
                         <div>Wallet</div>
-                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                        <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentModeForCash === 'WALLET' ? 'text-violet-100' : 'text-slate-400'}`}>
                           {formatCurrency(walletBalance)}
                         </div>
                       </button>

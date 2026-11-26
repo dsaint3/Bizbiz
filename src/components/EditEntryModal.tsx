@@ -57,7 +57,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
   const [saleLines, setSaleLines] = useState<EditableSaleLine[]>([]);
   const [salePayType, setSalePayType] = useState<'FULL_CASH' | 'FULL_CREDIT' | 'SPLIT'>('FULL_CASH');
   const [saleCashPaid, setSaleCashPaid] = useState<number | ''>('');
-  const [salePayMode, setSalePayMode] = useState<'CASH' | 'BANK_UPI'>('CASH');
+  const [salePayMode, setSalePayMode] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
   const [saleDueDate, setSaleDueDate] = useState('');
 
   useEffect(() => {
@@ -140,9 +140,20 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         setSalePayType('SPLIT');
       }
       setSaleCashPaid(totalPaid);
+      const linkedSaleTx = cashTransactions.find(
+        (tx) => tx.type === 'BUYER_CASH_SALE' && tx.relatedEntityId === s.id
+      );
       const firstMode =
-        s.paymentHistory && s.paymentHistory.length > 0 ? s.paymentHistory[0].paymentMode : 'CASH';
-      setSalePayMode(firstMode === 'BANK_UPI' ? 'BANK_UPI' : 'CASH');
+        s.paymentHistory && s.paymentHistory.length > 0
+          ? s.paymentHistory[0].paymentMode
+          : linkedSaleTx?.paymentMode === 'WALLET'
+          ? 'WALLET'
+          : linkedSaleTx?.paymentMode === 'BANK_UPI'
+          ? 'BANK_UPI'
+          : 'CASH';
+      setSalePayMode(
+        firstMode === 'WALLET' ? 'WALLET' : firstMode === 'BANK_UPI' ? 'BANK_UPI' : 'CASH'
+      );
       setSaleDueDate(s.dueDate || s.date);
       setNotes(s.notes || '');
     }
@@ -574,7 +585,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </div>
                 )}
 
-                {pActualPaid > 0 && (
+                {purchasePayType !== 'PAY_LATER' && (
                   <div className="flex flex-wrap items-center gap-4 text-xs pt-1">
                     <span className="text-slate-400">Paid from:</span>
                     <label className="flex items-center gap-1.5 cursor-pointer">
@@ -922,7 +933,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </div>
                 )}
 
-                {sActualPaid > 0 && (
+                {salePayType !== 'FULL_CREDIT' && (
                   <div className="flex flex-wrap items-center gap-4 text-xs pt-1">
                     <span className="text-slate-400">Deposited to:</span>
                     <label className="flex items-center gap-1.5 cursor-pointer">
@@ -931,7 +942,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                         checked={salePayMode === 'CASH'}
                         onChange={() => setSalePayMode('CASH')}
                       />
-                      <span>Shop Cash Drawer</span>
+                      <span>Drawer</span>
                     </label>
                     <label className="flex items-center gap-1.5 cursor-pointer">
                       <input
@@ -940,6 +951,14 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                         onChange={() => setSalePayMode('BANK_UPI')}
                       />
                       <span>Bank Account</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        checked={salePayMode === 'WALLET'}
+                        onChange={() => setSalePayMode('WALLET')}
+                      />
+                      <span>Wallet</span>
                     </label>
                   </div>
                 )}
