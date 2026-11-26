@@ -6,6 +6,9 @@ import {
   readSnapshotFromLocalStorage,
   writeSnapshotToLocalStorage,
   clearLocalStorageLedger,
+  createEmptyLedgerSnapshot,
+  isLedgerWiped,
+  setLedgerWipedFlag,
   PersistedLedgerSnapshot,
   StorageLike,
   LEGACY_STORAGE_PREFIX,
@@ -134,4 +137,45 @@ test('parseBackupJson validates exported JSON backup files and rejects invalid f
   assert.equal(parseBackupJson(JSON.stringify({ drawerCash: 100 })).success, false);
   assert.equal(buildBackupFilename('2026-10-28'), 'chilli_ledger_backup_2026-10-28.json');
 });
+
+test('createEmptyLedgerSnapshot zeroes all stock and balances while preserving variety definitions', () => {
+  const empty = createEmptyLedgerSnapshot([
+    {
+      id: 'var-wanni',
+      name: 'Wanni',
+      localName: 'Wanni Green Chilli',
+      grade: 'Grade A (Fresh Green)',
+      bagsInStock: 110,
+      netKgInStock: 4400,
+      avgCostPerKg: 480.68,
+      benchmarkMarketRate: 580,
+      description: 'Fresh',
+    },
+  ]);
+
+  assert.equal(empty.varieties.length, 1);
+  assert.equal(empty.varieties[0].bagsInStock, 0);
+  assert.equal(empty.varieties[0].netKgInStock, 0);
+  assert.equal(empty.varieties[0].avgCostPerKg, 0);
+  assert.equal(empty.stockLots.length, 0);
+  assert.equal(empty.buyerSales.length, 0);
+  assert.equal(empty.farmerPurchases.length, 0);
+  assert.equal(empty.cashTransactions.length, 0);
+  assert.equal(empty.drawerCash, 0);
+  assert.equal(empty.bankBalance, 0);
+});
+
+test('isLedgerWiped and setLedgerWipedFlag track device wipe state and reset when new data is written', () => {
+  const mem = createMemoryStorage();
+  assert.equal(isLedgerWiped(mem), false);
+
+  setLedgerWipedFlag(true, mem);
+  assert.equal(isLedgerWiped(mem), true);
+
+  // Writing a new snapshot after wipe automatically clears the wiped flag
+  const snap = makeSnapshot({ updatedAt: 9000, drawerCash: 10000 });
+  assert.equal(writeSnapshotToLocalStorage(snap, mem), true);
+  assert.equal(isLedgerWiped(mem), false);
+});
+
 

@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
+  Trash2,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useChili } from '../context/ChiliContext';
@@ -32,6 +33,8 @@ interface NavbarProps {
   onOpenBuyerModal: () => void;
   onOpenReceiptMaker: () => void;
   onOpenBackupModal: () => void;
+  onOpenResetModal: () => void;
+  resetCompletedCount?: number;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -41,6 +44,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenBuyerModal,
   onOpenReceiptMaker,
   onOpenBackupModal,
+  onOpenResetModal,
+  resetCompletedCount = 0,
 }) => {
   const { exportDataJson, importDataJson, stockLots, buyerSales, farmerPurchases } = useChili();
   const [isBackupMenuOpen, setIsBackupMenuOpen] = useState(false);
@@ -64,6 +69,15 @@ export const Navbar: React.FC<NavbarProps> = ({
     const timer = window.setTimeout(() => setHeaderToast(null), 5000);
     return () => window.clearTimeout(timer);
   }, [headerToast]);
+
+  useEffect(() => {
+    if (resetCompletedCount > 0) {
+      setHeaderToast({
+        type: 'success',
+        text: 'All saved ledger records on this device have been permanently erased.',
+      });
+    }
+  }, [resetCompletedCount]);
 
   const handleHeaderExportBackup = () => {
     const filename = buildBackupFilename();
@@ -303,8 +317,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                     }}
                     className="w-full py-1.5 px-3 text-[11px] font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-colors text-center cursor-pointer"
                   >
-                    View Storage Summary &amp; Copy JSON
+                    View Storage Summary &amp; Settings
                   </button>
+
+                  <div className="pt-2 border-t border-slate-800">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsBackupMenuOpen(false);
+                        onOpenResetModal();
+                      }}
+                      className="w-full py-2 px-3 bg-rose-950/50 hover:bg-rose-900/70 text-rose-200 border border-rose-800/60 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                      <span>Reset Data</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

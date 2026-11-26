@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from 'react';
-import { ChiliProvider } from './context/ChiliContext';
+import { ChiliProvider, useChili } from './context/ChiliContext';
 import { BuyerSale } from './types';
 import { Navbar, ActiveTab } from './components/Navbar';
 import { CapitalShield } from './components/CapitalShield';
@@ -21,13 +21,17 @@ import { ReceiptModal } from './components/ReceiptModal';
 import { CustomReceiptModal } from './components/CustomReceiptModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
+import { SafeResetModal } from './components/SafeResetModal';
 
 function MainApp() {
+  const { wipeAllLedgerData } = useChili();
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [isFarmerModalOpen, setIsFarmerModalOpen] = useState(false);
   const [isBuyerModalOpen, setIsBuyerModalOpen] = useState(false);
   const [isCustomReceiptOpen, setIsCustomReceiptOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [resetCompletedCount, setResetCompletedCount] = useState(0);
   const [receiptSale, setReceiptSale] = useState<BuyerSale | null>(null);
   const [selectedBuyerForSale, setSelectedBuyerForSale] = useState<{ name: string; phone: string } | null>(null);
 
@@ -39,6 +43,11 @@ function MainApp() {
   const handleCloseBuyerModal = () => {
     setIsBuyerModalOpen(false);
     setSelectedBuyerForSale(null);
+  };
+
+  const handleConfirmWipe = async () => {
+    await wipeAllLedgerData();
+    setResetCompletedCount((c) => c + 1);
   };
 
   return (
@@ -54,6 +63,8 @@ function MainApp() {
         }}
         onOpenReceiptMaker={() => setIsCustomReceiptOpen(true)}
         onOpenBackupModal={() => setIsBackupModalOpen(true)}
+        onOpenResetModal={() => setIsResetModalOpen(true)}
+        resetCompletedCount={resetCompletedCount}
       />
 
       {/* Main Content Workspace */}
@@ -95,7 +106,12 @@ function MainApp() {
 
         {activeTab === 'register' && <CashRegisterView />}
 
-        {activeTab === 'analytics' && <AnalyticsView />}
+        {activeTab === 'analytics' && (
+          <AnalyticsView
+            onOpenResetModal={() => setIsResetModalOpen(true)}
+            resetCompletedCount={resetCompletedCount}
+          />
+        )}
       </main>
 
       {/* Global Quick Action Modals */}
@@ -127,6 +143,14 @@ function MainApp() {
       <BackupRestoreModal
         isOpen={isBackupModalOpen}
         onClose={() => setIsBackupModalOpen(false)}
+        onOpenResetModal={() => setIsResetModalOpen(true)}
+        resetCompletedCount={resetCompletedCount}
+      />
+
+      <SafeResetModal
+        isOpen={isResetModalOpen}
+        onClose={() => setIsResetModalOpen(false)}
+        onConfirmReset={handleConfirmWipe}
       />
 
       <OfflineIndicator />

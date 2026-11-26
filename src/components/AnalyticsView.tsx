@@ -15,9 +15,7 @@ import {
   ShieldCheck,
   Download,
   Upload,
-  RefreshCw,
   FileSpreadsheet,
-  AlertTriangle,
   TrendingUp,
   Warehouse,
   Users,
@@ -25,9 +23,18 @@ import {
   Check,
   FileText,
   Scale,
+  Trash2,
 } from 'lucide-react';
 
-export const AnalyticsView: React.FC = () => {
+interface AnalyticsViewProps {
+  onOpenResetModal: () => void;
+  resetCompletedCount?: number;
+}
+
+export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
+  onOpenResetModal,
+  resetCompletedCount = 0,
+}) => {
   const {
     totalWorkingCapital,
     drawerCash,
@@ -44,7 +51,6 @@ export const AnalyticsView: React.FC = () => {
     varieties,
     exportDataJson,
     importDataJson,
-    resetToDemoData,
   } = useChili();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -52,7 +58,12 @@ export const AnalyticsView: React.FC = () => {
   const [showImport, setShowImport] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [copiedBackup, setCopiedBackup] = useState(false);
-  const [confirmingReset, setConfirmingReset] = useState(false);
+
+  React.useEffect(() => {
+    if (resetCompletedCount > 0) {
+      setImportStatus('All saved ledger records on this device have been permanently erased.');
+    }
+  }, [resetCompletedCount]);
 
   // Cumulative numbers
   const totalPurchasedKg = farmerPurchases.reduce((acc, p) => acc + p.netWeightKg, 0);
@@ -177,7 +188,12 @@ export const AnalyticsView: React.FC = () => {
                 <Wallet className="w-4 h-4" />
                 <span>Liquid Cash</span>
               </span>
-              <span className="font-mono">{(( (drawerCash + bankBalance) / totalWorkingCapital) * 100).toFixed(1)}%</span>
+              <span className="font-mono">
+                {totalWorkingCapital > 0
+                  ? (((drawerCash + bankBalance) / totalWorkingCapital) * 100).toFixed(1)
+                  : '0.0'}
+                %
+              </span>
             </div>
             <div className="text-lg font-bold text-white font-mono">
               {formatCurrency(drawerCash + bankBalance)}
@@ -200,7 +216,12 @@ export const AnalyticsView: React.FC = () => {
                 <Warehouse className="w-4 h-4" />
                 <span>Chili Stock</span>
               </span>
-              <span className="font-mono">{((inventoryValue / totalWorkingCapital) * 100).toFixed(1)}%</span>
+              <span className="font-mono">
+                {totalWorkingCapital > 0
+                  ? ((inventoryValue / totalWorkingCapital) * 100).toFixed(1)
+                  : '0.0'}
+                %
+              </span>
             </div>
             <div className="text-lg font-bold text-white font-mono">
               {formatCurrency(inventoryValue)}
@@ -221,7 +242,12 @@ export const AnalyticsView: React.FC = () => {
                 <Users className="w-4 h-4" />
                 <span>Buyer Receivables</span>
               </span>
-              <span className="font-mono">{((uncollectedCredits / totalWorkingCapital) * 100).toFixed(1)}%</span>
+              <span className="font-mono">
+                {totalWorkingCapital > 0
+                  ? ((uncollectedCredits / totalWorkingCapital) * 100).toFixed(1)
+                  : '0.0'}
+                %
+              </span>
             </div>
             <div className="text-lg font-bold text-white font-mono">
               {formatCurrency(uncollectedCredits)}
@@ -446,37 +472,14 @@ export const AnalyticsView: React.FC = () => {
             <span>Paste JSON Manually</span>
           </button>
 
-          {confirmingReset ? (
-            <div className="flex items-center gap-2 ml-auto">
-              <button
-                type="button"
-                onClick={() => {
-                  resetToDemoData();
-                  setConfirmingReset(false);
-                  setImportStatus('Ledger reset back to demo starting data.');
-                }}
-                className="px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold cursor-pointer"
-              >
-                Confirm Reset
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmingReset(false)}
-                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmingReset(true)}
-              className="px-4 py-2.5 bg-slate-800 hover:bg-rose-950/60 text-slate-400 hover:text-rose-300 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer border border-slate-700 ml-auto"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>Reset Demo Data</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenResetModal}
+            className="px-4 py-2.5 bg-rose-950/50 hover:bg-rose-900/70 text-rose-200 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer border border-rose-700/70 ml-auto"
+          >
+            <Trash2 className="w-4 h-4 text-rose-400" />
+            <span>Reset Data</span>
+          </button>
         </div>
 
         {showImport && (

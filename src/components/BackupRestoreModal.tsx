@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { buildBackupFilename } from '../utils/ledgerStorage';
 import {
@@ -11,14 +11,22 @@ import {
   FileJson,
   Copy,
   Check,
+  Trash2,
 } from 'lucide-react';
 
 interface BackupRestoreModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onOpenResetModal: () => void;
+  resetCompletedCount?: number;
 }
 
-export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, onClose }) => {
+export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
+  isOpen,
+  onClose,
+  onOpenResetModal,
+  resetCompletedCount = 0,
+}) => {
   const {
     stockLots,
     buyerSales,
@@ -32,6 +40,15 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (resetCompletedCount > 0) {
+      setStatus({
+        type: 'success',
+        text: 'All saved ledger records on this device have been permanently erased.',
+      });
+    }
+  }, [resetCompletedCount]);
 
   if (!isOpen) return null;
 
@@ -95,16 +112,16 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, 
               <FileJson className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-white">Backup &amp; Restore Ledger (JSON)</h2>
+              <h2 className="text-base sm:text-lg font-bold text-white">Settings, Backup &amp; Restore</h2>
               <p className="text-xs text-slate-400">
-                Export your entire offline ledger to a .json file or restore from a saved backup.
+                Export your offline ledger to JSON, restore a saved backup, or erase device storage.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close backup modal"
+            aria-label="Close backup and settings modal"
             className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -210,6 +227,24 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, 
             >
               <Upload className="w-4 h-4 text-amber-400" />
               <span>Import Backup (JSON)</span>
+            </button>
+          </div>
+
+          {/* Reset Storage Section */}
+          <div className="bg-rose-950/20 border border-rose-900/50 rounded-xl p-4 space-y-2.5">
+            <div>
+              <h3 className="text-sm font-bold text-rose-200">3. Reset Saved Device Data</h3>
+              <p className="text-xs text-rose-200/75 mt-0.5">
+                Permanently erase all saved ledger records on this device and wipe local storage. Requires typing <span className="font-mono font-bold text-rose-300">RESET</span> to confirm.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenResetModal}
+              className="w-full py-2.5 px-4 bg-rose-950/60 hover:bg-rose-900/70 text-rose-200 border border-rose-700/70 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4 text-rose-400" />
+              <span>Reset Data</span>
             </button>
           </div>
         </div>

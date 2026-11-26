@@ -12,6 +12,7 @@ import {
 
 export const LEGACY_STORAGE_PREFIX = 'chilli_ledger_data_v6';
 export const UNIFIED_STORAGE_KEY = 'chilli_ledger_snapshot_v6';
+export const WIPED_STORAGE_FLAG_KEY = 'chilli_ledger_wiped_v6';
 export const LEDGER_SCHEMA_VERSION = 6;
 
 export const IDB_DB_NAME = 'ChilliLedgerDB';
@@ -54,6 +55,29 @@ const LEGACY_KEYS = [
   'eod',
   'buyerContacts',
 ] as const;
+
+export function createEmptyLedgerSnapshot(
+  baseVarieties: ChiliVariety[]
+): Omit<PersistedLedgerSnapshot, 'version' | 'updatedAt'> {
+  return {
+    varieties: baseVarieties.map((v) => ({
+      ...v,
+      bagsInStock: 0,
+      netKgInStock: 0,
+      avgCostPerKg: 0,
+    })),
+    stockLots: [],
+    manualDailyProfits: {},
+    drawerCash: 0,
+    bankBalance: 0,
+    farmerPurchases: [],
+    buyerSales: [],
+    cashTransactions: [],
+    shrinkageLogs: [],
+    eodHistory: [],
+    buyerContacts: [],
+  };
+}
 
 export function isValidLedgerSnapshot(data: unknown): data is PersistedLedgerSnapshot {
   if (!data || typeof data !== 'object') return false;
@@ -110,6 +134,31 @@ function getBrowserStorage(): StorageLike | null {
     return null;
   }
   return null;
+}
+
+export function isLedgerWiped(storage: StorageLike | null = getBrowserStorage()): boolean {
+  if (!storage) return false;
+  try {
+    return storage.getItem(WIPED_STORAGE_FLAG_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setLedgerWipedFlag(
+  wiped: boolean,
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  if (!storage) return;
+  try {
+    if (wiped) {
+      storage.setItem(WIPED_STORAGE_FLAG_KEY, '1');
+    } else {
+      storage.removeItem(WIPED_STORAGE_FLAG_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 /**
@@ -178,6 +227,7 @@ export function writeSnapshotToLocalStorage(
 ): boolean {
   if (!storage) return false;
   try {
+    storage.removeItem(WIPED_STORAGE_FLAG_KEY);
     storage.setItem(UNIFIED_STORAGE_KEY, JSON.stringify(snapshot));
     // Keep per-collection keys mirrored for backwards compatibility
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_varieties`, JSON.stringify(snapshot.varieties));

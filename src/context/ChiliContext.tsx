@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from 'react';
 import {
   ChiliVariety,
   FarmerPurchase,
@@ -47,6 +47,9 @@ import {
   selectNewerSnapshot,
   requestPersistentStorage,
   parseBackupJson,
+  createEmptyLedgerSnapshot,
+  isLedgerWiped,
+  setLedgerWipedFlag,
 } from '../utils/ledgerStorage';
 
 interface ChiliContextType {
@@ -186,6 +189,7 @@ interface ChiliContextType {
   ) => EodReconciliation;
 
   resetToDemoData: () => void;
+  wipeAllLedgerData: () => Promise<void>;
   exportDataJson: () => string;
   importDataJson: (json: string) => { success: boolean; message: string };
 }
@@ -218,42 +222,65 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [defaultLedger]
   );
 
-  const [varieties, setVarieties] = useState<ChiliVariety[]>(
-    () => initialLocalSnap?.varieties ?? INITIAL_VARIETIES
-  );
-  const [stockLots, setStockLots] = useState<StockLot[]>(
-    () => initialLocalSnap?.stockLots ?? INITIAL_STOCK_LOTS
-  );
-  const [manualDailyProfits, setManualDailyProfits] = useState<Record<string, ManualDailyProfitEntry>>(
-    () => initialLocalSnap?.manualDailyProfits ?? {}
-  );
-  const [drawerCash, setDrawerCash] = useState<number>(
-    () => initialLocalSnap?.drawerCash ?? INITIAL_DRAWER_CASH
-  );
-  const [bankBalance, setBankBalance] = useState<number>(
-    () => initialLocalSnap?.bankBalance ?? 1250000
-  );
-  const [farmerPurchases, setFarmerPurchases] = useState<FarmerPurchase[]>(
-    () => initialLocalSnap?.farmerPurchases ?? INITIAL_PURCHASES
-  );
-  const [buyerSales, setBuyerSales] = useState<BuyerSale[]>(
-    () => initialLocalSnap?.buyerSales ?? INITIAL_SALES
-  );
-  const [cashTransactions, setCashTransactions] = useState<CashTransaction[]>(
-    () => initialLocalSnap?.cashTransactions ?? INITIAL_TRANSACTIONS
-  );
-  const [shrinkageLogs, setShrinkageLogs] = useState<ShrinkageLog[]>(
-    () => initialLocalSnap?.shrinkageLogs ?? INITIAL_SHRINKAGE
-  );
-  const [eodHistory, setEodHistory] = useState<EodReconciliation[]>(
-    () => initialLocalSnap?.eodHistory ?? []
-  );
-  const [buyerContacts, setBuyerContacts] = useState<BuyerContact[]>(
-    () => initialLocalSnap?.buyerContacts ?? INITIAL_BUYER_CONTACTS
+  // If the user explicitly wiped storage on this device and hasn't added new records yet, start empty
+  const initiallyWiped = useMemo(
+    () => !initialLocalSnap && isLedgerWiped(),
+    [initialLocalSnap]
   );
 
-  // Guard flag: never overwrite IndexedDB until initial IDB hydration finishes
+  const initialSeedOrEmpty = useMemo(() => {
+    if (initialLocalSnap) return initialLocalSnap;
+    if (initiallyWiped) return createEmptyLedgerSnapshot(INITIAL_VARIETIES);
+    return defaultLedger;
+  }, [initialLocalSnap, initiallyWiped, defaultLedger]);
+
+  const [varieties, setVarieties] = useState<ChiliVariety[]>(
+    () => initialSeedOrEmpty.varieties
+  );
+  const [stockLots, setStockLots] = useState<StockLot[]>(
+    () => initialSeedOrEmpty.stockLots
+  );
+  const [manualDailyProfits, setManualDailyProfits] = useState<Record<string, ManualDailyProfitEntry>>(
+    () => initialSeedOrEmpty.manualDailyProfits
+  );
+  const [drawerCash, setDrawerCash] = useState<number>(
+    () => initialSeedOrEmpty.drawerCash
+  );
+  const [bankBalance, setBankBalance] = useState<number>(
+    () => initialSeedOrEmpty.bankBalance
+  );
+  const [farmerPurchases, setFarmerPurchases] = useState<FarmerPurchase[]>(
+    () => initialSeedOrEmpty.farmerPurchases
+  );
+  const [buyerSales, setBuyerSales] = useState<BuyerSale[]>(
+    () => initialSeedOrEmpty.buyerSales
+  );
+  const [cashTransactions, setCashTransactions] = useState<CashTransaction[]>(
+    () => initialSeedOrEmpty.cashTransactions
+  );
+  const [shrinkageLogs, setShrinkageLogs] = useState<ShrinkageLog[]>(
+    () => initialSeedOrEmpty.shrinkageLogs
+  );
+  const [eodHistory, setEodHistory] = useState<EodReconciliation[]>(
+    () => initialSeedOrEmpty.eodHistory
+  );
+  const [buyerContacts, setBuyerContacts] = useState<BuyerContact[]>(
+    () => initialSeedOrEmpty.buyerContacts
+  );
+
+  // Guard flags: never overwrite IndexedDB until initial IDB hydration finishes,
+  // never overwrite live user mutations during async hydration, and never re-write while wiped.
   const [isStorageHydrated, setIsStorageHydrated] = useState(false);
+  const hasUserMutatedRef = useRef(false);
+  const isWipedRef = useRef(initiallyWiped);
+
+  const markActiveLedger = () => {
+    hasUserMutatedRef.current = true;
+    if (isWipedRef.current) {
+      isWipedRef.current = false;
+      setLedgerWipedFlag(false);
+    }
+  };
 
   // Hydrate from IndexedDB on mount (recovers full ledger if IDB is newer or localStorage was cleared)
   useEffect(() => {
@@ -262,7 +289,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const hydrate = async () => {
       void requestPersistentStorage();
       const idbSnap = await readSnapshotFromIndexedDB();
-      if (cancelled) return;
+      if (cancelled || hasUserMutatedRef.current || isWipedRef.current) {
+        if (!cancelled) setIsStorageHydrated(true);
+        return;
+      }
 
       const { source, snapshot } = selectNewerSnapshot(initialLocalSnap, idbSnap);
       if (source === 'idb' && snapshot) {
@@ -291,7 +321,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Automatically persist every stock batch, sale, purchase, cash & ledger update to BOTH localStorage and IndexedDB
   useEffect(() => {
-    if (!isStorageHydrated) return;
+    if (!isStorageHydrated || isWipedRef.current) return;
 
     const snapshot: PersistedLedgerSnapshot = {
       version: LEDGER_SCHEMA_VERSION,
@@ -589,6 +619,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     notes?: string;
   }) => {
     if (!data.name.trim()) return { success: false, message: 'Buyer name is required' };
+    markActiveLedger();
     const newContact: BuyerContact = {
       id: `buy-${Date.now()}`,
       name: data.name.trim(),
@@ -737,6 +768,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setCashTransactions((prev) => [newTx, ...prev]);
     }
 
+    markActiveLedger();
     // Append purchase history
     setFarmerPurchases((prev) => [newPurchase, ...prev]);
 
@@ -766,6 +798,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { success: false, message: `Insufficient bank balance! Available: Rs. ${bankBalance.toLocaleString('en-LK')}` };
     }
 
+    markActiveLedger();
     // Deduct cash from register / bank
     if (paymentMode === 'CASH_DRAWER') {
       setDrawerCash((prev) => Math.max(0, prev - amount));
@@ -1029,6 +1062,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       notes: data.notes,
     };
 
+    markActiveLedger();
     // Deduct stock from exact lots and sync variety summary totals + remaining weighted cost
     const updatedStockLots = deductFromStockLots(stockLots, allLotDeductions);
     setStockLots(updatedStockLots);
@@ -1097,6 +1131,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const newTotalPaid = totalPaidSoFar + amount;
     const newStatus: BuyerSale['status'] = newTotalPaid >= sale.creditAmount ? 'PAID' : 'PARTIAL';
 
+    markActiveLedger();
     setBuyerSales((prev) =>
       prev.map((s) =>
         s.id === saleId
@@ -1160,6 +1195,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       notes,
     };
 
+    markActiveLedger();
     const shrinkageAllocs = allocateFifoFromStockLots(stockLots, variety.id, lostKg, 0);
     const updatedLots = deductFromStockLots(
       stockLots,
@@ -1186,6 +1222,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     mode: 'CASH_DRAWER' | 'BANK_UPI' = 'CASH_DRAWER'
   ) => {
     if (amount <= 0) return;
+    markActiveLedger();
     if (mode === 'CASH_DRAWER') {
       setDrawerCash((prev) => Math.max(0, prev - amount));
     } else {
@@ -1214,6 +1251,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     description: string
   ) => {
     if (amount <= 0) return;
+    markActiveLedger();
     if (mode === 'CASH_DRAWER') {
       setDrawerCash((prev) => prev + amount);
     } else {
@@ -1269,11 +1307,13 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       notes,
     };
 
+    markActiveLedger();
     setEodHistory((prev) => [record, ...prev]);
     return record;
   };
 
   const saveManualDailyProfit = (entry: ManualDailyProfitEntry) => {
+    markActiveLedger();
     setManualDailyProfits((prev) => ({
       ...prev,
       [entry.date]: entry,
@@ -1281,6 +1321,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const clearManualDailyProfit = (date: string) => {
+    markActiveLedger();
     setManualDailyProfits((prev) => {
       const next = { ...prev };
       delete next[date];
@@ -1289,6 +1330,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const resetToDemoData = () => {
+    markActiveLedger();
     setVarieties(INITIAL_VARIETIES);
     setStockLots(INITIAL_STOCK_LOTS);
     setManualDailyProfits({});
@@ -1300,8 +1342,27 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setShrinkageLogs(INITIAL_SHRINKAGE);
     setEodHistory([]);
     setBuyerContacts(INITIAL_BUYER_CONTACTS);
+  };
+
+  const wipeAllLedgerData = async () => {
+    hasUserMutatedRef.current = true;
+    isWipedRef.current = true;
     clearLocalStorageLedger();
-    void clearIndexedDBLedger();
+    setLedgerWipedFlag(true);
+    await clearIndexedDBLedger();
+
+    const empty = createEmptyLedgerSnapshot(INITIAL_VARIETIES);
+    setVarieties(empty.varieties);
+    setStockLots(empty.stockLots);
+    setManualDailyProfits(empty.manualDailyProfits);
+    setDrawerCash(empty.drawerCash);
+    setBankBalance(empty.bankBalance);
+    setFarmerPurchases(empty.farmerPurchases);
+    setBuyerSales(empty.buyerSales);
+    setCashTransactions(empty.cashTransactions);
+    setShrinkageLogs(empty.shrinkageLogs);
+    setEodHistory(empty.eodHistory);
+    setBuyerContacts(empty.buyerContacts);
   };
 
   const exportDataJson = () => {
@@ -1337,6 +1398,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!parsed.success || !parsed.data) {
       return { success: false, message: parsed.message };
     }
+    markActiveLedger();
     const data = parsed.data;
     setVarieties(data.varieties);
     if (Array.isArray(data.stockLots)) setStockLots(data.stockLots);
@@ -1394,6 +1456,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         recordCapitalInjection,
         saveEodReconciliation,
         resetToDemoData,
+        wipeAllLedgerData,
         exportDataJson,
         importDataJson,
       }}
