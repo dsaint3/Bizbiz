@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useChili } from '../context/ChiliContext';
-import { formatCurrency, calculateNetWeight, formatWeight } from '../utils/tradingMath';
-import { X, Scale, AlertCircle, CheckCircle2, Calendar, Banknote, Clock } from 'lucide-react';
+import { formatCurrency, formatWeight } from '../utils/tradingMath';
+import { X, Scale, AlertCircle, CheckCircle2, Banknote, Clock } from 'lucide-react';
 
 interface FarmerPurchaseModalProps {
   isOpen: boolean;
@@ -17,7 +17,6 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
   const [varietyId, setVarietyId] = useState(varieties[0]?.id || '');
   const [bagsCount, setBagsCount] = useState<number | ''>('');
   const [grossWeightKg, setGrossWeightKg] = useState<number | ''>('');
-  const [tarePerBagKg, setTarePerBagKg] = useState<number>(1.0);
   const [ratePerKg, setRatePerKg] = useState<number | ''>('');
   const [unloadingLaborFee, setUnloadingLaborFee] = useState<number>(0);
   const [weighScaleFee, setWeighScaleFee] = useState<number>(0);
@@ -43,11 +42,11 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
 
   if (!isOpen) return null;
 
-  const numBags = typeof bagsCount === 'number' ? bagsCount : 0;
+  const numBags = typeof bagsCount === 'number' && bagsCount > 0 ? Math.round(bagsCount) : 0;
   const numGross = typeof grossWeightKg === 'number' ? grossWeightKg : 0;
   const numRate = typeof ratePerKg === 'number' ? ratePerKg : 0;
 
-  const netWeightKg = calculateNetWeight(numGross, numBags, tarePerBagKg);
+  const netWeightKg = Math.round(Math.max(0, numGross) * 100) / 100;
   const totalGrossAmount = Math.round(netWeightKg * numRate);
   const netTotalPayable = Math.max(0, totalGrossAmount - unloadingLaborFee - weighScaleFee);
 
@@ -79,16 +78,8 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
       setError('Farmer name is required');
       return;
     }
-    if (numBags <= 0) {
-      setError('Please enter number of bags');
-      return;
-    }
     if (numGross <= 0) {
-      setError('Please enter gross scale weight');
-      return;
-    }
-    if (netWeightKg <= 0) {
-      setError('Net weight must be greater than zero after tare deduction');
+      setError('Please enter weight (kg)');
       return;
     }
     if (numRate <= 0) {
@@ -113,7 +104,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
       varietyId,
       bagsCount: numBags,
       grossWeightKg: numGross,
-      tarePerBagKg,
+      tarePerBagKg: 0,
       ratePerKg: numRate,
       unloadingLaborFee,
       weighScaleFee,
@@ -196,9 +187,10 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                   <span className="text-amber-400 font-semibold">{successReceipt.varietyName} Green Chilli</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Bags / Net Weight:</span>
+                  <span className="text-slate-400">Weight &amp; Sacks:</span>
                   <span>
-                    {successReceipt.bagsCount} bags · {formatWeight(successReceipt.netWeightKg)}
+                    {formatWeight(successReceipt.netWeightKg)}
+                    {successReceipt.bagsCount > 0 ? ` · ${successReceipt.bagsCount} sacks` : ''}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -333,50 +325,21 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                 </div>
               </div>
 
-              {/* Scale Weights & Rates */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {/* Scale Weights & Rates (No Tare, Sacks Optional) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Number of Sacks *
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    placeholder="e.g. 25"
-                    value={bagsCount}
-                    onChange={(e) => setBagsCount(e.target.value === '' ? '' : parseInt(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-red-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Gross Weight (kg) *
+                    Weight (kg) *
                   </label>
                   <input
                     type="number"
                     step="0.5"
-                    min="1"
+                    min="0.5"
                     required
-                    placeholder="e.g. 1025"
+                    placeholder="e.g. 1000"
                     value={grossWeightKg}
                     onChange={(e) => setGrossWeightKg(e.target.value === '' ? '' : parseFloat(e.target.value))}
                     className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-red-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Tare per Bag (kg)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    value={tarePerBagKg}
-                    onChange={(e) => setTarePerBagKg(parseFloat(e.target.value) || 0)}
-                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
                   />
                 </div>
 
@@ -394,12 +357,28 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                     className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-red-500"
                   />
                 </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Number of Sacks (Optional)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Optional"
+                    value={bagsCount}
+                    onChange={(e) => setBagsCount(e.target.value === '' ? '' : parseInt(e.target.value, 10))}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-red-500"
+                  />
+                </div>
               </div>
 
-              {/* Net Weight Callout */}
+              {/* Scale Weight Callout */}
               <div className="bg-slate-800/40 p-3 rounded-lg flex items-center justify-between text-xs font-mono border border-slate-700/60">
-                <span className="text-slate-400">Net Scale Weight (after tare deduction):</span>
-                <span className="text-sm font-bold text-amber-400">{formatWeight(netWeightKg)}</span>
+                <span className="text-slate-400">Scale Weight &amp; Gross Value:</span>
+                <span className="text-sm font-bold text-amber-400">
+                  {formatWeight(netWeightKg)} · {formatCurrency(totalGrossAmount)}
+                </span>
               </div>
 
               {/* Deductions: Unloading & Scale fee */}

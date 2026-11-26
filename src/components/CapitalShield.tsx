@@ -15,6 +15,7 @@ import {
   BarChart3,
   Scale,
   FileJson,
+  ClipboardList,
 } from 'lucide-react';
 
 interface CapitalShieldProps {
@@ -25,6 +26,7 @@ interface CapitalShieldProps {
   onNavigateToRegister: () => void;
   onNavigateToProfits: () => void;
   onNavigateToGraphs?: () => void;
+  onNavigateToRecords?: () => void;
   onOpenBackupModal?: () => void;
 }
 
@@ -36,6 +38,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
   onNavigateToRegister,
   onNavigateToProfits,
   onNavigateToGraphs,
+  onNavigateToRecords,
   onOpenBackupModal,
 }) => {
   const {
@@ -89,6 +92,16 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
               >
                 <FileJson className="w-4 h-4 text-emerald-400" />
                 <span>Backup JSON</span>
+              </button>
+            )}
+            {onNavigateToRecords && (
+              <button
+                type="button"
+                onClick={onNavigateToRecords}
+                className="w-full sm:w-auto px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <ClipboardList className="w-4 h-4 text-emerald-400" />
+                <span>All Records</span>
               </button>
             )}
             {onNavigateToGraphs && (

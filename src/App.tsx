@@ -8,6 +8,7 @@ import { ChiliProvider, useChili } from './context/ChiliContext';
 import { BuyerSale } from './types';
 import { Navbar, ActiveTab } from './components/Navbar';
 import { CapitalShield } from './components/CapitalShield';
+import { AllRecordsView } from './components/AllRecordsView';
 import { QuickGraphs } from './components/QuickGraphs';
 import { DailyProfitsView } from './components/DailyProfitsView';
 import { BuyerCreditsView } from './components/BuyerCreditsView';
@@ -81,8 +82,13 @@ function MainApp() {
             onNavigateToRegister={() => setActiveTab('register')}
             onNavigateToProfits={() => setActiveTab('profits')}
             onNavigateToGraphs={() => setActiveTab('graphs')}
+            onNavigateToRecords={() => setActiveTab('records')}
             onOpenBackupModal={() => setIsBackupModalOpen(true)}
           />
+        )}
+
+        {activeTab === 'records' && (
+          <AllRecordsView onOpenReceipt={(sale) => setReceiptSale(sale)} />
         )}
 
         {activeTab === 'graphs' && <QuickGraphs />}

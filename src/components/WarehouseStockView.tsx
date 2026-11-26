@@ -203,11 +203,11 @@ export const WarehouseStockView: React.FC = () => {
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Total Net Chilli Weight:</span>
+          <span className="text-xs text-slate-400">Total Chilli Weight:</span>
           <div className="text-2xl font-bold text-white font-mono mt-1 tabular-nums">
             {formatWeight(totalKgInStock)}
           </div>
-          <span className="text-[11px] text-slate-500 mt-1 block">Excluding bag tare weight</span>
+          <span className="text-[11px] text-slate-500 mt-1 block">Total physical warehouse stock</span>
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
@@ -404,7 +404,9 @@ export const WarehouseStockView: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 font-mono">
                         <div>{formatWeight(p.netWeightKg)}</div>
-                        <div className="text-[11px] text-slate-400">{p.bagsCount} sacks</div>
+                        <div className="text-[11px] text-slate-400">
+                          {p.bagsCount > 0 ? `${p.bagsCount} sacks` : 'Sacks not specified'}
+                        </div>
                       </td>
                       <td className="px-4 py-3 font-mono">
                         Rs. {p.ratePerKg.toLocaleString('en-LK')}/kg

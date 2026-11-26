@@ -19,12 +19,13 @@ import {
   AlertCircle,
   X,
   Trash2,
+  ClipboardList,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useChili } from '../context/ChiliContext';
 import { buildBackupFilename } from '../utils/ledgerStorage';
 
-export type ActiveTab = 'overview' | 'graphs' | 'profits' | 'credits' | 'buyers' | 'stock' | 'register' | 'analytics';
+export type ActiveTab = 'overview' | 'records' | 'graphs' | 'profits' | 'credits' | 'buyers' | 'stock' | 'register' | 'analytics';
 
 interface NavbarProps {
   activeTab: ActiveTab;
@@ -126,7 +127,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-slate-900 border-b border-slate-800 text-slate-100 shadow-md">
-      <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-6">
+      <div className="max-w-7xl mx-auto px-3 sm:px-4 lg:px-5">
         <div className="flex items-center justify-between gap-2 h-16">
           {/* Zone 1: Single text wordmark */}
           <div className="flex items-center gap-2 shrink-0">
@@ -135,17 +136,17 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
             <button
               onClick={() => onTabChange('overview')}
-              className="text-left font-bold text-base tracking-tight text-white hover:text-emerald-400 transition-colors whitespace-nowrap cursor-pointer"
+              className="text-left font-bold text-sm lg:text-base tracking-tight text-white hover:text-emerald-400 transition-colors whitespace-nowrap cursor-pointer"
             >
               Chilli Ledger
             </button>
           </div>
 
           {/* Zone 2: Navigation links */}
-          <nav className="hidden md:flex items-center gap-0.5 text-xs font-medium min-w-0 overflow-x-auto">
+          <nav className="hidden md:flex items-center gap-0.5 text-xs font-medium min-w-0">
             <button
               onClick={() => onTabChange('overview')}
-              className={`px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'overview'
                   ? 'bg-slate-800 text-white font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -156,8 +157,20 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
             <button
+              onClick={() => onTabChange('records')}
+              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+                activeTab === 'records'
+                  ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
+                  : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Records</span>
+            </button>
+
+            <button
               onClick={() => onTabChange('graphs')}
-              className={`px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'graphs'
                   ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
@@ -169,19 +182,20 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               onClick={() => onTabChange('profits')}
-              className={`px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'profits'
                   ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
               }`}
             >
               <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Daily Profits</span>
+              <span className="xl:hidden">Profits</span>
+              <span className="hidden xl:inline">Daily Profits</span>
             </button>
 
             <button
               onClick={() => onTabChange('credits')}
-              className={`px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'credits'
                   ? 'bg-slate-800 text-white font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -193,7 +207,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               onClick={() => onTabChange('buyers')}
-              className={`px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'buyers'
                   ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
@@ -205,7 +219,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               onClick={() => onTabChange('stock')}
-              className={`px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'stock'
                   ? 'bg-slate-800 text-white font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -217,7 +231,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               onClick={() => onTabChange('register')}
-              className={`px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'register'
                   ? 'bg-slate-800 text-white font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -229,7 +243,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               onClick={() => onTabChange('analytics')}
-              className={`px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'analytics'
                   ? 'bg-slate-800 text-white font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -345,7 +359,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-slate-100 bg-slate-800 border border-slate-700 rounded-lg hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="hidden sm:inline">Make Receipt</span>
+              <span className="hidden xl:inline">Make Receipt</span>
+              <span className="hidden sm:inline xl:hidden">Receipt</span>
             </button>
             <button
               type="button"
@@ -354,8 +369,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-lg hover:bg-red-500 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span className="sm:hidden">Buy</span>
-              <span className="hidden sm:inline">Buy (Farmer)</span>
+              <span className="xl:hidden">Buy</span>
+              <span className="hidden xl:inline">Buy (Farmer)</span>
             </button>
             <button
               type="button"
@@ -364,8 +379,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-emerald-400 rounded-lg hover:bg-emerald-300 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span className="sm:hidden">Sell</span>
-              <span className="hidden sm:inline">Sell (Buyer)</span>
+              <span className="xl:hidden">Sell</span>
+              <span className="hidden xl:inline">Sell (Buyer)</span>
             </button>
           </div>
         </div>
@@ -409,6 +424,15 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <TrendingUp className="w-4 h-4 mb-0.5" />
             <span>Capital</span>
+          </button>
+          <button
+            onClick={() => onTabChange('records')}
+            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
+              activeTab === 'records' ? 'text-emerald-400 font-bold' : 'text-slate-400'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4 mb-0.5" />
+            <span>Records</span>
           </button>
           <button
             onClick={() => onTabChange('graphs')}

@@ -51,6 +51,12 @@ import {
   isLedgerWiped,
   setLedgerWipedFlag,
 } from '../utils/ledgerStorage';
+import {
+  applyPurchaseEdit,
+  applySaleEdit,
+  PurchaseEditInput,
+  SaleEditInput,
+} from '../utils/ledgerEdit';
 
 interface ChiliContextType {
   varieties: ChiliVariety[];
@@ -100,9 +106,9 @@ interface ChiliContextType {
     phone: string;
     village: string;
     varietyId: string;
-    bagsCount: number;
+    bagsCount?: number;
     grossWeightKg: number;
-    tarePerBagKg: number;
+    tarePerBagKg?: number;
     ratePerKg: number;
     unloadingLaborFee: number;
     weighScaleFee: number;
@@ -112,6 +118,8 @@ interface ChiliContextType {
     paymentModeForCash?: 'CASH' | 'BANK_UPI';
     notes?: string;
   }) => { success: boolean; message: string; purchase?: FarmerPurchase };
+
+  updateFarmerPurchase: (input: PurchaseEditInput) => { success: boolean; message: string };
 
   settleFarmerPayment: (
     purchaseId: string,
@@ -143,6 +151,8 @@ interface ChiliContextType {
     paymentModeForCash: 'CASH' | 'BANK_UPI';
     notes?: string;
   }) => { success: boolean; message: string; sale?: BuyerSale };
+
+  updateBuyerSale: (input: SaleEditInput) => { success: boolean; message: string };
 
   saveManualDailyProfit: (entry: ManualDailyProfitEntry) => void;
   clearManualDailyProfit: (date: string) => void;
@@ -632,15 +642,15 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { success: true, message: 'Buyer contact added successfully', contact: newContact };
   };
 
-  // Action: Add Farmer Purchase (Supports Spot Cash, Pay Later, and Partial Split)
+  // Action: Add Farmer Purchase (Supports Spot Cash, Pay Later, and Partial Split; Sacks Optional, No Tare)
   const addFarmerPurchase = (data: {
     farmerName: string;
     phone: string;
     village: string;
     varietyId: string;
-    bagsCount: number;
+    bagsCount?: number;
     grossWeightKg: number;
-    tarePerBagKg: number;
+    tarePerBagKg?: number;
     ratePerKg: number;
     unloadingLaborFee: number;
     weighScaleFee: number;
@@ -653,8 +663,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const variety = varieties.find((v) => v.id === data.varietyId);
     if (!variety) return { success: false, message: 'Selected chilli variety not found' };
 
-    const netWeightKg = calculateNetWeight(data.grossWeightKg, data.bagsCount, data.tarePerBagKg);
-    if (netWeightKg <= 0) return { success: false, message: 'Net weight must be greater than zero after tare deduction' };
+    const cleanBagsCount = Math.max(0, Math.round(data.bagsCount || 0));
+    const cleanTare = Math.max(0, data.tarePerBagKg ?? 0);
+    const netWeightKg = calculateNetWeight(data.grossWeightKg, cleanBagsCount, cleanTare);
+    if (netWeightKg <= 0) return { success: false, message: 'Weight (kg) must be greater than zero' };
 
     const totalGross = Math.round(netWeightKg * data.ratePerKg);
     const netTotalPayable = Math.max(0, totalGross - data.unloadingLaborFee - data.weighScaleFee);
@@ -704,9 +716,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       village: data.village.trim(),
       varietyId: variety.id,
       varietyName: variety.name,
-      bagsCount: data.bagsCount,
-      grossWeightKg: data.grossWeightKg,
-      tarePerBagKg: data.tarePerBagKg,
+      bagsCount: cleanBagsCount,
+      grossWeightKg: netWeightKg,
+      tarePerBagKg: cleanTare,
       netWeightKg,
       ratePerKg: data.ratePerKg,
       totalGrossAmount: totalGross,
@@ -731,8 +743,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       varietyId: variety.id,
       varietyName: variety.name,
       ratePerKg: data.ratePerKg,
-      initialBags: data.bagsCount,
-      remainingBags: data.bagsCount,
+      initialBags: cleanBagsCount,
+      remainingBags: cleanBagsCount,
       initialWeightKg: netWeightKg,
       remainingWeightKg: netWeightKg,
     };
@@ -753,6 +765,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setBankBalance((prev) => Math.max(0, prev - actualCashPaid));
       }
 
+      const sacksText = cleanBagsCount > 0 ? `${cleanBagsCount} sacks / ` : '';
       // Record Cash Transaction
       const newTx: CashTransaction = {
         id: `tx-${Date.now()}`,
@@ -761,7 +774,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         type: 'FARMER_PAYOUT',
         category: 'Farmer Cash Purchase',
         amount: actualCashPaid,
-        description: `${paymentType === 'SPLIT' ? 'Advance cash paid' : 'Spot cash paid'} to farmer ${data.farmerName} (${data.bagsCount} bags / ${netWeightKg} kg ${variety.name})`,
+        description: `${paymentType === 'SPLIT' ? 'Advance cash paid' : 'Spot cash paid'} to farmer ${data.farmerName} (${sacksText}${netWeightKg} kg ${variety.name})`,
         paymentMode: paymentMode === 'CASH' ? 'CASH_DRAWER' : 'BANK_UPI',
         relatedEntityId: newPurchase.id,
       };
@@ -773,6 +786,62 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setFarmerPurchases((prev) => [newPurchase, ...prev]);
 
     return { success: true, message: 'Farmer purchase recorded successfully', purchase: newPurchase };
+  };
+
+  // Action: Edit existing Farmer Purchase and recalculate stock, cash, payables & profit
+  const updateFarmerPurchase = (input: PurchaseEditInput) => {
+    const res = applyPurchaseEdit(
+      {
+        varieties,
+        stockLots,
+        farmerPurchases,
+        buyerSales,
+        cashTransactions,
+        drawerCash,
+        bankBalance,
+      },
+      input
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setVarieties(res.nextState.varieties);
+    setStockLots(res.nextState.stockLots);
+    setFarmerPurchases(res.nextState.farmerPurchases);
+    setBuyerSales(res.nextState.buyerSales);
+    setCashTransactions(res.nextState.cashTransactions);
+    setDrawerCash(res.nextState.drawerCash);
+    setBankBalance(res.nextState.bankBalance);
+    return { success: true, message: res.message };
+  };
+
+  // Action: Edit existing Buyer Sale and recalculate stock, credits, cash & profits
+  const updateBuyerSale = (input: SaleEditInput) => {
+    const res = applySaleEdit(
+      {
+        varieties,
+        stockLots,
+        farmerPurchases,
+        buyerSales,
+        cashTransactions,
+        drawerCash,
+        bankBalance,
+      },
+      input
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setVarieties(res.nextState.varieties);
+    setStockLots(res.nextState.stockLots);
+    setFarmerPurchases(res.nextState.farmerPurchases);
+    setBuyerSales(res.nextState.buyerSales);
+    setCashTransactions(res.nextState.cashTransactions);
+    setDrawerCash(res.nextState.drawerCash);
+    setBankBalance(res.nextState.bankBalance);
+    return { success: true, message: res.message };
   };
 
   // Action: Settle Pending Farmer Payment (Pay Later settlement)
@@ -1446,8 +1515,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         todayStats,
         addBuyerContact,
         addFarmerPurchase,
+        updateFarmerPurchase,
         settleFarmerPayment,
         addBuyerSale,
+        updateBuyerSale,
         saveManualDailyProfit,
         clearManualDailyProfit,
         recordCreditPayment,

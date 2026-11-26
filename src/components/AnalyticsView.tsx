@@ -329,7 +329,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <span>Farmer Purchases & Pay-Later</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                All farmer weigh-in vouchers, tare deductions, cash handed over, and pending pay-later debts.
+                All farmer weigh-in vouchers, scale weights, cash handed over, and pending pay-later debts.
               </p>
             </div>
             <button

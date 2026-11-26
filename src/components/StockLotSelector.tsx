@@ -280,8 +280,8 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
 
                     <div className="text-[11px] font-mono text-slate-400 shrink-0">
                       Available:{' '}
-                      <strong className="text-slate-200">{formatWeight(lot.remainingWeightKg)}</strong> (
-                      {lot.remainingBags} bags)
+                      <strong className="text-slate-200">{formatWeight(lot.remainingWeightKg)}</strong>
+                      {lot.remainingBags > 0 ? ` (${lot.remainingBags} sacks)` : ''}
                     </div>
                   </div>
 
@@ -333,16 +333,16 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
                                     return;
                                   }
                                   const nextKg = Math.max(0, parseFloat(raw) || 0);
-                                  const avgKgPerBag =
-                                    lot.remainingBags > 0
-                                      ? lot.remainingWeightKg / lot.remainingBags
-                                      : 40;
-                                  const estBags =
-                                    nextKg > 0 ? Math.max(1, Math.round(nextKg / avgKgPerBag)) : 0;
+                                  let nextBags: number | '' = '';
+                                  if (lot.remainingBags > 0 && nextKg > 0) {
+                                    const avgKgPerBag = lot.remainingWeightKg / lot.remainingBags;
+                                    const estBags = Math.max(1, Math.round(nextKg / avgKgPerBag));
+                                    nextBags = Math.min(lot.remainingBags, estBags);
+                                  }
                                   updateRow(lot.id, rowIdx, {
                                     ...row,
                                     weightKg: nextKg,
-                                    bagsCount: Math.min(lot.remainingBags || estBags, estBags),
+                                    bagsCount: nextBags,
                                     sellRatePerKg:
                                       row.sellRatePerKg === '' ? defaultSellRate : row.sellRatePerKg,
                                   });
@@ -355,15 +355,14 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
                               />
                             </div>
 
-                            {/* Bags */}
+                            {/* Sacks (Optional) */}
                             <div className="col-span-3 sm:col-span-2">
-                              <label className="block text-[10px] text-slate-400 mb-0.5">Bags</label>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">Sacks (Opt.)</label>
                               <input
                                 type="number"
                                 min="0"
-                                max={lot.remainingBags}
-                                placeholder="0"
-                                aria-label={`Sell bags from ${lot.varietyName} batch ${lot.invoiceNo}${rows.length > 1 ? ` price tier ${rowIdx + 1}` : ''}`}
+                                placeholder="Opt."
+                                aria-label={`Sell sacks from ${lot.varietyName} batch ${lot.invoiceNo}${rows.length > 1 ? ` price tier ${rowIdx + 1}` : ''}`}
                                 value={row.bagsCount}
                                 onChange={(e) => {
                                   const raw = e.target.value;

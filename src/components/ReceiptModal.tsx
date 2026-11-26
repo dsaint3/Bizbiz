@@ -189,7 +189,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, sal
                       <td className="py-3 font-semibold text-slate-900">
                         {it.varietyName} Green Chilli
                       </td>
-                      <td className="py-3 text-center font-mono">{it.bagsCount} bags</td>
+                      <td className="py-3 text-center font-mono">
+                        {it.bagsCount > 0 ? `${it.bagsCount} bags` : '—'}
+                      </td>
                       <td className="py-3 text-center font-mono font-semibold">{formatWeight(it.netWeightKg)}</td>
                       <td className="py-3 text-center font-mono">Rs. {it.ratePerKg.toLocaleString('en-LK')}</td>
                       <td className="py-3 text-right font-mono font-bold text-slate-900">
@@ -205,7 +207,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, sal
             <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-2.5 text-xs font-mono">
               <div className="flex justify-between items-center text-slate-600">
                 <span className="font-sans">Total Volume Traded:</span>
-                <span className="font-bold text-slate-900">{totalBags} bags ({formatWeight(totalWeight)})</span>
+                <span className="font-bold text-slate-900">
+                  {totalBags > 0 ? `${totalBags} bags (${formatWeight(totalWeight)})` : formatWeight(totalWeight)}
+                </span>
               </div>
 
               <div className="flex justify-between items-center text-sm font-bold text-slate-900 border-t border-slate-200 pt-2">
