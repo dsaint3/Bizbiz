@@ -218,8 +218,14 @@ export const QuickGraphs: React.FC = () => {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
           <span className="text-xs text-slate-400">Total Net Trading Profit:</span>
-          <div className="text-xl sm:text-2xl font-bold text-emerald-400 font-mono mt-1 tabular-nums">
-            +{formatCurrency(totalPeriodProfit)}
+          <div
+            className={`text-xl sm:text-2xl font-bold font-mono mt-1 tabular-nums ${
+              totalPeriodProfit < 0 ? 'text-rose-400' : 'text-emerald-400'
+            }`}
+          >
+            {totalPeriodProfit >= 0
+              ? `+${formatCurrency(totalPeriodProfit)}`
+              : `-${formatCurrency(Math.abs(totalPeriodProfit))}`}
           </div>
           <span className="text-[11px] text-slate-500 mt-0.5 block">Average Margin: {avgPeriodMargin}%</span>
         </div>
@@ -352,7 +358,11 @@ export const QuickGraphs: React.FC = () => {
                 const step = innerWidth / (filteredHistory.length || 1);
                 const xCenter = paddingLeft + i * step + step / 2;
                 const barX = xCenter - barWidth / 2;
-                const profitHeight = Math.max(4, (d.grossProfit / maxRevenue) * innerHeight);
+                const isNegativeProfit = d.netDailyProfit < 0;
+                const profitHeight = Math.max(
+                  4,
+                  (Math.max(0, d.netDailyProfit) / maxRevenue) * innerHeight
+                );
                 const barY = paddingTop + innerHeight - profitHeight;
                 const revenueY = paddingTop + innerHeight * (1 - d.salesRevenue / maxRevenue);
 
@@ -379,14 +389,22 @@ export const QuickGraphs: React.FC = () => {
                       />
                     )}
 
-                    {/* Emerald Profit Bar */}
+                    {/* Net Profit Bar */}
                     <rect
                       x={barX}
                       y={barY}
                       width={barWidth}
                       height={profitHeight}
                       rx={4}
-                      fill={isHovered ? '#34d399' : '#10b981'}
+                      fill={
+                        isNegativeProfit
+                          ? isHovered
+                            ? '#fb7185'
+                            : '#f43f5e'
+                          : isHovered
+                          ? '#34d399'
+                          : '#10b981'
+                      }
                       className="transition-colors"
                     />
 
@@ -431,7 +449,15 @@ export const QuickGraphs: React.FC = () => {
                 </div>
                 <div>
                   <span className="text-slate-400">Net Profit: </span>
-                  <span className="text-emerald-400 font-bold">+{formatCurrency(hoveredDay.netDailyProfit)}</span>
+                  <span
+                    className={`font-bold ${
+                      hoveredDay.netDailyProfit < 0 ? 'text-rose-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {hoveredDay.netDailyProfit >= 0
+                      ? `+${formatCurrency(hoveredDay.netDailyProfit)}`
+                      : `-${formatCurrency(Math.abs(hoveredDay.netDailyProfit))}`}
+                  </span>
                 </div>
                 <div>
                   <span className="text-slate-400">Margin: </span>

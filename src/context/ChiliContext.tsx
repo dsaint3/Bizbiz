@@ -66,6 +66,10 @@ import {
   applyCreatePayout,
   applyUpdatePayout,
   applyDeletePayout,
+  applyCreateExpense,
+  applyUpdateExpense,
+  applyDeleteExpense,
+  channelToLocation,
 } from '../utils/treasuryMath';
 
 interface ChiliContextType {
@@ -193,8 +197,20 @@ interface ChiliContextType {
     category: string,
     amount: number,
     description: string,
-    mode?: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET'
-  ) => void;
+    mode?: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET',
+    date?: string
+  ) => { success: boolean; message: string; expense?: CashTransaction };
+
+  updateCashExpense: (input: {
+    id: string;
+    category: string;
+    amount: number;
+    description?: string;
+    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET';
+    date: string;
+  }) => { success: boolean; message: string; expense?: CashTransaction };
+
+  deleteCashExpense: (expenseId: string) => { success: boolean; message: string };
 
   recordCapitalInjection: (
     amount: number,
@@ -1389,36 +1405,96 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   };
 
-  // Action: Record Operating Expense (Labor, Transport, Weighing, Daily Tea)
+  // Action: Record Daily Expense (Food, Transport, Labor, Weighing, Packaging, etc.)
   const recordCashExpense = (
     category: string,
     amount: number,
     description: string,
-    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' = 'CASH_DRAWER'
+    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' = 'CASH_DRAWER',
+    date?: string
   ) => {
-    if (amount <= 0) return;
-    markActiveLedger();
-    if (mode === 'CASH_DRAWER') {
-      setDrawerCash((prev) => Math.max(0, prev - amount));
-    } else if (mode === 'BANK_UPI') {
-      setBankBalance((prev) => Math.max(0, prev - amount));
-    } else {
-      setWalletBalance((prev) => Math.max(0, prev - amount));
-    }
-
-    setCashTransactions((prev) => [
+    const timeNow = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const res = applyCreateExpense(
       {
-        id: `tx-${Date.now()}`,
-        date: todayDate,
-        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-        type: 'OPERATING_EXPENSE',
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        cashTransactions,
+      },
+      {
         category,
         amount,
         description,
-        paymentMode: mode,
+        location: channelToLocation(mode),
+        date: date?.trim() || todayDate,
+        time: timeNow,
+      }
+    );
+
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message, expense: res.expense };
+  };
+
+  const updateCashExpense = (input: {
+    id: string;
+    category: string;
+    amount: number;
+    description?: string;
+    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET';
+    date: string;
+  }) => {
+    const res = applyUpdateExpense(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        cashTransactions,
       },
-      ...prev,
-    ]);
+      {
+        id: input.id,
+        category: input.category,
+        amount: input.amount,
+        description: input.description,
+        location: channelToLocation(input.mode),
+        date: input.date,
+      }
+    );
+
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message, expense: res.expense };
+  };
+
+  const deleteCashExpense = (expenseId: string) => {
+    const res = applyDeleteExpense(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        cashTransactions,
+      },
+      expenseId
+    );
+
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
   };
 
   // Action: Record Capital In / Infusion
@@ -1791,6 +1867,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         recordCreditPayment,
         recordShrinkage,
         recordCashExpense,
+        updateCashExpense,
+        deleteCashExpense,
         recordCapitalInjection,
         transferMoney,
         recordProfitPayout,

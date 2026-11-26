@@ -16,6 +16,7 @@ import {
   Scale,
   FileJson,
   ClipboardList,
+  Receipt,
 } from 'lucide-react';
 
 interface CapitalShieldProps {
@@ -28,6 +29,7 @@ interface CapitalShieldProps {
   onNavigateToGraphs?: () => void;
   onNavigateToRecords?: () => void;
   onOpenBackupModal?: () => void;
+  onOpenExpenseModal?: () => void;
 }
 
 export const CapitalShield: React.FC<CapitalShieldProps> = ({
@@ -40,6 +42,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
   onNavigateToGraphs,
   onNavigateToRecords,
   onOpenBackupModal,
+  onOpenExpenseModal,
 }) => {
   const {
     totalWorkingCapital,
@@ -112,6 +115,16 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
               >
                 <BarChart3 className="w-4 h-4" />
                 <span>Quick Graphs</span>
+              </button>
+            )}
+            {onOpenExpenseModal && (
+              <button
+                type="button"
+                onClick={onOpenExpenseModal}
+                className="w-full sm:w-auto px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-rose-300 border border-rose-500/40 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+              >
+                <Receipt className="w-4 h-4 text-rose-400" />
+                <span>Add Expense</span>
               </button>
             )}
             <button
@@ -300,14 +313,30 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
           className="bg-slate-900 hover:bg-slate-850 border border-slate-800 rounded-xl p-4 cursor-pointer transition-colors group"
         >
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span>Today's Net Profit</span>
-            <TrendingUp className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
+            <span>Today&apos;s Net Profit</span>
+            <TrendingUp
+              className={`w-4 h-4 group-hover:scale-110 transition-transform ${
+                todayStats.netProfit < 0 ? 'text-rose-400' : 'text-emerald-400'
+              }`}
+            />
           </div>
-          <div className="text-xl font-bold text-emerald-400 font-mono tabular-nums">
+          <div
+            className={`text-xl font-bold font-mono tabular-nums ${
+              todayStats.netProfit < 0 ? 'text-rose-400' : 'text-emerald-400'
+            }`}
+          >
             {formatCurrency(todayStats.netProfit)}
           </div>
-          <div className="text-[11px] text-emerald-400/80 mt-1 flex items-center justify-between">
-            <span>After expenses</span>
+          <div
+            className={`text-[11px] mt-1 flex items-center justify-between ${
+              todayStats.netProfit < 0 ? 'text-rose-400/80' : 'text-emerald-400/80'
+            }`}
+          >
+            <span>
+              {todayStats.expenses > 0
+                ? `After ${formatCurrency(todayStats.expenses)} expenses`
+                : 'After expenses'}
+            </span>
             <span className="text-slate-400 group-hover:text-white">View Tracker →</span>
           </div>
         </div>

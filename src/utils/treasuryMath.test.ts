@@ -6,6 +6,9 @@ import {
   applyUpdatePayout,
   applyDeletePayout,
   calculateRetainedProfitSummary,
+  applyCreateExpense,
+  applyUpdateExpense,
+  applyDeleteExpense,
 } from './treasuryMath';
 import { CashTransaction, MoneyTransfer, ProfitPayout } from '../types';
 
@@ -231,4 +234,97 @@ test('create, edit (exact Rs. 10k Drawer -> Rs. 15k Wallet example), and delete 
   assert.equal(afterDeleteSummary.totalEarnedNetProfit, 100000);
   assert.equal(afterDeleteSummary.totalPaidOut, 0);
   assert.equal(afterDeleteSummary.availableRetainedProfit, 100000);
+});
+
+test('daily expenses (Food, Transport, etc.) deduct cash balances & profits, and cleanly reverse on edit/delete', () => {
+  const initialState = {
+    balances: { DRAWER: 100000, BANK: 200000, WALLET: 15000 },
+    cashTransactions: [] as CashTransaction[],
+  };
+  const sales = [{ grossProfit: 50000 }];
+
+  // 1. Reject overdraft expense exceeding Wallet balance
+  const overdraftRes = applyCreateExpense(initialState, {
+    category: 'Transport & Fuel',
+    amount: 20000,
+    description: 'Lorry hire',
+    location: 'WALLET',
+    date: '2026-10-28',
+    time: '09:00 AM',
+  });
+  assert.equal(overdraftRes.success, false);
+  assert.match(overdraftRes.message, /Insufficient funds in Wallet/i);
+
+  // 2. Record Food & Tea expense of Rs. 1,500 from Drawer
+  const foodRes = applyCreateExpense(initialState, {
+    category: 'Food & Tea',
+    amount: 1500,
+    description: 'Worker lunch & afternoon tea',
+    location: 'DRAWER',
+    date: '2026-10-28',
+    time: '01:00 PM',
+    idSeed: 301,
+  });
+  assert.equal(foodRes.success, true);
+  assert.ok(foodRes.expense && foodRes.nextState);
+  assert.equal(foodRes.nextState.balances.DRAWER, 98500);
+
+  // 3. Record Transport & Fuel expense of Rs. 4,000 from Wallet
+  const transportRes = applyCreateExpense(foodRes.nextState, {
+    category: 'Transport & Fuel',
+    amount: 4000,
+    description: 'Three-wheeler & diesel to market',
+    location: 'WALLET',
+    date: '2026-10-28',
+    time: '03:00 PM',
+    idSeed: 302,
+  });
+  assert.equal(transportRes.success, true);
+  assert.ok(transportRes.expense && transportRes.nextState);
+  assert.equal(transportRes.nextState.balances.WALLET, 11000);
+
+  // Total earned net profit drops by 1,500 + 4,000 = 5,500 -> 44,500
+  const profitAfterCreate = calculateRetainedProfitSummary(
+    sales,
+    transportRes.nextState.cashTransactions,
+    []
+  );
+  assert.equal(profitAfterCreate.totalEarnedNetProfit, 44500);
+  assert.equal(profitAfterCreate.availableRetainedProfit, 44500);
+
+  // 4. Edit Food expense: Rs. 1,500 Drawer -> Rs. 2,500 Wallet
+  const editRes = applyUpdateExpense(transportRes.nextState, {
+    id: foodRes.expense.id,
+    category: 'Food & Tea',
+    amount: 2500,
+    description: 'Updated worker meals',
+    location: 'WALLET',
+    date: '2026-10-28',
+  });
+  assert.equal(editRes.success, true);
+  assert.ok(editRes.nextState);
+  // Drawer refunded 1,500 -> 100,000; Wallet charged 2,500 (11,000 - 2,500 = 8,500)
+  assert.equal(editRes.nextState.balances.DRAWER, 100000);
+  assert.equal(editRes.nextState.balances.WALLET, 8500);
+
+  const profitAfterEdit = calculateRetainedProfitSummary(
+    sales,
+    editRes.nextState.cashTransactions,
+    []
+  );
+  assert.equal(profitAfterEdit.totalEarnedNetProfit, 43500); // 50,000 - (2,500 + 4,000)
+
+  // 5. Delete Transport expense (Rs. 4,000 from Wallet) -> Wallet +4,000 (12,500), profit +4,000 (47,500)
+  const deleteRes = applyDeleteExpense(editRes.nextState, transportRes.expense.id);
+  assert.equal(deleteRes.success, true);
+  assert.ok(deleteRes.nextState);
+  assert.equal(deleteRes.nextState.balances.WALLET, 12500);
+  assert.equal(deleteRes.nextState.cashTransactions.length, 1);
+
+  const profitAfterDelete = calculateRetainedProfitSummary(
+    sales,
+    deleteRes.nextState.cashTransactions,
+    []
+  );
+  assert.equal(profitAfterDelete.totalEarnedNetProfit, 47500);
 });

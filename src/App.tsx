@@ -24,6 +24,7 @@ import { CustomReceiptModal } from './components/CustomReceiptModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { SafeResetModal } from './components/SafeResetModal';
+import { DailyExpenseModal } from './components/DailyExpenseModal';
 
 function MainApp() {
   const { wipeAllLedgerData } = useChili();
@@ -33,6 +34,7 @@ function MainApp() {
   const [isCustomReceiptOpen, setIsCustomReceiptOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [resetCompletedCount, setResetCompletedCount] = useState(0);
   const [receiptSale, setReceiptSale] = useState<BuyerSale | null>(null);
   const [selectedBuyerForSale, setSelectedBuyerForSale] = useState<{ name: string; phone: string } | null>(null);
@@ -85,6 +87,7 @@ function MainApp() {
             onNavigateToGraphs={() => setActiveTab('graphs')}
             onNavigateToRecords={() => setActiveTab('records')}
             onOpenBackupModal={() => setIsBackupModalOpen(true)}
+            onOpenExpenseModal={() => setIsExpenseModalOpen(true)}
           />
         )}
 
@@ -160,6 +163,11 @@ function MainApp() {
         isOpen={isResetModalOpen}
         onClose={() => setIsResetModalOpen(false)}
         onConfirmReset={handleConfirmWipe}
+      />
+
+      <DailyExpenseModal
+        isOpen={isExpenseModalOpen}
+        onClose={() => setIsExpenseModalOpen(false)}
       />
 
       <OfflineIndicator />

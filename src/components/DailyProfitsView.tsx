@@ -1,9 +1,10 @@
 import React, { useState, useMemo } from 'react';
 import { useChili } from '../context/ChiliContext';
-import { BuyerSale } from '../types';
+import { BuyerSale, CashTransaction } from '../types';
 import { formatCurrency, formatWeight } from '../utils/tradingMath';
 import { exportDailyProfitsCSV } from '../utils/exportData';
 import { ManualProfitCalculatorWindow } from './ManualProfitCalculatorWindow';
+import { DailyExpenseModal } from './DailyExpenseModal';
 import {
   TrendingUp,
   Calendar,
@@ -12,6 +13,12 @@ import {
   Calculator,
   Package,
   FileText,
+  PlusCircle,
+  Receipt,
+  Pencil,
+  Trash2,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 
 interface DailyProfitsViewProps {
@@ -22,16 +29,22 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
   const {
     dailyProfitsHistory,
     buyerSales,
+    cashTransactions,
     todayDate,
     manualDailyProfits,
     saveManualDailyProfit,
     clearManualDailyProfit,
+    deleteCashExpense,
   } = useChili();
 
   const [selectedDate, setSelectedDate] = useState<string>(todayDate);
   const [historySearch, setHistorySearch] = useState<string>('');
   const [varietyFilter, setVarietyFilter] = useState<'ALL' | 'Wanni' | 'MICH'>('ALL');
   const [showManualWindow, setShowManualWindow] = useState<boolean>(true);
+  const [isExpenseModalOpen, setIsExpenseModalOpen] = useState<boolean>(false);
+  const [editingExpense, setEditingExpense] = useState<CashTransaction | null>(null);
+  const [deletingExpense, setDeletingExpense] = useState<CashTransaction | null>(null);
+  const [expenseFeedback, setExpenseFeedback] = useState<string | null>(null);
 
   const filteredHistory = useMemo(() => {
     return dailyProfitsHistory.filter((day) => {
@@ -53,9 +66,35 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
     return buyerSales.filter((s) => s.date === selectedSummary.date);
   }, [buyerSales, selectedSummary]);
 
+  const selectedDateExpenses = useMemo(() => {
+    if (!selectedSummary) return [];
+    return cashTransactions.filter(
+      (t) => t.date === selectedSummary.date && t.type === 'OPERATING_EXPENSE'
+    );
+  }, [cashTransactions, selectedSummary]);
+
   const savedManualForSelectedDay = selectedSummary
     ? manualDailyProfits[selectedSummary.date]
     : undefined;
+
+  const openAddExpenseModal = () => {
+    setEditingExpense(null);
+    setIsExpenseModalOpen(true);
+  };
+
+  const openEditExpenseModal = (tx: CashTransaction) => {
+    setEditingExpense(tx);
+    setIsExpenseModalOpen(true);
+  };
+
+  const handleConfirmDeleteExpense = () => {
+    if (!deletingExpense) return;
+    const res = deleteCashExpense(deletingExpense.id);
+    setDeletingExpense(null);
+    if (res.success) {
+      setExpenseFeedback(res.message);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -88,6 +127,15 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
 
           <button
             type="button"
+            onClick={openAddExpenseModal}
+            className="px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>Add Day Expense</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowManualWindow((v) => !v)}
             className={`px-3 py-2 border rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
               showManualWindow
@@ -110,6 +158,26 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
           </button>
         </div>
       </div>
+
+      {expenseFeedback && (
+        <div
+          role="status"
+          className="p-3 bg-emerald-950/60 border border-emerald-700/70 rounded-xl text-emerald-200 text-xs flex items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{expenseFeedback}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExpenseFeedback(null)}
+            aria-label="Dismiss expense notification"
+            className="p-1 text-slate-300 hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Dedicated Manual Profit per Kilo Calculator Window */}
       {selectedSummary && showManualWindow && (
@@ -138,7 +206,12 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline gap-3 mt-1.5">
-                <span className="text-3xl sm:text-4xl font-extrabold text-emerald-400 font-mono tabular-nums">
+                <span
+                  data-testid="selected-day-net-profit"
+                  className={`text-3xl sm:text-4xl font-extrabold font-mono tabular-nums ${
+                    selectedSummary.netDailyProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
                   {formatCurrency(selectedSummary.netDailyProfit)}
                 </span>
                 <span className="text-xs px-2.5 py-1 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800 font-semibold">
@@ -154,7 +227,9 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
                 Formula: (Sales Revenue {formatCurrency(selectedSummary.salesRevenue)} − Exact Batch Cost{' '}
                 {formatCurrency(selectedSummary.costOfGoodsSold)}) − Expenses{' '}
                 {formatCurrency(selectedSummary.operatingExpenses)} ={' '}
-                <strong className="text-emerald-400">{formatCurrency(selectedSummary.netDailyProfit)}</strong>
+                <strong className={selectedSummary.netDailyProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                  {formatCurrency(selectedSummary.netDailyProfit)}
+                </strong>
               </p>
             </div>
 
@@ -200,11 +275,25 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
             </div>
 
             <div className="bg-slate-800/40 border border-slate-700/50 rounded-lg p-3.5">
-              <span className="text-xs text-slate-400">4. Operating Expenses:</span>
-              <div className="text-lg font-bold text-rose-400 font-mono mt-1 tabular-nums">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-slate-400">4. Day Expenses:</span>
+                <button
+                  type="button"
+                  onClick={openAddExpenseModal}
+                  className="text-[11px] font-semibold text-rose-300 hover:text-rose-200 underline cursor-pointer"
+                >
+                  + Add
+                </button>
+              </div>
+              <div
+                data-testid="selected-day-expenses"
+                className="text-lg font-bold text-rose-400 font-mono mt-1 tabular-nums"
+              >
                 -{formatCurrency(selectedSummary.operatingExpenses)}
               </div>
-              <span className="text-[11px] text-slate-500 mt-0.5 block">Labor, scale, tea, freight</span>
+              <span className="text-[11px] text-slate-500 mt-0.5 block">
+                {selectedDateExpenses.length} item{selectedDateExpenses.length === 1 ? '' : 's'} (food, transport, labor)
+              </span>
             </div>
           </div>
 
@@ -317,6 +406,107 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
                           </tr>
                         );
                       });
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Daily Expenses Deducted Breakdown (Food, Transport, Labor, etc.) */}
+          <div className="pt-4 border-t border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
+                <Receipt className="w-4 h-4 text-rose-400" />
+                <span>
+                  Expenses Deducted on {selectedSummary.date === todayDate ? 'Today' : selectedSummary.date}
+                </span>
+              </h3>
+              <button
+                type="button"
+                onClick={openAddExpenseModal}
+                className="px-2.5 py-1 bg-rose-950/70 hover:bg-rose-900/80 text-rose-200 border border-rose-800/70 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <PlusCircle className="w-3.5 h-3.5 text-rose-400" />
+                <span>Add Expense (Food, Transport...)</span>
+              </button>
+            </div>
+
+            {selectedDateExpenses.length === 0 ? (
+              <div className="p-4 rounded-lg bg-slate-800/30 border border-slate-800 text-xs text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2">
+                <span>No daily expenses recorded on {selectedSummary.date}.</span>
+                <button
+                  type="button"
+                  onClick={openAddExpenseModal}
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  + Enter Food / Transport Expense
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-slate-800">
+                <table className="w-full text-left text-xs text-slate-300">
+                  <thead className="bg-slate-800/80 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
+                    <tr>
+                      <th className="px-3.5 py-2.5">Time</th>
+                      <th className="px-3.5 py-2.5">Expense Type</th>
+                      <th className="px-3.5 py-2.5">Notes / Details</th>
+                      <th className="px-3.5 py-2.5">Paid From</th>
+                      <th className="px-3.5 py-2.5 text-right">Deducted</th>
+                      <th className="px-3.5 py-2.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {selectedDateExpenses.map((exp) => {
+                      const channelLabel =
+                        exp.paymentMode === 'CASH_DRAWER'
+                          ? 'Drawer'
+                          : exp.paymentMode === 'WALLET'
+                          ? 'Wallet'
+                          : 'Bank Account';
+                      return (
+                        <tr key={exp.id} className="hover:bg-slate-800/30">
+                          <td className="px-3.5 py-2.5 font-mono text-slate-400 whitespace-nowrap">
+                            {exp.time}
+                          </td>
+                          <td className="px-3.5 py-2.5">
+                            <span className="px-2 py-0.5 rounded bg-rose-950/60 text-rose-200 border border-rose-800/60 font-semibold text-[11px] whitespace-nowrap">
+                              {exp.category}
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-2.5 text-slate-200">{exp.description}</td>
+                          <td className="px-3.5 py-2.5 whitespace-nowrap">
+                            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[11px]">
+                              {channelLabel}
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-mono font-bold text-rose-400 whitespace-nowrap tabular-nums">
+                            -{formatCurrency(exp.amount)}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditExpenseModal(exp)}
+                                aria-label={`Edit expense ${exp.category} ${exp.amount}`}
+                                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3 text-emerald-400" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingExpense(exp)}
+                                aria-label={`Delete expense ${exp.category} ${exp.amount}`}
+                                className="px-2 py-1 rounded bg-rose-950/60 hover:bg-rose-900/70 text-rose-200 border border-rose-800/70 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3 text-rose-400" />
+                                <span>Delete</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
                     })}
                   </tbody>
                 </table>
@@ -497,6 +687,81 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
           </table>
         </div>
       </div>
+
+      {/* Add / Edit Daily Expense Modal */}
+      <DailyExpenseModal
+        isOpen={isExpenseModalOpen}
+        onClose={() => {
+          setIsExpenseModalOpen(false);
+          setEditingExpense(null);
+        }}
+        defaultDate={selectedSummary?.date || todayDate}
+        editingExpense={editingExpense}
+        onSaved={(savedDate, message) => {
+          setSelectedDate(savedDate);
+          setExpenseFeedback(message);
+        }}
+      />
+
+      {/* Delete Expense Confirmation Modal */}
+      {deletingExpense && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-expense-modal-title"
+        >
+          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-6 text-slate-100 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <h3 id="delete-expense-modal-title" className="font-bold text-white text-base">
+                Delete Daily Expense?
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeletingExpense(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Delete <strong className="text-white">{deletingExpense.category}</strong> (
+              <strong className="text-rose-400 font-mono">
+                {formatCurrency(deletingExpense.amount)}
+              </strong>
+              ) on {deletingExpense.date}?
+            </p>
+            <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-lg p-3 text-xs text-emerald-200">
+              This will restore{' '}
+              <strong className="font-mono">{formatCurrency(deletingExpense.amount)}</strong> back to{' '}
+              <strong>
+                {deletingExpense.paymentMode === 'CASH_DRAWER'
+                  ? 'Drawer'
+                  : deletingExpense.paymentMode === 'WALLET'
+                  ? 'Wallet'
+                  : 'Bank Account'}
+              </strong>{' '}
+              and add it back to {deletingExpense.date}&apos;s net profit.
+            </div>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeletingExpense(null)}
+                className="w-1/2 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteExpense}
+                className="w-1/2 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold cursor-pointer"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

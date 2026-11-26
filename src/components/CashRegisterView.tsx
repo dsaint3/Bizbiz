@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency } from '../utils/tradingMath';
-import { MoneyLocation } from '../types';
+import { CashTransaction, MoneyLocation } from '../types';
 import { MONEY_LOCATION_LABELS } from '../utils/treasuryMath';
 import { MoneyLocationModal } from './MoneyLocationModal';
+import { DailyExpenseModal } from './DailyExpenseModal';
 import {
   Wallet,
   Calculator,
@@ -18,6 +19,8 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   ArrowDownLeft,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 
 export const CashRegisterView: React.FC = () => {
@@ -28,7 +31,7 @@ export const CashRegisterView: React.FC = () => {
     totalLiquidCash,
     cashTransactions,
     moneyTransfers,
-    recordCashExpense,
+    deleteCashExpense,
     recordCapitalInjection,
     saveEodReconciliation,
   } = useChili();
@@ -42,12 +45,11 @@ export const CashRegisterView: React.FC = () => {
   const [openedLocation, setOpenedLocation] = useState<MoneyLocation | null>(null);
   const [openedLocationMode, setOpenedLocationMode] = useState<'SEND' | 'FILL'>('SEND');
 
-  // Expense modal
+  // Expense modal + Edit/Delete state
   const [isExpenseOpen, setIsExpenseOpen] = useState(false);
-  const [expenseCategory, setExpenseCategory] = useState('Unloading & Handling Labor');
-  const [expenseAmount, setExpenseAmount] = useState<number | ''>('');
-  const [expenseDescription, setExpenseDescription] = useState('');
-  const [expenseMode, setExpenseMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET'>('CASH_DRAWER');
+  const [editingExpense, setEditingExpense] = useState<CashTransaction | null>(null);
+  const [deletingExpense, setDeletingExpense] = useState<CashTransaction | null>(null);
+  const [expenseFeedback, setExpenseFeedback] = useState<string | null>(null);
 
   // Capital in modal
   const [isCapitalInOpen, setIsCapitalInOpen] = useState(false);
@@ -134,14 +136,13 @@ export const CashRegisterView: React.FC = () => {
     return true;
   });
 
-  const handleExpenseSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const amt = typeof expenseAmount === 'number' ? expenseAmount : 0;
-    if (amt <= 0) return;
-    recordCashExpense(expenseCategory, amt, expenseDescription, expenseMode);
-    setIsExpenseOpen(false);
-    setExpenseAmount('');
-    setExpenseDescription('');
+  const handleConfirmDeleteExpense = () => {
+    if (!deletingExpense) return;
+    const res = deleteCashExpense(deletingExpense.id);
+    if (res.success) {
+      setExpenseFeedback(res.message);
+    }
+    setDeletingExpense(null);
   };
 
   const handleCapitalSubmit = (e: React.FormEvent) => {
@@ -197,7 +198,10 @@ export const CashRegisterView: React.FC = () => {
             Total Liquid: <strong data-testid="total-liquid-cash" className="text-white">{formatCurrency(totalLiquidCash)}</strong>
           </div>
           <button
-            onClick={() => setIsExpenseOpen(true)}
+            onClick={() => {
+              setEditingExpense(null);
+              setIsExpenseOpen(true);
+            }}
             className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-700"
           >
             <PlusCircle className="w-3.5 h-3.5 text-rose-400" />
@@ -327,6 +331,26 @@ export const CashRegisterView: React.FC = () => {
           </span>
         </div>
       </div>
+
+      {expenseFeedback && (
+        <div
+          role="status"
+          className="bg-emerald-950/60 border border-emerald-700/70 rounded-xl px-4 py-3 text-xs text-emerald-200 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{expenseFeedback}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExpenseFeedback(null)}
+            aria-label="Dismiss expense notification"
+            className="text-emerald-300 hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Daybook & Transfer History Log */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow">
@@ -489,12 +513,13 @@ export const CashRegisterView: React.FC = () => {
                   <th className="px-4 py-3">Description</th>
                   <th className="px-4 py-3 text-right">Inflow (+)</th>
                   <th className="px-4 py-3 text-right">Outflow (-)</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
                 {filteredTxs.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                       No transactions recorded for this filter.
                     </td>
                   </tr>
@@ -567,6 +592,33 @@ export const CashRegisterView: React.FC = () => {
                             '—'
                           )}
                         </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          {tx.type === 'OPERATING_EXPENSE' ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingExpense(tx);
+                                  setIsExpenseOpen(true);
+                                }}
+                                aria-label={`Edit ${tx.category} expense`}
+                                className="p-1.5 text-slate-400 hover:text-white bg-slate-800/70 hover:bg-slate-700 rounded cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingExpense(tx)}
+                                aria-label={`Delete ${tx.category} expense`}
+                                className="p-1.5 text-slate-400 hover:text-rose-400 bg-slate-800/70 hover:bg-rose-950/60 rounded cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-slate-600">—</span>
+                          )}
+                        </td>
                       </tr>
                     );
                   })
@@ -577,87 +629,65 @@ export const CashRegisterView: React.FC = () => {
         )}
       </div>
 
-      {/* Record Expense Modal */}
-      {isExpenseOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-6 text-slate-100 shadow-2xl">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h3 className="font-bold text-white text-base">Record Operating Expense</h3>
-              <button onClick={() => setIsExpenseOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
+      {/* Daily Expense Modal (Add / Edit) */}
+      <DailyExpenseModal
+        isOpen={isExpenseOpen}
+        onClose={() => {
+          setIsExpenseOpen(false);
+          setEditingExpense(null);
+        }}
+        editingExpense={editingExpense}
+        onSaved={(_savedDate, msg) => setExpenseFeedback(msg)}
+      />
+
+      {/* Delete Expense Confirmation Modal */}
+      {deletingExpense && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cash-delete-expense-title"
+        >
+          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-5 text-slate-100 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="cash-delete-expense-title" className="font-bold text-white text-base">
+                  Delete Expense?
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  This will remove the{' '}
+                  <strong className="text-white">{deletingExpense.category}</strong> expense of{' '}
+                  <strong className="text-rose-400 font-mono">
+                    {formatCurrency(deletingExpense.amount)}
+                  </strong>{' '}
+                  on {deletingExpense.date}, restoring the cash balance and daily net profit.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingExpense(null)}
+                aria-label="Close delete confirmation"
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleExpenseSubmit} className="mt-4 space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Expense Category *</label>
-                <select
-                  value={expenseCategory}
-                  onChange={(e) => setExpenseCategory(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
-                >
-                  <option value="Unloading & Handling Labor">Unloading & Handling Labor</option>
-                  <option value="Weighing Scale Fee">Weighing Scale Fee</option>
-                  <option value="Gunny Sacks & Packaging">Gunny Sacks & Poly Bags</option>
-                  <option value="Store Tea & Refreshments">Store Tea & Refreshments</option>
-                  <option value="Transport / Lorry Freight">Transport / Lorry Freight</option>
-                  <option value="Store Rent & Electricity">Store Rent & Electricity</option>
-                  <option value="Misc Operating Expense">Other Misc Expense</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Amount (Rs.) *</label>
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  placeholder="e.g. 3500"
-                  value={expenseAmount}
-                  onChange={(e) => setExpenseAmount(e.target.value === '' ? '' : parseFloat(e.target.value) || 0)}
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Payment Channel</label>
-                <select
-                  value={expenseMode}
-                  onChange={(e) => setExpenseMode(e.target.value as 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET')}
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
-                >
-                  <option value="CASH_DRAWER">Drawer</option>
-                  <option value="BANK_UPI">Bank Account</option>
-                  <option value="WALLET">Wallet</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Description / Memo</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 5 laborers for loading 60 bags onto lorry"
-                  value={expenseDescription}
-                  onChange={(e) => setExpenseDescription(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
-                />
-              </div>
-
-              <div className="pt-2 flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsExpenseOpen(false)}
-                  className="w-1/3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="w-2/3 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                >
-                  Confirm Expense
-                </button>
-              </div>
-            </form>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeletingExpense(null)}
+                className="w-1/2 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                Keep Expense
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteExpense}
+                className="w-1/2 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold cursor-pointer"
+              >
+                Delete &amp; Restore
+              </button>
+            </div>
           </div>
         </div>
       )}

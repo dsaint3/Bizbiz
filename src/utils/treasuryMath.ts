@@ -429,3 +429,234 @@ export function applyDeletePayout(
     },
   };
 }
+
+export interface ExpenseCategoryPreset {
+  id: string;
+  label: string;
+  placeholder: string;
+}
+
+export const EXPENSE_CATEGORIES: ExpenseCategoryPreset[] = [
+  {
+    id: 'Food & Tea',
+    label: 'Food & Tea',
+    placeholder: 'e.g. Lunch, tea & refreshments for workers',
+  },
+  {
+    id: 'Transport & Fuel',
+    label: 'Transport & Fuel',
+    placeholder: 'e.g. Lorry hire, tuk-tuk, diesel / petrol',
+  },
+  {
+    id: 'Unloading & Labor',
+    label: 'Unloading & Labor',
+    placeholder: 'e.g. 4 workers unloading 60 sacks',
+  },
+  {
+    id: 'Sacks & Packaging',
+    label: 'Sacks & Packaging',
+    placeholder: 'e.g. Poly mesh sacks, twine & tags',
+  },
+  {
+    id: 'Weighing Scale Fee',
+    label: 'Weighing Scale Fee',
+    placeholder: 'e.g. Scale platform / weighbridge charge',
+  },
+  {
+    id: 'Store Rent & Bills',
+    label: 'Store Rent & Bills',
+    placeholder: 'e.g. Shop rent, electricity or water bill',
+  },
+  {
+    id: 'Other Expense',
+    label: 'Other Expense',
+    placeholder: 'e.g. Enter custom expense details',
+  },
+];
+
+export interface ExpenseState {
+  balances: MoneyBalances;
+  cashTransactions: CashTransaction[];
+}
+
+export interface ExpenseMutationResult {
+  success: boolean;
+  message: string;
+  expense?: CashTransaction;
+  nextState?: ExpenseState;
+}
+
+function validateExpenseInput(
+  balances: MoneyBalances,
+  location: MoneyLocation,
+  category: string,
+  amount: number,
+  date: string
+): string | null {
+  if (!category.trim()) {
+    return 'Please select or enter an expense category.';
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return 'Expense amount must be greater than zero.';
+  }
+  if (!date.trim()) {
+    return 'Please select a valid expense date.';
+  }
+
+  const available = balances[location] ?? 0;
+  if (amount > available) {
+    return `Insufficient funds in ${MONEY_LOCATION_LABELS[location]}! Available: ${formatRupees(available)} (requested ${formatRupees(amount)}).`;
+  }
+
+  return null;
+}
+
+export function applyCreateExpense(
+  state: ExpenseState,
+  input: {
+    category: string;
+    amount: number;
+    description?: string;
+    location: MoneyLocation;
+    date: string;
+    time: string;
+    idSeed?: number;
+  }
+): ExpenseMutationResult {
+  const cleanCategory = input.category.trim();
+  const amount = Math.round(input.amount);
+  const error = validateExpenseInput(
+    state.balances,
+    input.location,
+    cleanCategory,
+    amount,
+    input.date
+  );
+  if (error) {
+    return { success: false, message: error };
+  }
+
+  const seed = input.idSeed ?? Date.now();
+  const cleanDescription = input.description?.trim() || cleanCategory;
+  const locationLabel = MONEY_LOCATION_LABELS[input.location];
+
+  const tx: CashTransaction = {
+    id: `tx-exp-${seed}`,
+    date: input.date.trim(),
+    time: input.time,
+    type: 'OPERATING_EXPENSE',
+    category: cleanCategory,
+    amount,
+    description: cleanDescription,
+    paymentMode: locationToChannel(input.location),
+  };
+
+  return {
+    success: true,
+    message: `Recorded ${cleanCategory} expense of ${formatRupees(amount)} from ${locationLabel} (deducted from ${tx.date} profit).`,
+    expense: tx,
+    nextState: {
+      balances: {
+        ...state.balances,
+        [input.location]: state.balances[input.location] - amount,
+      },
+      cashTransactions: [tx, ...state.cashTransactions],
+    },
+  };
+}
+
+export function applyUpdateExpense(
+  state: ExpenseState,
+  input: {
+    id: string;
+    category: string;
+    amount: number;
+    description?: string;
+    location: MoneyLocation;
+    date: string;
+  }
+): ExpenseMutationResult {
+  const existing = state.cashTransactions.find(
+    (t) => t.id === input.id && t.type === 'OPERATING_EXPENSE'
+  );
+  if (!existing) {
+    return { success: false, message: 'Expense record not found.' };
+  }
+
+  const oldLocation = channelToLocation(existing.paymentMode);
+  const restoredBalances: MoneyBalances = {
+    ...state.balances,
+    [oldLocation]: (state.balances[oldLocation] ?? 0) + existing.amount,
+  };
+
+  const cleanCategory = input.category.trim();
+  const newAmount = Math.round(input.amount);
+  const error = validateExpenseInput(
+    restoredBalances,
+    input.location,
+    cleanCategory,
+    newAmount,
+    input.date
+  );
+  if (error) {
+    return { success: false, message: error };
+  }
+
+  const cleanDescription = input.description?.trim() || cleanCategory;
+  const updatedTx: CashTransaction = {
+    ...existing,
+    date: input.date.trim(),
+    category: cleanCategory,
+    amount: newAmount,
+    description: cleanDescription,
+    paymentMode: locationToChannel(input.location),
+  };
+
+  const nextTransactions = state.cashTransactions.map((t) =>
+    t.id === existing.id ? updatedTx : t
+  );
+
+  return {
+    success: true,
+    message: `Updated ${cleanCategory} expense to ${formatRupees(newAmount)} (${MONEY_LOCATION_LABELS[input.location]}).`,
+    expense: updatedTx,
+    nextState: {
+      balances: {
+        ...restoredBalances,
+        [input.location]: restoredBalances[input.location] - newAmount,
+      },
+      cashTransactions: nextTransactions,
+    },
+  };
+}
+
+export function applyDeleteExpense(
+  state: ExpenseState,
+  expenseId: string
+): ExpenseMutationResult {
+  const existing = state.cashTransactions.find(
+    (t) => t.id === expenseId && t.type === 'OPERATING_EXPENSE'
+  );
+  if (!existing) {
+    return { success: false, message: 'Expense record not found.' };
+  }
+
+  const location = channelToLocation(existing.paymentMode);
+  const nextBalances: MoneyBalances = {
+    ...state.balances,
+    [location]: (state.balances[location] ?? 0) + existing.amount,
+  };
+
+  const nextTransactions = state.cashTransactions.filter((t) => t.id !== expenseId);
+
+  return {
+    success: true,
+    message: `Deleted ${existing.category} expense (${formatRupees(existing.amount)}) and restored ${MONEY_LOCATION_LABELS[location]} & profit.`,
+    expense: existing,
+    nextState: {
+      balances: nextBalances,
+      cashTransactions: nextTransactions,
+    },
+  };
+}
+
