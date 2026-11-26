@@ -1,0 +1,761 @@
+import React, { useState, useMemo } from 'react';
+import { useChili } from '../context/ChiliContext';
+import { FarmerPurchase } from '../types';
+import { formatCurrency, formatWeight } from '../utils/tradingMath';
+import { exportWarehouseStockCSV, exportFarmerPurchasesCSV } from '../utils/exportData';
+import {
+  Package,
+  Droplets,
+  AlertCircle,
+  Plus,
+  History,
+  TrendingUp,
+  X,
+  CheckCircle2,
+  Download,
+  Scale,
+  Banknote,
+  Clock,
+  Search,
+} from 'lucide-react';
+
+export const WarehouseStockView: React.FC = () => {
+  const {
+    varieties,
+    stockLots,
+    shrinkageLogs,
+    farmerPurchases,
+    totalFarmerPayables,
+    recordShrinkage,
+    settleFarmerPayment,
+    inventoryValue,
+    totalBagsInStock,
+    totalKgInStock,
+    drawerCash,
+    bankBalance,
+  } = useChili();
+
+  const [shrinkageVarietyFilter, setShrinkageVarietyFilter] = useState<string>('ALL');
+  const [shrinkageSearch, setShrinkageSearch] = useState<string>('');
+
+  // Shrinkage modal
+  const [isShrinkageModalOpen, setIsShrinkageModalOpen] = useState(false);
+  const [selectedVarietyId, setSelectedVarietyId] = useState(varieties[0]?.id || '');
+  const [lostKg, setLostKg] = useState<number | ''>('');
+  const [reason, setReason] = useState<'DRYING_MOISTURE_LOSS' | 'STORAGE_INSPECTION' | 'HANDLING_DAMAGE'>('DRYING_MOISTURE_LOSS');
+  const [shrinkageNotes, setShrinkageNotes] = useState('');
+  const [shrinkageError, setShrinkageError] = useState<string | null>(null);
+
+  // Farmer purchase filter & settlement modal
+  const [purchaseFilter, setPurchaseFilter] = useState<'ALL' | 'UNPAID' | 'PAID'>('ALL');
+  const [purchaseSearch, setPurchaseSearch] = useState<string>('');
+  const [settlingPurchase, setSettlingPurchase] = useState<FarmerPurchase | null>(null);
+  const [settleAmount, setSettleAmount] = useState<number | ''>('');
+  const [settleMode, setSettleMode] = useState<'CASH_DRAWER' | 'BANK_UPI'>('CASH_DRAWER');
+  const [settleNotes, setSettleNotes] = useState('');
+  const [settleError, setSettleError] = useState<string | null>(null);
+  const [settleSuccess, setSettleSuccess] = useState<string | null>(null);
+
+  const selectedVariety = varieties.find((v) => v.id === selectedVarietyId);
+
+  const filteredShrinkageLogs = useMemo(() => {
+    return shrinkageLogs.filter((log) => {
+      if (shrinkageVarietyFilter !== 'ALL' && log.varietyName !== shrinkageVarietyFilter) {
+        return false;
+      }
+      if (shrinkageSearch.trim()) {
+        const q = shrinkageSearch.toLowerCase();
+        const notesMatch = log.notes ? log.notes.toLowerCase().includes(q) : false;
+        const varietyMatch = log.varietyName.toLowerCase().includes(q);
+        const reasonMatch = log.reason.toLowerCase().includes(q);
+        return notesMatch || varietyMatch || reasonMatch;
+      }
+      return true;
+    });
+  }, [shrinkageLogs, shrinkageVarietyFilter, shrinkageSearch]);
+
+  const filteredPurchases = useMemo(() => {
+    return farmerPurchases.filter((p) => {
+      const hasPayable = (p.unpaidPayableToFarmer || 0) > 0;
+      if (purchaseFilter === 'UNPAID' && !hasPayable) return false;
+      if (purchaseFilter === 'PAID' && hasPayable) return false;
+
+      if (purchaseSearch.trim()) {
+        const q = purchaseSearch.toLowerCase();
+        const nameMatch = p.farmerName.toLowerCase().includes(q);
+        const phoneMatch = p.phone?.toLowerCase().includes(q);
+        const villageMatch = p.village?.toLowerCase().includes(q);
+        const invoiceMatch = p.invoiceNo.toLowerCase().includes(q);
+        return nameMatch || phoneMatch || villageMatch || invoiceMatch;
+      }
+      return true;
+    });
+  }, [farmerPurchases, purchaseFilter, purchaseSearch]);
+
+  const handleShrinkageSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setShrinkageError(null);
+
+    const kg = typeof lostKg === 'number' ? lostKg : 0;
+    if (kg <= 0) {
+      setShrinkageError('Please enter weight lost in kilograms');
+      return;
+    }
+
+    const res = recordShrinkage(selectedVarietyId, kg, reason, shrinkageNotes);
+    if (!res.success) {
+      setShrinkageError(res.message);
+    } else {
+      setIsShrinkageModalOpen(false);
+      setLostKg('');
+      setShrinkageNotes('');
+    }
+  };
+
+  const handleOpenSettleModal = (purchase: FarmerPurchase) => {
+    setSettlingPurchase(purchase);
+    setSettleAmount(purchase.unpaidPayableToFarmer || 0);
+    setSettleMode('CASH_DRAWER');
+    setSettleNotes('');
+    setSettleError(null);
+    setSettleSuccess(null);
+  };
+
+  const handleSettleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settlingPurchase) return;
+    setSettleError(null);
+
+    const amt = typeof settleAmount === 'number' ? settleAmount : 0;
+    if (amt <= 0) {
+      setSettleError('Please enter a valid payment amount');
+      return;
+    }
+
+    const res = settleFarmerPayment(settlingPurchase.id, amt, settleMode, settleNotes);
+    if (!res.success) {
+      setSettleError(res.message);
+    } else {
+      setSettleSuccess(res.message);
+      setTimeout(() => {
+        setSettlingPurchase(null);
+        setSettleSuccess(null);
+      }, 1500);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white tracking-tight">Chilli Warehouse & Inventory</h1>
+          <p className="text-xs text-slate-400 mt-1">
+            Real-time stock valuation for Wanni & MICH chilli, farmer scale tickets, and pay-later settlements.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => exportWarehouseStockCSV(varieties, shrinkageLogs)}
+            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Download Stock & Shrinkage CSV"
+          >
+            <Download className="w-4 h-4 text-emerald-400" />
+            <span>Export Stock CSV</span>
+          </button>
+
+          <button
+            onClick={() => exportFarmerPurchasesCSV(farmerPurchases)}
+            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Download Farmer Purchases & Payables CSV"
+          >
+            <Download className="w-4 h-4 text-amber-400" />
+            <span>Export Purchases CSV</span>
+          </button>
+
+          <button
+            onClick={() => setIsShrinkageModalOpen(true)}
+            className="px-3.5 py-2 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Droplets className="w-4 h-4 text-amber-400" />
+            <span>Log Moisture Loss</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Warehouse Summary Totals */}
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <span className="text-xs text-slate-400">Total Warehouse Valuation:</span>
+          <div className="text-2xl font-bold text-amber-400 font-mono mt-1 tabular-nums">
+            {formatCurrency(inventoryValue)}
+          </div>
+          <span className="text-[11px] text-slate-500 mt-1 block">Based on weighted purchase cost (WAC)</span>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <span className="text-xs text-slate-400">Total Bags in Storage:</span>
+          <div className="text-2xl font-bold text-white font-mono mt-1 tabular-nums">
+            {totalBagsInStock} Bags
+          </div>
+          <span className="text-[11px] text-slate-500 mt-1 block">Across warehouse storage stacks</span>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <span className="text-xs text-slate-400">Total Net Chilli Weight:</span>
+          <div className="text-2xl font-bold text-white font-mono mt-1 tabular-nums">
+            {formatWeight(totalKgInStock)}
+          </div>
+          <span className="text-[11px] text-slate-500 mt-1 block">Excluding bag tare weight</span>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <span className="text-xs text-slate-400">Farmer Payables Owed:</span>
+          <div className={`text-2xl font-bold font-mono mt-1 tabular-nums ${totalFarmerPayables > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+            {formatCurrency(totalFarmerPayables)}
+          </div>
+          <span className="text-[11px] text-slate-500 mt-1 block">
+            {totalFarmerPayables > 0 ? 'Pending deferred payments to farmers' : 'All farmers 100% paid'}
+          </span>
+        </div>
+      </div>
+
+      {/* Varieties Detailed Cards: Wanni & MICH */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {varieties.map((v) => {
+          const totalCostVal = v.netKgInStock * v.avgCostPerKg;
+          const totalMarketVal = v.netKgInStock * v.benchmarkMarketRate;
+          const spread = totalMarketVal - totalCostVal;
+
+          return (
+            <div
+              key={v.id}
+              className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 shadow"
+            >
+              <div className="flex items-start justify-between pb-3 border-b border-slate-800">
+                <div>
+                  <h3 className="text-lg font-bold text-white">{v.name} Chilli</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">{v.localName} · {v.grade}</p>
+                </div>
+                <div className="text-right">
+                  <span className="text-sm font-bold text-amber-400 font-mono">{v.bagsInStock} Bags</span>
+                  <div className="text-xs text-slate-400 font-mono">{formatWeight(v.netKgInStock)}</div>
+                </div>
+              </div>
+
+              {v.description && (
+                <p className="text-xs text-slate-400 italic">{v.description}</p>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 bg-slate-800/40 p-3.5 rounded-lg border border-slate-800/80 text-xs">
+                <div>
+                  <span className="text-slate-400">Weighted Avg Cost:</span>
+                  <div className="font-bold text-white font-mono text-sm mt-0.5">
+                    Rs. {v.avgCostPerKg.toLocaleString('en-LK')}/kg
+                  </div>
+                </div>
+                <div>
+                  <span className="text-slate-400">Market Benchmark Rate:</span>
+                  <div className="font-bold text-emerald-400 font-mono text-sm mt-0.5">
+                    Rs. {v.benchmarkMarketRate.toLocaleString('en-LK')}/kg
+                  </div>
+                </div>
+                <div>
+                  <span className="text-slate-400">Stock Valuation:</span>
+                  <div className="font-bold text-amber-400 font-mono text-sm mt-0.5">
+                    {formatCurrency(totalCostVal)}
+                  </div>
+                </div>
+                <div>
+                  <span className="text-slate-400">Unrealized Spread:</span>
+                  <div className="font-bold text-emerald-400 font-mono text-sm mt-0.5">
+                    + {formatCurrency(spread)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Active Stock Batches by Purchase Price */}
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Active Stock Batches by Purchase Price
+                </div>
+                <div className="space-y-1.5">
+                  {stockLots
+                    .filter((l) => l.varietyId === v.id && l.remainingWeightKg > 0)
+                    .map((lot) => (
+                      <div
+                        key={lot.id}
+                        className="flex items-center justify-between text-xs bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono font-bold text-emerald-400">
+                            Rs. {lot.ratePerKg}/kg
+                          </span>
+                          <span className="text-slate-300 ml-2">{lot.farmerName}</span>
+                          <span className="text-slate-500 font-mono text-[11px] ml-1.5">
+                            ({lot.date}{lot.time ? ` · ${lot.time}` : ''})
+                          </span>
+                        </div>
+                        <div className="font-mono text-slate-200 font-semibold shrink-0 ml-2">
+                          {formatWeight(lot.remainingWeightKg)}{' '}
+                          <span className="text-slate-500 font-normal">({lot.remainingBags}b)</span>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* SECTION: Farmer Inward Purchases & Pay-Later Settlements */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Scale className="w-5 h-5 text-red-500" />
+              <span>Farmer Purchases & Pay-Later Ledger</span>
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Review all scale intake vouchers, spot cash paid, and settle pending pay-later debts to farmers.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Filter buttons */}
+            <div className="bg-slate-800 p-1 rounded-lg flex text-xs">
+              <button
+                onClick={() => setPurchaseFilter('ALL')}
+                className={`px-3 py-1 rounded transition-colors cursor-pointer ${
+                  purchaseFilter === 'ALL' ? 'bg-slate-700 text-white font-bold' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                All Purchases
+              </button>
+              <button
+                onClick={() => setPurchaseFilter('UNPAID')}
+                className={`px-3 py-1 rounded transition-colors cursor-pointer ${
+                  purchaseFilter === 'UNPAID' ? 'bg-amber-900/60 text-amber-300 font-bold' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Pay Later Due
+              </button>
+              <button
+                onClick={() => setPurchaseFilter('PAID')}
+                className={`px-3 py-1 rounded transition-colors cursor-pointer ${
+                  purchaseFilter === 'PAID' ? 'bg-emerald-950/60 text-emerald-300 font-bold' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Fully Settled
+              </button>
+            </div>
+
+            {/* Search */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                placeholder="Search farmer, phone, village..."
+                value={purchaseSearch}
+                onChange={(e) => setPurchaseSearch(e.target.value)}
+                className="pl-8 pr-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500 w-48"
+              />
+            </div>
+          </div>
+        </div>
+
+        {filteredPurchases.length === 0 ? (
+          <div className="p-6 text-center text-slate-500 text-xs border border-dashed border-slate-800 rounded-lg">
+            No farmer purchases found matching your search.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="bg-slate-800/60 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
+                <tr>
+                  <th className="px-4 py-2.5">Voucher & Date</th>
+                  <th className="px-4 py-2.5">Farmer & Village</th>
+                  <th className="px-4 py-2.5">Variety</th>
+                  <th className="px-4 py-2.5">Sacks & Net Kg</th>
+                  <th className="px-4 py-2.5">Rate / kg</th>
+                  <th className="px-4 py-2.5">Total Value</th>
+                  <th className="px-4 py-2.5">Cash Paid</th>
+                  <th className="px-4 py-2.5">Pay Later Balance</th>
+                  <th className="px-4 py-2.5 text-right">Payment Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {filteredPurchases.map((p) => {
+                  const hasPayable = (p.unpaidPayableToFarmer || 0) > 0;
+                  return (
+                    <tr key={p.id} className="hover:bg-slate-800/30">
+                      <td className="px-4 py-3 font-mono">
+                        <div className="font-bold text-white">{p.invoiceNo}</div>
+                        <div className="text-[11px] text-slate-500">{p.date}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-white">{p.farmerName}</div>
+                        <div className="text-[11px] text-slate-400">{p.village || 'Local'} {p.phone ? `· ${p.phone}` : ''}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="font-semibold text-amber-400">{p.varietyName}</span>
+                      </td>
+                      <td className="px-4 py-3 font-mono">
+                        <div>{formatWeight(p.netWeightKg)}</div>
+                        <div className="text-[11px] text-slate-400">{p.bagsCount} sacks</div>
+                      </td>
+                      <td className="px-4 py-3 font-mono">
+                        Rs. {p.ratePerKg.toLocaleString('en-LK')}/kg
+                      </td>
+                      <td className="px-4 py-3 font-mono font-bold text-white">
+                        {formatCurrency(p.totalGrossAmount)}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-emerald-400">
+                        {formatCurrency(p.netCashPaidToFarmer)}
+                      </td>
+                      <td className="px-4 py-3 font-mono">
+                        {hasPayable ? (
+                          <div className="text-amber-400 font-bold">
+                            {formatCurrency(p.unpaidPayableToFarmer)}
+                            <div className="text-[10px] text-amber-300 font-sans font-normal">
+                              Due: {p.paymentDueDate}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-500">Rs. 0</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {hasPayable ? (
+                          <button
+                            onClick={() => handleOpenSettleModal(p)}
+                            className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded text-xs font-semibold transition-colors cursor-pointer shadow-sm"
+                          >
+                            Settle Pay Later
+                          </button>
+                        ) : (
+                          <span className="text-emerald-400 font-semibold text-xs flex items-center justify-end gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Paid in Full</span>
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Shrinkage Loss History & Moisture Guard */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Droplets className="w-5 h-5 text-amber-400" />
+              <span>Fresh Green Transpiration & Shrinkage History</span>
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Green chilli loses moisture weight while sitting in warehouse. Log drop tests to ensure cost accuracy.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <select
+              value={shrinkageVarietyFilter}
+              onChange={(e) => setShrinkageVarietyFilter(e.target.value)}
+              className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none"
+            >
+              <option value="ALL">All Varieties</option>
+              <option value="Wanni">Wanni Only</option>
+              <option value="MICH">MICH Only</option>
+            </select>
+            <input
+              type="text"
+              placeholder="Search notes or reason..."
+              value={shrinkageSearch}
+              onChange={(e) => setShrinkageSearch(e.target.value)}
+              className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none w-44"
+            />
+          </div>
+        </div>
+
+        {filteredShrinkageLogs.length === 0 ? (
+          <div className="p-6 text-center text-slate-500 text-xs border border-dashed border-slate-800 rounded-lg">
+            No shrinkage adjustments found matching this filter.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="bg-slate-800/60 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
+                <tr>
+                  <th className="px-4 py-2.5">Date</th>
+                  <th className="px-4 py-2.5">Chilli Variety</th>
+                  <th className="px-4 py-2.5">Weight Drop</th>
+                  <th className="px-4 py-2.5">Reason</th>
+                  <th className="px-4 py-2.5 text-right">Estimated Cost Impact</th>
+                  <th className="px-4 py-2.5">Notes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {filteredShrinkageLogs.map((log) => (
+                  <tr key={log.id} className="hover:bg-slate-800/30">
+                    <td className="px-4 py-3 font-mono text-slate-400">{log.date}</td>
+                    <td className="px-4 py-3 font-semibold text-white">{log.varietyName}</td>
+                    <td className="px-4 py-3 font-mono text-amber-400 font-bold">-{log.lostKg} kg</td>
+                    <td className="px-4 py-3 text-slate-400">
+                      {log.reason === 'DRYING_MOISTURE_LOSS' && 'Fresh Transpiration Moisture Loss'}
+                      {log.reason === 'STORAGE_INSPECTION' && 'Storage Scale Recalibration'}
+                      {log.reason === 'HANDLING_DAMAGE' && 'Handling & Packaging Drop'}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-rose-400">
+                      -{formatCurrency(log.estimatedCostLoss)}
+                    </td>
+                    <td className="px-4 py-3 text-slate-400 italic">{log.notes || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Settle Farmer Payment Modal */}
+      {settlingPurchase && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-6 text-slate-100 shadow-2xl my-6">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <Banknote className="w-5 h-5 text-emerald-400" />
+                <h3 className="font-bold text-white text-base">Settle Farmer Pay-Later Debt</h3>
+              </div>
+              <button
+                onClick={() => setSettlingPurchase(null)}
+                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSettleSubmit} className="mt-4 space-y-4">
+              {settleError && (
+                <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded text-rose-300 text-xs">
+                  {settleError}
+                </div>
+              )}
+
+              {settleSuccess && (
+                <div className="p-2.5 bg-emerald-950/60 border border-emerald-800 rounded text-emerald-300 text-xs flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{settleSuccess}</span>
+                </div>
+              )}
+
+              {/* Farmer and voucher summary */}
+              <div className="p-3 bg-slate-800/60 rounded-lg text-xs space-y-1.5 border border-slate-700/60 font-mono">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Farmer:</span>
+                  <span className="font-bold text-white">{settlingPurchase.farmerName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Voucher No:</span>
+                  <span className="text-slate-200">{settlingPurchase.invoiceNo}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Remaining Balance Owed:</span>
+                  <span className="text-amber-400 font-bold">{formatCurrency(settlingPurchase.unpaidPayableToFarmer)}</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Payment Amount to Settle (Rs.) *
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max={settlingPurchase.unpaidPayableToFarmer}
+                  required
+                  value={settleAmount}
+                  onChange={(e) => setSettleAmount(e.target.value === '' ? '' : parseFloat(e.target.value) || 0)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Payment Account *
+                </label>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSettleMode('CASH_DRAWER')}
+                    className={`p-2 rounded-lg border text-left cursor-pointer ${
+                      settleMode === 'CASH_DRAWER'
+                        ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold'
+                        : 'bg-slate-800 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    <div>Cash Drawer</div>
+                    <div className="text-[10px] text-slate-400 font-mono mt-0.5">Avail: {formatCurrency(drawerCash)}</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSettleMode('BANK_UPI')}
+                    className={`p-2 rounded-lg border text-left cursor-pointer ${
+                      settleMode === 'BANK_UPI'
+                        ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold'
+                        : 'bg-slate-800 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    <div>Bank Transfer</div>
+                    <div className="text-[10px] text-slate-400 font-mono mt-0.5">Avail: {formatCurrency(bankBalance)}</div>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Settlement Notes / Memo (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Paid in cash at shop morning session"
+                  value={settleNotes}
+                  onChange={(e) => setSettleNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
+              </div>
+
+              <div className="pt-2 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSettlingPurchase(null)}
+                  className="w-1/3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="w-2/3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Confirm Payout
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Shrinkage Modal */}
+      {isShrinkageModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-6 text-slate-100 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <Droplets className="w-5 h-5 text-amber-400" />
+                <h3 className="font-bold text-white text-base">Log Moisture Shrinkage</h3>
+              </div>
+              <button
+                onClick={() => setIsShrinkageModalOpen(false)}
+                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleShrinkageSubmit} className="mt-4 space-y-4">
+              {shrinkageError && (
+                <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded text-rose-300 text-xs">
+                  {shrinkageError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Chilli Variety *
+                </label>
+                <select
+                  value={selectedVarietyId}
+                  onChange={(e) => setSelectedVarietyId(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                >
+                  {varieties.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} (Current: {v.netKgInStock} kg)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Weight Lost (kg) *
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  required
+                  placeholder="e.g. 25"
+                  value={lostKg}
+                  onChange={(e) => setLostKg(e.target.value === '' ? '' : parseFloat(e.target.value) || 0)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Reason for Weight Drop
+                </label>
+                <select
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                >
+                  <option value="DRYING_MOISTURE_LOSS">Fresh Green Transpiration & Weight Drop</option>
+                  <option value="STORAGE_INSPECTION">Storage Scale Recalibration</option>
+                  <option value="HANDLING_DAMAGE">Handling & Packing Drop</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Audit Notes
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Weighed green sack stack after 2 days storage in warehouse"
+                  value={shrinkageNotes}
+                  onChange={(e) => setShrinkageNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
+              </div>
+
+              <div className="pt-2 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIsShrinkageModalOpen(false)}
+                  className="w-1/3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="w-2/3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Adjust Physical Stock
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,8 @@
+{
+  "name": "Remix Chilli Ledger \u0026 Capital Guard",
+  "description": "Complete accounting, stock inventory, daily profits tracker, and credit management for wholesale chilli trading.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,377 @@
+import {
+  ChiliVariety,
+  FarmerPurchase,
+  BuyerSale,
+  CashTransaction,
+  ShrinkageLog,
+  EodReconciliation,
+  BuyerContact,
+  StockLot,
+  ManualDailyProfitEntry,
+} from '../types';
+
+export const LEGACY_STORAGE_PREFIX = 'chilli_ledger_data_v6';
+export const UNIFIED_STORAGE_KEY = 'chilli_ledger_snapshot_v6';
+export const LEDGER_SCHEMA_VERSION = 6;
+
+export const IDB_DB_NAME = 'ChilliLedgerDB';
+export const IDB_VERSION = 1;
+export const IDB_STORE_NAME = 'ledger_snapshots';
+export const IDB_PRIMARY_KEY = 'primary';
+
+export interface PersistedLedgerSnapshot {
+  version: number;
+  updatedAt: number;
+  varieties: ChiliVariety[];
+  stockLots: StockLot[];
+  manualDailyProfits: Record<string, ManualDailyProfitEntry>;
+  drawerCash: number;
+  bankBalance: number;
+  farmerPurchases: FarmerPurchase[];
+  buyerSales: BuyerSale[];
+  cashTransactions: CashTransaction[];
+  shrinkageLogs: ShrinkageLog[];
+  eodHistory: EodReconciliation[];
+  buyerContacts: BuyerContact[];
+}
+
+export interface StorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+}
+
+const LEGACY_KEYS = [
+  'varieties',
+  'stockLots',
+  'manualProfits',
+  'drawerCash',
+  'bankBalance',
+  'purchases',
+  'sales',
+  'transactions',
+  'shrinkage',
+  'eod',
+  'buyerContacts',
+] as const;
+
+export function isValidLedgerSnapshot(data: unknown): data is PersistedLedgerSnapshot {
+  if (!data || typeof data !== 'object') return false;
+  const candidate = data as Partial<PersistedLedgerSnapshot>;
+  return (
+    Array.isArray(candidate.varieties) &&
+    Array.isArray(candidate.stockLots) &&
+    Array.isArray(candidate.farmerPurchases) &&
+    Array.isArray(candidate.buyerSales) &&
+    Array.isArray(candidate.cashTransactions) &&
+    Array.isArray(candidate.shrinkageLogs) &&
+    Array.isArray(candidate.eodHistory) &&
+    Array.isArray(candidate.buyerContacts) &&
+    typeof candidate.drawerCash === 'number' &&
+    typeof candidate.bankBalance === 'number' &&
+    typeof candidate.manualDailyProfits === 'object' &&
+    candidate.manualDailyProfits !== null
+  );
+}
+
+/**
+ * Pure helper to determine which durable snapshot (IndexedDB vs localStorage) is fresher.
+ */
+export function selectNewerSnapshot(
+  localSnap: PersistedLedgerSnapshot | null,
+  idbSnap: PersistedLedgerSnapshot | null
+): { source: 'idb' | 'local' | 'none'; snapshot: PersistedLedgerSnapshot | null } {
+  const validLocal = isValidLedgerSnapshot(localSnap) ? localSnap : null;
+  const validIdb = isValidLedgerSnapshot(idbSnap) ? idbSnap : null;
+
+  if (validIdb && !validLocal) {
+    return { source: 'idb', snapshot: validIdb };
+  }
+  if (validLocal && !validIdb) {
+    return { source: 'local', snapshot: validLocal };
+  }
+  if (validIdb && validLocal) {
+    const idbTs = typeof validIdb.updatedAt === 'number' ? validIdb.updatedAt : 0;
+    const localTs = typeof validLocal.updatedAt === 'number' ? validLocal.updatedAt : 0;
+    if (idbTs > localTs) {
+      return { source: 'idb', snapshot: validIdb };
+    }
+    return { source: 'local', snapshot: validLocal };
+  }
+  return { source: 'none', snapshot: null };
+}
+
+function getBrowserStorage(): StorageLike | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Reads the persisted ledger synchronously from localStorage (unified snapshot first,
+ * falling back seamlessly to legacy per-collection keys if present).
+ */
+export function readSnapshotFromLocalStorage(
+  fallbackDefaults: Omit<PersistedLedgerSnapshot, 'version' | 'updatedAt'>,
+  storage: StorageLike | null = getBrowserStorage()
+): PersistedLedgerSnapshot | null {
+  if (!storage) return null;
+
+  try {
+    const unifiedRaw = storage.getItem(UNIFIED_STORAGE_KEY);
+    if (unifiedRaw) {
+      const parsed = JSON.parse(unifiedRaw);
+      if (isValidLedgerSnapshot(parsed)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Fall through to legacy keys
+  }
+
+  // Check if any legacy per-key entries exist
+  try {
+    const hasAnyLegacy = LEGACY_KEYS.some(
+      (suffix) => storage.getItem(`${LEGACY_STORAGE_PREFIX}_${suffix}`) !== null
+    );
+    if (!hasAnyLegacy) return null;
+
+    const readKey = <T,>(suffix: string, def: T): T => {
+      try {
+        const raw = storage.getItem(`${LEGACY_STORAGE_PREFIX}_${suffix}`);
+        return raw !== null ? (JSON.parse(raw) as T) : def;
+      } catch {
+        return def;
+      }
+    };
+
+    const assembled: PersistedLedgerSnapshot = {
+      version: LEDGER_SCHEMA_VERSION,
+      updatedAt: 1, // Older than fresh IndexedDB timestamps so fresher IDB wins if present
+      varieties: readKey('varieties', fallbackDefaults.varieties),
+      stockLots: readKey('stockLots', fallbackDefaults.stockLots),
+      manualDailyProfits: readKey('manualProfits', fallbackDefaults.manualDailyProfits),
+      drawerCash: readKey('drawerCash', fallbackDefaults.drawerCash),
+      bankBalance: readKey('bankBalance', fallbackDefaults.bankBalance),
+      farmerPurchases: readKey('purchases', fallbackDefaults.farmerPurchases),
+      buyerSales: readKey('sales', fallbackDefaults.buyerSales),
+      cashTransactions: readKey('transactions', fallbackDefaults.cashTransactions),
+      shrinkageLogs: readKey('shrinkage', fallbackDefaults.shrinkageLogs),
+      eodHistory: readKey('eod', fallbackDefaults.eodHistory),
+      buyerContacts: readKey('buyerContacts', fallbackDefaults.buyerContacts),
+    };
+
+    return isValidLedgerSnapshot(assembled) ? assembled : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSnapshotToLocalStorage(
+  snapshot: PersistedLedgerSnapshot,
+  storage: StorageLike | null = getBrowserStorage()
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(UNIFIED_STORAGE_KEY, JSON.stringify(snapshot));
+    // Keep per-collection keys mirrored for backwards compatibility
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_varieties`, JSON.stringify(snapshot.varieties));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_stockLots`, JSON.stringify(snapshot.stockLots));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_manualProfits`, JSON.stringify(snapshot.manualDailyProfits));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_drawerCash`, JSON.stringify(snapshot.drawerCash));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_bankBalance`, JSON.stringify(snapshot.bankBalance));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_purchases`, JSON.stringify(snapshot.farmerPurchases));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_sales`, JSON.stringify(snapshot.buyerSales));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_transactions`, JSON.stringify(snapshot.cashTransactions));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_shrinkage`, JSON.stringify(snapshot.shrinkageLogs));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_eod`, JSON.stringify(snapshot.eodHistory));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_buyerContacts`, JSON.stringify(snapshot.buyerContacts));
+    return true;
+  } catch (err) {
+    console.warn('localStorage quota/sync warning (IndexedDB remains active):', err);
+    return false;
+  }
+}
+
+export function clearLocalStorageLedger(storage: StorageLike | null = getBrowserStorage()): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(UNIFIED_STORAGE_KEY);
+    for (const suffix of LEGACY_KEYS) {
+      storage.removeItem(`${LEGACY_STORAGE_PREFIX}_${suffix}`);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function openLedgerIndexedDB(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    try {
+      const request = indexedDB.open(IDB_DB_NAME, IDB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+          db.createObjectStore(IDB_STORE_NAME);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => {
+        console.warn('IndexedDB open warning:', request.error);
+        resolve(null);
+      };
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function readSnapshotFromIndexedDB(): Promise<PersistedLedgerSnapshot | null> {
+  const db = await openLedgerIndexedDB();
+  if (!db) return null;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      const req = store.get(IDB_PRIMARY_KEY);
+      req.onsuccess = () => {
+        const res = req.result;
+        db.close();
+        resolve(isValidLedgerSnapshot(res) ? res : null);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+}
+
+export async function writeSnapshotToIndexedDB(snapshot: PersistedLedgerSnapshot): Promise<boolean> {
+  const db = await openLedgerIndexedDB();
+  if (!db) return false;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      store.put(snapshot, IDB_PRIMARY_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        console.warn('IndexedDB write error:', tx.error);
+        db.close();
+        resolve(false);
+      };
+    } catch {
+      db.close();
+      resolve(false);
+    }
+  });
+}
+
+export async function clearIndexedDBLedger(): Promise<void> {
+  const db = await openLedgerIndexedDB();
+  if (!db) return;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      store.delete(IDB_PRIMARY_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.persist) {
+      return await navigator.storage.persist();
+    }
+  } catch {
+    // Ignore unsupported environments
+  }
+  return false;
+}
+
+export interface ParsedBackupResult {
+  success: boolean;
+  message: string;
+  data?: Partial<PersistedLedgerSnapshot> & { varieties: ChiliVariety[] };
+  summary?: {
+    stockLotsCount: number;
+    salesCount: number;
+    purchasesCount: number;
+    buyersCount: number;
+  };
+}
+
+/**
+ * Pure validator/parser for JSON ledger backup files before importing into app state.
+ */
+export function parseBackupJson(rawJson: string): ParsedBackupResult {
+  if (!rawJson || !rawJson.trim()) {
+    return { success: false, message: 'Backup file is empty.' };
+  }
+
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object') {
+      return { success: false, message: 'Invalid backup format: expected a JSON object.' };
+    }
+    if (!Array.isArray(parsed.varieties) || parsed.varieties.length === 0) {
+      return { success: false, message: 'Invalid backup file: missing chilli varieties data.' };
+    }
+
+    const stockLotsCount = Array.isArray(parsed.stockLots) ? parsed.stockLots.length : 0;
+    const salesCount = Array.isArray(parsed.buyerSales) ? parsed.buyerSales.length : 0;
+    const purchasesCount = Array.isArray(parsed.farmerPurchases) ? parsed.farmerPurchases.length : 0;
+    const buyersCount = Array.isArray(parsed.buyerContacts) ? parsed.buyerContacts.length : 0;
+
+    return {
+      success: true,
+      message: `Backup restored: ${stockLotsCount} stock batches, ${salesCount} sales, ${purchasesCount} purchases, and ${buyersCount} buyers.`,
+      data: parsed,
+      summary: {
+        stockLotsCount,
+        salesCount,
+        purchasesCount,
+        buyersCount,
+      },
+    };
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : 'Invalid JSON syntax';
+    return { success: false, message: `Could not read JSON backup file: ${detail}` };
+  }
+}
+
+export function buildBackupFilename(dateStr: string = new Date().toISOString().split('T')[0]): string {
+  return `chilli_ledger_backup_${dateStr}.json`;
+}
+

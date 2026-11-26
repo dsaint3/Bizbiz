@@ -1,0 +1,1410 @@
+import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import {
+  ChiliVariety,
+  FarmerPurchase,
+  BuyerSale,
+  SaleItem,
+  CashTransaction,
+  ShrinkageLog,
+  EodReconciliation,
+  CreditPaymentRecord,
+  DailyProfitSummary,
+  BuyerContact,
+  BuyerSummary,
+  StockLot,
+  LotAllocation,
+  ManualDailyProfitEntry,
+} from '../types';
+import {
+  INITIAL_VARIETIES,
+  INITIAL_STOCK_LOTS,
+  INITIAL_DRAWER_CASH,
+  INITIAL_PURCHASES,
+  INITIAL_SALES,
+  INITIAL_TRANSACTIONS,
+  INITIAL_SHRINKAGE,
+  INITIAL_BUYER_CONTACTS,
+} from '../data/seedData';
+import {
+  calculateNetWeight,
+  calculateWorkingCapital,
+  calculateCreditAging,
+  CreditAgingSummary,
+  calculateLotSaleProfit,
+  allocateFifoFromStockLots,
+  deductFromStockLots,
+  summarizeVarietyStockFromLots,
+} from '../utils/tradingMath';
+import {
+  LEDGER_SCHEMA_VERSION,
+  PersistedLedgerSnapshot,
+  readSnapshotFromLocalStorage,
+  writeSnapshotToLocalStorage,
+  clearLocalStorageLedger,
+  readSnapshotFromIndexedDB,
+  writeSnapshotToIndexedDB,
+  clearIndexedDBLedger,
+  selectNewerSnapshot,
+  requestPersistentStorage,
+  parseBackupJson,
+} from '../utils/ledgerStorage';
+
+interface ChiliContextType {
+  varieties: ChiliVariety[];
+  stockLots: StockLot[];
+  manualDailyProfits: Record<string, ManualDailyProfitEntry>;
+  drawerCash: number;
+  bankBalance: number;
+  farmerPurchases: FarmerPurchase[];
+  buyerSales: BuyerSale[];
+  cashTransactions: CashTransaction[];
+  shrinkageLogs: ShrinkageLog[];
+  eodHistory: EodReconciliation[];
+  buyerContacts: BuyerContact[];
+  todayDate: string;
+
+  // Derived metrics
+  totalWorkingCapital: number;
+  inventoryValue: number;
+  uncollectedCredits: number;
+  totalFarmerPayables: number;
+  totalBagsInStock: number;
+  totalKgInStock: number;
+  creditAging: CreditAgingSummary;
+  capitalMeltRisk: number;
+  dailyProfitsHistory: DailyProfitSummary[];
+  todayProfitSummary: DailyProfitSummary;
+  buyersDirectory: BuyerSummary[];
+  totalBuyersCount: number;
+  todayStats: {
+    farmerPayouts: number;
+    salesGross: number;
+    cashCollected: number;
+    realizedProfit: number;
+    expenses: number;
+    netProfit: number;
+  };
+
+  // Actions
+  addBuyerContact: (data: {
+    name: string;
+    phone: string;
+    town?: string;
+    notes?: string;
+  }) => { success: boolean; message: string; contact?: BuyerContact };
+  addFarmerPurchase: (data: {
+    farmerName: string;
+    phone: string;
+    village: string;
+    varietyId: string;
+    bagsCount: number;
+    grossWeightKg: number;
+    tarePerBagKg: number;
+    ratePerKg: number;
+    unloadingLaborFee: number;
+    weighScaleFee: number;
+    paymentType?: 'FULL_CASH' | 'PAY_LATER' | 'SPLIT';
+    cashPaidNow?: number;
+    paymentDueDate?: string;
+    paymentModeForCash?: 'CASH' | 'BANK_UPI';
+    notes?: string;
+  }) => { success: boolean; message: string; purchase?: FarmerPurchase };
+
+  settleFarmerPayment: (
+    purchaseId: string,
+    amount: number,
+    paymentMode: 'CASH_DRAWER' | 'BANK_UPI',
+    notes?: string
+  ) => { success: boolean; message: string };
+
+  addBuyerSale: (data: {
+    buyerName: string;
+    buyerPhone: string;
+    items?: Array<{
+      varietyId: string;
+      bagsCount: number;
+      netWeightKg: number;
+      ratePerKg: number;
+      lotAllocations?: Array<{
+        lotId: string;
+        weightKg: number;
+        bagsCount: number;
+      }>;
+    }>;
+    varietyId?: string;
+    bagsCount?: number;
+    netWeightKg?: number;
+    ratePerKg?: number;
+    cashReceivedNow: number;
+    dueDate: string;
+    paymentModeForCash: 'CASH' | 'BANK_UPI';
+    notes?: string;
+  }) => { success: boolean; message: string; sale?: BuyerSale };
+
+  saveManualDailyProfit: (entry: ManualDailyProfitEntry) => void;
+  clearManualDailyProfit: (date: string) => void;
+
+  recordCreditPayment: (
+    saleId: string,
+    amount: number,
+    paymentMode: 'CASH' | 'BANK_UPI',
+    referenceNo?: string,
+    notes?: string
+  ) => { success: boolean; message: string };
+
+  recordShrinkage: (
+    varietyId: string,
+    lostKg: number,
+    reason: 'DRYING_MOISTURE_LOSS' | 'STORAGE_INSPECTION' | 'HANDLING_DAMAGE',
+    notes?: string
+  ) => { success: boolean; message: string };
+
+  recordCashExpense: (
+    category: string,
+    amount: number,
+    description: string,
+    mode?: 'CASH_DRAWER' | 'BANK_UPI'
+  ) => void;
+
+  recordCapitalInjection: (
+    amount: number,
+    mode: 'CASH_DRAWER' | 'BANK_UPI',
+    description: string
+  ) => void;
+
+  saveEodReconciliation: (
+    denominations: {
+      d5000: number;
+      d1000: number;
+      d500: number;
+      d100: number;
+      d50: number;
+      d20: number;
+      coins: number;
+    },
+    notes?: string
+  ) => EodReconciliation;
+
+  resetToDemoData: () => void;
+  exportDataJson: () => string;
+  importDataJson: (json: string) => { success: boolean; message: string };
+}
+
+const ChiliContext = createContext<ChiliContextType | null>(null);
+
+export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const todayDate = '2026-10-28';
+
+  const defaultLedger = useMemo(
+    () => ({
+      varieties: INITIAL_VARIETIES,
+      stockLots: INITIAL_STOCK_LOTS,
+      manualDailyProfits: {} as Record<string, ManualDailyProfitEntry>,
+      drawerCash: INITIAL_DRAWER_CASH,
+      bankBalance: 1250000,
+      farmerPurchases: INITIAL_PURCHASES,
+      buyerSales: INITIAL_SALES,
+      cashTransactions: INITIAL_TRANSACTIONS,
+      shrinkageLogs: INITIAL_SHRINKAGE,
+      eodHistory: [] as EodReconciliation[],
+      buyerContacts: INITIAL_BUYER_CONTACTS,
+    }),
+    []
+  );
+
+  // Fast synchronous initial load from localStorage (unified snapshot or legacy keys)
+  const initialLocalSnap = useMemo(
+    () => readSnapshotFromLocalStorage(defaultLedger),
+    [defaultLedger]
+  );
+
+  const [varieties, setVarieties] = useState<ChiliVariety[]>(
+    () => initialLocalSnap?.varieties ?? INITIAL_VARIETIES
+  );
+  const [stockLots, setStockLots] = useState<StockLot[]>(
+    () => initialLocalSnap?.stockLots ?? INITIAL_STOCK_LOTS
+  );
+  const [manualDailyProfits, setManualDailyProfits] = useState<Record<string, ManualDailyProfitEntry>>(
+    () => initialLocalSnap?.manualDailyProfits ?? {}
+  );
+  const [drawerCash, setDrawerCash] = useState<number>(
+    () => initialLocalSnap?.drawerCash ?? INITIAL_DRAWER_CASH
+  );
+  const [bankBalance, setBankBalance] = useState<number>(
+    () => initialLocalSnap?.bankBalance ?? 1250000
+  );
+  const [farmerPurchases, setFarmerPurchases] = useState<FarmerPurchase[]>(
+    () => initialLocalSnap?.farmerPurchases ?? INITIAL_PURCHASES
+  );
+  const [buyerSales, setBuyerSales] = useState<BuyerSale[]>(
+    () => initialLocalSnap?.buyerSales ?? INITIAL_SALES
+  );
+  const [cashTransactions, setCashTransactions] = useState<CashTransaction[]>(
+    () => initialLocalSnap?.cashTransactions ?? INITIAL_TRANSACTIONS
+  );
+  const [shrinkageLogs, setShrinkageLogs] = useState<ShrinkageLog[]>(
+    () => initialLocalSnap?.shrinkageLogs ?? INITIAL_SHRINKAGE
+  );
+  const [eodHistory, setEodHistory] = useState<EodReconciliation[]>(
+    () => initialLocalSnap?.eodHistory ?? []
+  );
+  const [buyerContacts, setBuyerContacts] = useState<BuyerContact[]>(
+    () => initialLocalSnap?.buyerContacts ?? INITIAL_BUYER_CONTACTS
+  );
+
+  // Guard flag: never overwrite IndexedDB until initial IDB hydration finishes
+  const [isStorageHydrated, setIsStorageHydrated] = useState(false);
+
+  // Hydrate from IndexedDB on mount (recovers full ledger if IDB is newer or localStorage was cleared)
+  useEffect(() => {
+    let cancelled = false;
+
+    const hydrate = async () => {
+      void requestPersistentStorage();
+      const idbSnap = await readSnapshotFromIndexedDB();
+      if (cancelled) return;
+
+      const { source, snapshot } = selectNewerSnapshot(initialLocalSnap, idbSnap);
+      if (source === 'idb' && snapshot) {
+        setVarieties(snapshot.varieties);
+        setStockLots(snapshot.stockLots);
+        setManualDailyProfits(snapshot.manualDailyProfits);
+        setDrawerCash(snapshot.drawerCash);
+        setBankBalance(snapshot.bankBalance);
+        setFarmerPurchases(snapshot.farmerPurchases);
+        setBuyerSales(snapshot.buyerSales);
+        setCashTransactions(snapshot.cashTransactions);
+        setShrinkageLogs(snapshot.shrinkageLogs);
+        setEodHistory(snapshot.eodHistory);
+        setBuyerContacts(snapshot.buyerContacts);
+        writeSnapshotToLocalStorage(snapshot);
+      }
+
+      setIsStorageHydrated(true);
+    };
+
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialLocalSnap]);
+
+  // Automatically persist every stock batch, sale, purchase, cash & ledger update to BOTH localStorage and IndexedDB
+  useEffect(() => {
+    if (!isStorageHydrated) return;
+
+    const snapshot: PersistedLedgerSnapshot = {
+      version: LEDGER_SCHEMA_VERSION,
+      updatedAt: Date.now(),
+      varieties,
+      stockLots,
+      manualDailyProfits,
+      drawerCash,
+      bankBalance,
+      farmerPurchases,
+      buyerSales,
+      cashTransactions,
+      shrinkageLogs,
+      eodHistory,
+      buyerContacts,
+    };
+
+    writeSnapshotToLocalStorage(snapshot);
+    void writeSnapshotToIndexedDB(snapshot);
+  }, [
+    isStorageHydrated,
+    varieties,
+    stockLots,
+    manualDailyProfits,
+    drawerCash,
+    bankBalance,
+    farmerPurchases,
+    buyerSales,
+    cashTransactions,
+    shrinkageLogs,
+    eodHistory,
+    buyerContacts,
+  ]);
+
+  // Derived Calculations
+  const inventoryValue = useMemo(() => {
+    return varieties.reduce((acc, v) => acc + (v.netKgInStock * v.avgCostPerKg), 0);
+  }, [varieties]);
+
+  const totalBagsInStock = useMemo(() => {
+    return varieties.reduce((acc, v) => acc + v.bagsInStock, 0);
+  }, [varieties]);
+
+  const totalKgInStock = useMemo(() => {
+    return varieties.reduce((acc, v) => acc + v.netKgInStock, 0);
+  }, [varieties]);
+
+  const uncollectedCredits = useMemo(() => {
+    return buyerSales.reduce((acc, s) => {
+      const remaining = s.creditAmount - s.paymentHistory.reduce((pAcc, p) => pAcc + p.amount, 0);
+      return acc + Math.max(0, remaining);
+    }, 0);
+  }, [buyerSales]);
+
+  const totalFarmerPayables = useMemo(() => {
+    return farmerPurchases.reduce((acc, p) => acc + (p.unpaidPayableToFarmer || 0), 0);
+  }, [farmerPurchases]);
+
+  const totalWorkingCapital = useMemo(() => {
+    return calculateWorkingCapital(drawerCash + bankBalance, inventoryValue, uncollectedCredits).totalWorkingCapital;
+  }, [drawerCash, bankBalance, inventoryValue, uncollectedCredits]);
+
+  const creditAging = useMemo(() => {
+    const items = buyerSales.map((s) => {
+      const paid = s.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
+      const remaining = Math.max(0, s.creditAmount - paid);
+      return {
+        amountRemaining: remaining,
+        dueDateStr: s.dueDate,
+      };
+    });
+    return calculateCreditAging(items, todayDate);
+  }, [buyerSales, todayDate]);
+
+  const capitalMeltRisk = useMemo(() => {
+    return creditAging.fourToSevenDays + creditAging.severeOverdue;
+  }, [creditAging]);
+
+  // Comprehensive Daily Profits History
+  const dailyProfitsHistory = useMemo(() => {
+    // Collect all unique dates across sales and expenses
+    const datesSet = new Set<string>();
+    buyerSales.forEach((s) => datesSet.add(s.date));
+    cashTransactions.forEach((t) => datesSet.add(t.date));
+    datesSet.add(todayDate);
+
+    const sortedDates = Array.from(datesSet).sort((a, b) => b.localeCompare(a));
+
+    return sortedDates.map((date) => {
+      const dateSales = buyerSales.filter((s) => s.date === date);
+      const dateExpenses = cashTransactions
+        .filter((t) => t.date === date && t.type === 'OPERATING_EXPENSE')
+        .reduce((acc, t) => acc + t.amount, 0);
+
+      const salesRevenue = dateSales.reduce((acc, s) => acc + s.totalAmount, 0);
+      const grossProfit = dateSales.reduce((acc, s) => acc + s.grossProfit, 0);
+      const costOfGoodsSold = dateSales.reduce((acc, s) => acc + (s.totalAmount - s.grossProfit), 0);
+      const netDailyProfit = grossProfit - dateExpenses;
+      const profitMarginPercent = salesRevenue > 0 ? (netDailyProfit / salesRevenue) * 100 : 0;
+      const totalBagsSold = dateSales.reduce((acc, s) => acc + s.bagsCount, 0);
+      const totalKgSold = dateSales.reduce((acc, s) => acc + s.netWeightKg, 0);
+
+      // Variety breakdown across single and multi-variety items
+      let wanniKg = 0;
+      let wanniRevenue = 0;
+      let wanniProfit = 0;
+
+      let michKg = 0;
+      let michRevenue = 0;
+      let michProfit = 0;
+
+      dateSales.forEach((s) => {
+        if (s.items && s.items.length > 0) {
+          s.items.forEach((item) => {
+            if (item.varietyName.toLowerCase().includes('wanni') || item.varietyId === 'var-wanni') {
+              wanniKg += item.netWeightKg;
+              wanniRevenue += item.lineTotal;
+              wanniProfit += item.lineGrossProfit;
+            } else if (item.varietyName.toLowerCase().includes('mich') || item.varietyId === 'var-mich') {
+              michKg += item.netWeightKg;
+              michRevenue += item.lineTotal;
+              michProfit += item.lineGrossProfit;
+            }
+          });
+        } else {
+          // Fallback legacy single-item
+          if (s.varietyName.toLowerCase().includes('wanni') || s.varietyId === 'var-wanni') {
+            wanniKg += s.netWeightKg;
+            wanniRevenue += s.totalAmount;
+            wanniProfit += s.grossProfit;
+          } else if (s.varietyName.toLowerCase().includes('mich') || s.varietyId === 'var-mich') {
+            michKg += s.netWeightKg;
+            michRevenue += s.totalAmount;
+            michProfit += s.grossProfit;
+          }
+        }
+      });
+
+      return {
+        date,
+        salesRevenue,
+        costOfGoodsSold,
+        grossProfit,
+        operatingExpenses: dateExpenses,
+        netDailyProfit,
+        profitMarginPercent: Math.round(profitMarginPercent * 10) / 10,
+        totalBagsSold,
+        totalKgSold,
+        salesCount: dateSales.length,
+        varietyBreakdown: {
+          wanniKg,
+          wanniRevenue,
+          wanniProfit,
+          michKg,
+          michRevenue,
+          michProfit,
+        },
+      };
+    });
+  }, [buyerSales, cashTransactions, todayDate]);
+
+  const todayProfitSummary = useMemo(() => {
+    return (
+      dailyProfitsHistory.find((d) => d.date === todayDate) || {
+        date: todayDate,
+        salesRevenue: 0,
+        costOfGoodsSold: 0,
+        grossProfit: 0,
+        operatingExpenses: 0,
+        netDailyProfit: 0,
+        profitMarginPercent: 0,
+        totalBagsSold: 0,
+        totalKgSold: 0,
+        salesCount: 0,
+        varietyBreakdown: {
+          wanniKg: 0,
+          wanniRevenue: 0,
+          wanniProfit: 0,
+          michKg: 0,
+          michRevenue: 0,
+          michProfit: 0,
+        },
+      }
+    );
+  }, [dailyProfitsHistory, todayDate]);
+
+  const todayStats = useMemo(() => {
+    const todayPurchases = farmerPurchases.filter((p) => p.date === todayDate);
+    const todaySales = buyerSales.filter((s) => s.date === todayDate);
+    const todayTxs = cashTransactions.filter((t) => t.date === todayDate);
+
+    const farmerPayouts = todayPurchases.reduce((acc, p) => acc + p.netCashPaidToFarmer, 0);
+    const salesGross = todaySales.reduce((acc, s) => acc + s.totalAmount, 0);
+    const realizedProfit = todaySales.reduce((acc, s) => acc + s.grossProfit, 0);
+
+    const cashCollected = todayTxs
+      .filter((t) => t.type === 'CREDIT_COLLECTION' || t.type === 'BUYER_CASH_SALE')
+      .reduce((acc, t) => acc + t.amount, 0);
+
+    const expenses = todayTxs
+      .filter((t) => t.type === 'OPERATING_EXPENSE')
+      .reduce((acc, t) => acc + t.amount, 0);
+
+    const netProfit = realizedProfit - expenses;
+
+    return {
+      farmerPayouts,
+      salesGross,
+      cashCollected,
+      realizedProfit,
+      expenses,
+      netProfit,
+    };
+  }, [farmerPurchases, buyerSales, cashTransactions, todayDate]);
+
+  // Derived Buyers Directory (Combines contacts with transaction history)
+  const buyersDirectory = useMemo<BuyerSummary[]>(() => {
+    const buyersMap = new Map<string, BuyerSummary>();
+
+    // 1. Initialize from buyerContacts
+    buyerContacts.forEach((contact) => {
+      const key = contact.name.trim().toLowerCase();
+      buyersMap.set(key, {
+        id: contact.id,
+        name: contact.name,
+        phone: contact.phone,
+        town: contact.town || 'Local Wholesaler',
+        notes: contact.notes,
+        totalOrders: 0,
+        totalKgBought: 0,
+        totalBagsBought: 0,
+        totalAmountBilled: 0,
+        totalPaid: 0,
+        outstandingBalance: 0,
+        lastSaleDate: contact.createdAt,
+        preferredVarieties: [],
+      });
+    });
+
+    // 2. Aggregate sales metrics from all buyerSales
+    buyerSales.forEach((sale) => {
+      const key = sale.buyerName.trim().toLowerCase();
+      let buyer = buyersMap.get(key);
+      const paid = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
+      const remaining = Math.max(0, sale.creditAmount - paid);
+
+      if (!buyer) {
+        buyer = {
+          id: `buy-${key.replace(/[^a-z0-9]/g, '-')}`,
+          name: sale.buyerName,
+          phone: sale.buyerPhone || 'Not provided',
+          town: 'Local Wholesaler',
+          totalOrders: 0,
+          totalKgBought: 0,
+          totalBagsBought: 0,
+          totalAmountBilled: 0,
+          totalPaid: 0,
+          outstandingBalance: 0,
+          lastSaleDate: sale.date,
+          preferredVarieties: [],
+        };
+        buyersMap.set(key, buyer);
+      }
+
+      buyer.totalOrders += 1;
+      buyer.totalKgBought += sale.netWeightKg;
+      buyer.totalBagsBought += sale.bagsCount;
+      buyer.totalAmountBilled += sale.totalAmount;
+      buyer.totalPaid += paid;
+      buyer.outstandingBalance += remaining;
+
+      if (!buyer.phone || buyer.phone === 'Not provided') {
+        if (sale.buyerPhone) buyer.phone = sale.buyerPhone;
+      }
+
+      if (new Date(sale.date).getTime() > new Date(buyer.lastSaleDate).getTime()) {
+        buyer.lastSaleDate = sale.date;
+      }
+
+      if (sale.varietyName && !buyer.preferredVarieties.includes(sale.varietyName)) {
+        buyer.preferredVarieties.push(sale.varietyName);
+      }
+    });
+
+    return Array.from(buyersMap.values()).sort((a, b) => b.totalAmountBilled - a.totalAmountBilled);
+  }, [buyerContacts, buyerSales]);
+
+  const totalBuyersCount = buyersDirectory.length;
+
+  // Action: Add new Buyer Contact
+  const addBuyerContact = (data: {
+    name: string;
+    phone: string;
+    town?: string;
+    notes?: string;
+  }) => {
+    if (!data.name.trim()) return { success: false, message: 'Buyer name is required' };
+    const newContact: BuyerContact = {
+      id: `buy-${Date.now()}`,
+      name: data.name.trim(),
+      phone: data.phone.trim(),
+      town: data.town?.trim(),
+      notes: data.notes?.trim(),
+      createdAt: todayDate,
+    };
+    setBuyerContacts((prev) => [newContact, ...prev]);
+    return { success: true, message: 'Buyer contact added successfully', contact: newContact };
+  };
+
+  // Action: Add Farmer Purchase (Supports Spot Cash, Pay Later, and Partial Split)
+  const addFarmerPurchase = (data: {
+    farmerName: string;
+    phone: string;
+    village: string;
+    varietyId: string;
+    bagsCount: number;
+    grossWeightKg: number;
+    tarePerBagKg: number;
+    ratePerKg: number;
+    unloadingLaborFee: number;
+    weighScaleFee: number;
+    paymentType?: 'FULL_CASH' | 'PAY_LATER' | 'SPLIT';
+    cashPaidNow?: number;
+    paymentDueDate?: string;
+    paymentModeForCash?: 'CASH' | 'BANK_UPI';
+    notes?: string;
+  }) => {
+    const variety = varieties.find((v) => v.id === data.varietyId);
+    if (!variety) return { success: false, message: 'Selected chilli variety not found' };
+
+    const netWeightKg = calculateNetWeight(data.grossWeightKg, data.bagsCount, data.tarePerBagKg);
+    if (netWeightKg <= 0) return { success: false, message: 'Net weight must be greater than zero after tare deduction' };
+
+    const totalGross = Math.round(netWeightKg * data.ratePerKg);
+    const netTotalPayable = Math.max(0, totalGross - data.unloadingLaborFee - data.weighScaleFee);
+
+    const paymentType = data.paymentType || 'FULL_CASH';
+    const paymentMode = data.paymentModeForCash || 'CASH';
+
+    let actualCashPaid = 0;
+    let unpaidPayable = 0;
+
+    if (paymentType === 'FULL_CASH') {
+      actualCashPaid = netTotalPayable;
+      unpaidPayable = 0;
+    } else if (paymentType === 'PAY_LATER') {
+      actualCashPaid = 0;
+      unpaidPayable = netTotalPayable;
+    } else {
+      // SPLIT
+      actualCashPaid = Math.min(netTotalPayable, Math.max(0, data.cashPaidNow ?? 0));
+      unpaidPayable = Math.max(0, netTotalPayable - actualCashPaid);
+    }
+
+    // Check liquidity if paying cash now
+    if (actualCashPaid > 0) {
+      if (paymentMode === 'CASH' && actualCashPaid > drawerCash) {
+        return {
+          success: false,
+          message: `Insufficient cash in drawer! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${drawerCash.toLocaleString('en-LK')}. Choose 'Pay Later' or deposit cash first.`,
+        };
+      }
+      if (paymentMode === 'BANK_UPI' && actualCashPaid > bankBalance) {
+        return {
+          success: false,
+          message: `Insufficient bank balance! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${bankBalance.toLocaleString('en-LK')}.`,
+        };
+      }
+    }
+
+    const paymentStatus = unpaidPayable === 0 ? 'PAID' : actualCashPaid > 0 ? 'PARTIAL' : 'PAY_LATER';
+
+    const newPurchase: FarmerPurchase = {
+      id: `pur-${Date.now()}`,
+      invoiceNo: `FP-2026-${Math.floor(100 + Math.random() * 900)}`,
+      date: todayDate,
+      farmerName: data.farmerName.trim(),
+      phone: data.phone.trim(),
+      village: data.village.trim(),
+      varietyId: variety.id,
+      varietyName: variety.name,
+      bagsCount: data.bagsCount,
+      grossWeightKg: data.grossWeightKg,
+      tarePerBagKg: data.tarePerBagKg,
+      netWeightKg,
+      ratePerKg: data.ratePerKg,
+      totalGrossAmount: totalGross,
+      unloadingLaborFee: data.unloadingLaborFee,
+      weighScaleFee: data.weighScaleFee,
+      netCashPaidToFarmer: actualCashPaid,
+      paymentStatus,
+      unpaidPayableToFarmer: unpaidPayable,
+      paymentDueDate: unpaidPayable > 0 ? (data.paymentDueDate || todayDate) : todayDate,
+      paymentSettledDate: unpaidPayable === 0 ? todayDate : undefined,
+      notes: data.notes,
+    };
+
+    // Create new StockLot at the exact purchase price for lot-level profit tracking
+    const newLot: StockLot = {
+      id: `lot-${Date.now()}`,
+      purchaseId: newPurchase.id,
+      invoiceNo: newPurchase.invoiceNo,
+      date: todayDate,
+      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+      farmerName: data.farmerName.trim(),
+      varietyId: variety.id,
+      varietyName: variety.name,
+      ratePerKg: data.ratePerKg,
+      initialBags: data.bagsCount,
+      remainingBags: data.bagsCount,
+      initialWeightKg: netWeightKg,
+      remainingWeightKg: netWeightKg,
+    };
+
+    const nextStockLots = [newLot, ...stockLots];
+    setStockLots(nextStockLots);
+
+    // Update Variety Stock and exact WAC from active stock lots
+    setVarieties((prev) =>
+      prev.map((v) => (v.id === variety.id ? summarizeVarietyStockFromLots(v, nextStockLots) : v))
+    );
+
+    // Deduct cash from drawer or bank if cash paid now
+    if (actualCashPaid > 0) {
+      if (paymentMode === 'CASH') {
+        setDrawerCash((prev) => Math.max(0, prev - actualCashPaid));
+      } else {
+        setBankBalance((prev) => Math.max(0, prev - actualCashPaid));
+      }
+
+      // Record Cash Transaction
+      const newTx: CashTransaction = {
+        id: `tx-${Date.now()}`,
+        date: todayDate,
+        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        type: 'FARMER_PAYOUT',
+        category: 'Farmer Cash Purchase',
+        amount: actualCashPaid,
+        description: `${paymentType === 'SPLIT' ? 'Advance cash paid' : 'Spot cash paid'} to farmer ${data.farmerName} (${data.bagsCount} bags / ${netWeightKg} kg ${variety.name})`,
+        paymentMode: paymentMode === 'CASH' ? 'CASH_DRAWER' : 'BANK_UPI',
+        relatedEntityId: newPurchase.id,
+      };
+      setCashTransactions((prev) => [newTx, ...prev]);
+    }
+
+    // Append purchase history
+    setFarmerPurchases((prev) => [newPurchase, ...prev]);
+
+    return { success: true, message: 'Farmer purchase recorded successfully', purchase: newPurchase };
+  };
+
+  // Action: Settle Pending Farmer Payment (Pay Later settlement)
+  const settleFarmerPayment = (
+    purchaseId: string,
+    amount: number,
+    paymentMode: 'CASH_DRAWER' | 'BANK_UPI',
+    notes?: string
+  ) => {
+    const purchase = farmerPurchases.find((p) => p.id === purchaseId);
+    if (!purchase) return { success: false, message: 'Farmer purchase record not found' };
+
+    const remainingDue = purchase.unpaidPayableToFarmer || 0;
+    if (remainingDue <= 0) return { success: false, message: 'This farmer purchase is already fully paid!' };
+
+    if (amount <= 0) return { success: false, message: 'Settlement amount must be greater than zero' };
+    if (amount > remainingDue) return { success: false, message: `Amount exceeds remaining payable of Rs. ${remainingDue.toLocaleString('en-LK')}` };
+
+    if (paymentMode === 'CASH_DRAWER' && amount > drawerCash) {
+      return { success: false, message: `Insufficient cash in drawer! Available: Rs. ${drawerCash.toLocaleString('en-LK')}` };
+    }
+    if (paymentMode === 'BANK_UPI' && amount > bankBalance) {
+      return { success: false, message: `Insufficient bank balance! Available: Rs. ${bankBalance.toLocaleString('en-LK')}` };
+    }
+
+    // Deduct cash from register / bank
+    if (paymentMode === 'CASH_DRAWER') {
+      setDrawerCash((prev) => Math.max(0, prev - amount));
+    } else {
+      setBankBalance((prev) => Math.max(0, prev - amount));
+    }
+
+    const newRemaining = remainingDue - amount;
+    const isFullyPaid = newRemaining === 0;
+
+    // Update farmer purchase record
+    setFarmerPurchases((prev) =>
+      prev.map((p) =>
+        p.id === purchaseId
+          ? {
+              ...p,
+              unpaidPayableToFarmer: newRemaining,
+              netCashPaidToFarmer: p.netCashPaidToFarmer + amount,
+              paymentStatus: isFullyPaid ? 'PAID' : 'PARTIAL',
+              paymentSettledDate: isFullyPaid ? todayDate : p.paymentSettledDate,
+            }
+          : p
+      )
+    );
+
+    // Record Cash Transaction
+    const newTx: CashTransaction = {
+      id: `tx-${Date.now()}`,
+      date: todayDate,
+      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+      type: 'FARMER_PAYOUT',
+      category: 'Farmer Pay-Later Settlement',
+      amount: amount,
+      description: `Settled ${isFullyPaid ? 'full' : 'partial'} pay-later balance to farmer ${purchase.farmerName} (Voucher ${purchase.invoiceNo})${notes ? ` - ${notes}` : ''}`,
+      paymentMode,
+      relatedEntityId: purchase.id,
+    };
+    setCashTransactions((prev) => [newTx, ...prev]);
+
+    return {
+      success: true,
+      message: `Successfully paid Rs. ${amount.toLocaleString('en-LK')} to farmer ${purchase.farmerName}.${isFullyPaid ? ' Account fully settled.' : ` Remaining due: Rs. ${newRemaining.toLocaleString('en-LK')}`}`,
+    };
+  };
+
+  // Action: Add Buyer Sale (Supports Single/Multi-Variety & Exact Purchase Stock Lot Selection)
+  const addBuyerSale = (data: {
+    buyerName: string;
+    buyerPhone: string;
+    items?: Array<{
+      varietyId: string;
+      bagsCount: number;
+      netWeightKg: number;
+      ratePerKg: number;
+      lotAllocations?: Array<{
+        lotId: string;
+        weightKg: number;
+        bagsCount: number;
+      }>;
+    }>;
+    varietyId?: string;
+    bagsCount?: number;
+    netWeightKg?: number;
+    ratePerKg?: number;
+    cashReceivedNow: number;
+    dueDate: string;
+    paymentModeForCash: 'CASH' | 'BANK_UPI';
+    notes?: string;
+  }) => {
+    // 1. Normalize items list
+    let inputItems = data.items;
+    if (!inputItems || inputItems.length === 0) {
+      if (data.varietyId && typeof data.netWeightKg === 'number' && data.netWeightKg > 0) {
+        inputItems = [
+          {
+            varietyId: data.varietyId,
+            bagsCount: data.bagsCount || 0,
+            netWeightKg: data.netWeightKg,
+            ratePerKg: data.ratePerKg || 0,
+          },
+        ];
+      } else {
+        return { success: false, message: 'Please select and specify quantities for at least one chilli variety' };
+      }
+    }
+
+    const validItems = inputItems.filter((it) => it.netWeightKg > 0);
+    if (validItems.length === 0) {
+      return { success: false, message: 'Total weight sold must be greater than zero' };
+    }
+
+    // 2. Validate cumulative stock per variety and per stock lot across all price lines
+    const requestedKgByVariety = new Map<string, number>();
+    const requestedKgByLot = new Map<string, { varietyId: string; weightKg: number }>();
+
+    for (const item of validItems) {
+      const v = varieties.find((varObj) => varObj.id === item.varietyId);
+      if (!v) return { success: false, message: 'Selected chilli variety not found' };
+      requestedKgByVariety.set(
+        v.id,
+        (requestedKgByVariety.get(v.id) || 0) + item.netWeightKg
+      );
+      if (item.lotAllocations && item.lotAllocations.length > 0) {
+        for (const alloc of item.lotAllocations) {
+          if (alloc.weightKg <= 0) continue;
+          const prev = requestedKgByLot.get(alloc.lotId);
+          requestedKgByLot.set(alloc.lotId, {
+            varietyId: v.id,
+            weightKg: (prev?.weightKg || 0) + alloc.weightKg,
+          });
+        }
+      }
+    }
+
+    for (const [varId, totalReqKg] of requestedKgByVariety.entries()) {
+      const v = varieties.find((varObj) => varObj.id === varId)!;
+      if (v.netKgInStock < totalReqKg - 0.01) {
+        return {
+          success: false,
+          message: `Insufficient stock for ${v.name}: requested ${totalReqKg} kg, available ${v.netKgInStock} kg`,
+        };
+      }
+    }
+
+    for (const [lotId, req] of requestedKgByLot.entries()) {
+      const lot = stockLots.find((l) => l.id === lotId && l.varietyId === req.varietyId);
+      if (!lot) {
+        return { success: false, message: 'Selected purchase batch was not found.' };
+      }
+      if (req.weightKg > lot.remainingWeightKg + 0.01) {
+        return {
+          success: false,
+          message: `Batch ${lot.invoiceNo} (${lot.farmerName} @ Rs. ${lot.ratePerKg}/kg) only has ${lot.remainingWeightKg} kg left.`,
+        };
+      }
+    }
+
+    // 3. Compute line items with exact purchase-lot cost basis and exact gross profit
+    let workingLots = stockLots;
+    const allLotDeductions: Array<{ lotId: string; weightKg: number; bagsCount: number }> = [];
+
+    const computedItems: SaleItem[] = validItems.map((item) => {
+      const v = varieties.find((varObj) => varObj.id === item.varietyId)!;
+      let resolvedAllocations: LotAllocation[] = [];
+
+      if (item.lotAllocations && item.lotAllocations.some((a) => a.weightKg > 0)) {
+        resolvedAllocations = item.lotAllocations
+          .filter((a) => a.weightKg > 0)
+          .map((a) => {
+            const lot = workingLots.find((l) => l.id === a.lotId)!;
+            return {
+              lotId: lot.id,
+              lotLabel: `${lot.invoiceNo} · ${lot.farmerName}`,
+              purchaseRatePerKg: lot.ratePerKg,
+              weightKg: Math.round(a.weightKg * 100) / 100,
+              bagsCount: a.bagsCount,
+            };
+          });
+      } else {
+        resolvedAllocations = allocateFifoFromStockLots(
+          workingLots,
+          v.id,
+          item.netWeightKg,
+          item.bagsCount
+        );
+      }
+
+      if (resolvedAllocations.length > 0) {
+        resolvedAllocations.forEach((a) =>
+          allLotDeductions.push({ lotId: a.lotId, weightKg: a.weightKg, bagsCount: a.bagsCount })
+        );
+        workingLots = deductFromStockLots(workingLots, resolvedAllocations);
+        const breakdown = calculateLotSaleProfit(resolvedAllocations, item.ratePerKg);
+        return {
+          varietyId: v.id,
+          varietyName: v.name,
+          bagsCount: item.bagsCount,
+          netWeightKg: breakdown.totalWeightKg,
+          ratePerKg: item.ratePerKg,
+          costBasisPerKg: breakdown.weightedCostPerKg,
+          lineTotal: breakdown.totalRevenue,
+          lineGrossProfit: breakdown.grossProfit,
+          lotAllocations: resolvedAllocations,
+        };
+      }
+
+      // Fallback if no lots exist
+      const costBasis = v.avgCostPerKg;
+      const lineTotal = Math.round(item.netWeightKg * item.ratePerKg);
+      const lineCost = Math.round(item.netWeightKg * costBasis);
+      const lineGrossProfit = lineTotal - lineCost;
+      return {
+        varietyId: v.id,
+        varietyName: v.name,
+        bagsCount: item.bagsCount,
+        netWeightKg: item.netWeightKg,
+        ratePerKg: item.ratePerKg,
+        costBasisPerKg: costBasis,
+        lineTotal,
+        lineGrossProfit,
+      };
+    });
+
+    const totalAmount = computedItems.reduce((acc, it) => acc + it.lineTotal, 0);
+    const grossProfit = computedItems.reduce((acc, it) => acc + it.lineGrossProfit, 0);
+    const totalBags = computedItems.reduce((acc, it) => acc + it.bagsCount, 0);
+    const totalNetKg = computedItems.reduce((acc, it) => acc + it.netWeightKg, 0);
+
+    const uniqueVarietyNames = Array.from(new Set(computedItems.map((it) => it.varietyName)));
+    const uniqueVarietyIds = Array.from(new Set(computedItems.map((it) => it.varietyId)));
+    const varietyName =
+      uniqueVarietyNames.length === 1
+        ? uniqueVarietyNames[0]
+        : uniqueVarietyNames.join(' & ') + ' (Both)';
+    const varietyId = uniqueVarietyIds.length === 1 ? uniqueVarietyIds[0] : 'var-multi';
+    const effectiveRate = totalNetKg > 0 ? Math.round(totalAmount / totalNetKg) : 0;
+    const effectiveCostBasis =
+      totalNetKg > 0 ? Math.round(((totalAmount - grossProfit) / totalNetKg) * 100) / 100 : 0;
+
+    const cashNow = Math.min(totalAmount, Math.max(0, data.cashReceivedNow));
+    const creditAmount = totalAmount - cashNow;
+
+    const initialPayments: CreditPaymentRecord[] = [];
+    if (cashNow > 0) {
+      initialPayments.push({
+        id: `cp-${Date.now()}`,
+        date: todayDate,
+        amount: cashNow,
+        paymentMode: data.paymentModeForCash,
+        notes: 'Advance deposit on pickup / dispatch',
+      });
+    }
+
+    let status: BuyerSale['status'] = 'PENDING';
+    if (creditAmount === 0) {
+      status = 'PAID';
+    } else if (cashNow > 0) {
+      status = 'PARTIAL';
+    }
+
+    const newSale: BuyerSale = {
+      id: `sale-${Date.now()}`,
+      invoiceNo: `INV-2026-${Math.floor(100 + Math.random() * 900)}`,
+      date: todayDate,
+      buyerName: data.buyerName.trim(),
+      buyerPhone: data.buyerPhone.trim(),
+      items: computedItems,
+      varietyId,
+      varietyName,
+      bagsCount: totalBags,
+      netWeightKg: totalNetKg,
+      ratePerKg: effectiveRate,
+      totalAmount,
+      costBasisPerKg: effectiveCostBasis,
+      grossProfit,
+      cashReceivedNow: cashNow,
+      creditAmount: totalAmount,
+      dueDate: data.dueDate,
+      status,
+      paymentHistory: initialPayments,
+      notes: data.notes,
+    };
+
+    // Deduct stock from exact lots and sync variety summary totals + remaining weighted cost
+    const updatedStockLots = deductFromStockLots(stockLots, allLotDeductions);
+    setStockLots(updatedStockLots);
+    setVarieties((prev) => prev.map((v) => summarizeVarietyStockFromLots(v, updatedStockLots)));
+
+    // If cash received immediately, credit to drawer or bank
+    if (cashNow > 0) {
+      if (data.paymentModeForCash === 'CASH') {
+        setDrawerCash((prev) => prev + cashNow);
+      } else {
+        setBankBalance((prev) => prev + cashNow);
+      }
+
+      setCashTransactions((prev) => [
+        {
+          id: `tx-${Date.now()}`,
+          date: todayDate,
+          time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+          type: 'BUYER_CASH_SALE',
+          category: 'Sale Cash Receipt',
+          amount: cashNow,
+          description: `Advance receipt from ${data.buyerName} for ${totalBags} bags (${varietyName})`,
+          paymentMode: data.paymentModeForCash === 'CASH' ? 'CASH_DRAWER' : 'BANK_UPI',
+          relatedEntityId: newSale.id,
+        },
+        ...prev,
+      ]);
+    }
+
+    setBuyerSales((prev) => [newSale, ...prev]);
+
+    return { success: true, message: 'Sale recorded and invoice created', sale: newSale };
+  };
+
+  // Action: Record Credit Payment from Buyer
+  const recordCreditPayment = (
+    saleId: string,
+    amount: number,
+    paymentMode: 'CASH' | 'BANK_UPI',
+    referenceNo?: string,
+    notes?: string
+  ) => {
+    const sale = buyerSales.find((s) => s.id === saleId);
+    if (!sale) return { success: false, message: 'Sale invoice not found' };
+
+    const totalPaidSoFar = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
+    const balanceRemaining = sale.creditAmount - totalPaidSoFar;
+
+    if (amount <= 0) return { success: false, message: 'Payment amount must be greater than zero' };
+    if (amount > balanceRemaining) {
+      return {
+        success: false,
+        message: `Amount exceeds outstanding balance of Rs. ${balanceRemaining.toLocaleString('en-LK')}`,
+      };
+    }
+
+    const newPaymentRecord: CreditPaymentRecord = {
+      id: `cp-${Date.now()}`,
+      date: todayDate,
+      amount,
+      paymentMode,
+      referenceNo,
+      notes,
+    };
+
+    const newTotalPaid = totalPaidSoFar + amount;
+    const newStatus: BuyerSale['status'] = newTotalPaid >= sale.creditAmount ? 'PAID' : 'PARTIAL';
+
+    setBuyerSales((prev) =>
+      prev.map((s) =>
+        s.id === saleId
+          ? {
+              ...s,
+              status: newStatus,
+              paymentHistory: [...s.paymentHistory, newPaymentRecord],
+            }
+          : s
+      )
+    );
+
+    // Deposit to Drawer or Bank
+    if (paymentMode === 'CASH') {
+      setDrawerCash((prev) => prev + amount);
+    } else {
+      setBankBalance((prev) => prev + amount);
+    }
+
+    // Add Cash Transaction Log
+    setCashTransactions((prev) => [
+      {
+        id: `tx-${Date.now()}`,
+        date: todayDate,
+        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        type: 'CREDIT_COLLECTION',
+        category: 'Buyer Credit Collection',
+        amount,
+        description: `Credit collected from ${sale.buyerName} for invoice ${sale.invoiceNo}`,
+        paymentMode: paymentMode === 'CASH' ? 'CASH_DRAWER' : 'BANK_UPI',
+        relatedEntityId: sale.id,
+      },
+      ...prev,
+    ]);
+
+    return { success: true, message: `Successfully recorded collection of Rs. ${amount.toLocaleString('en-LK')}` };
+  };
+
+  // Action: Record Moisture / Drying Shrinkage Loss
+  const recordShrinkage = (
+    varietyId: string,
+    lostKg: number,
+    reason: 'DRYING_MOISTURE_LOSS' | 'STORAGE_INSPECTION' | 'HANDLING_DAMAGE',
+    notes?: string
+  ) => {
+    const variety = varieties.find((v) => v.id === varietyId);
+    if (!variety) return { success: false, message: 'Chilli variety not found' };
+    if (lostKg <= 0) return { success: false, message: 'Weight lost must be greater than zero' };
+    if (lostKg > variety.netKgInStock) return { success: false, message: 'Loss cannot exceed stock weight' };
+
+    const estimatedCostLoss = Math.round(lostKg * variety.avgCostPerKg);
+
+    const newLog: ShrinkageLog = {
+      id: `sh-${Date.now()}`,
+      date: todayDate,
+      varietyId: variety.id,
+      varietyName: variety.name,
+      lostKg,
+      reason,
+      estimatedCostLoss,
+      notes,
+    };
+
+    const shrinkageAllocs = allocateFifoFromStockLots(stockLots, variety.id, lostKg, 0);
+    const updatedLots = deductFromStockLots(
+      stockLots,
+      shrinkageAllocs.map((a) => ({ lotId: a.lotId, weightKg: a.weightKg, bagsCount: 0 }))
+    );
+    setStockLots(updatedLots);
+    setVarieties((prev) =>
+      prev.map((v) => (v.id === variety.id ? summarizeVarietyStockFromLots(v, updatedLots) : v))
+    );
+
+    setShrinkageLogs((prev) => [newLog, ...prev]);
+
+    return {
+      success: true,
+      message: `Adjusted ${lostKg} kg shrinkage for ${variety.name} (Estimated value: Rs. ${estimatedCostLoss.toLocaleString('en-LK')})`,
+    };
+  };
+
+  // Action: Record Operating Expense (Labor, Transport, Weighing, Daily Tea)
+  const recordCashExpense = (
+    category: string,
+    amount: number,
+    description: string,
+    mode: 'CASH_DRAWER' | 'BANK_UPI' = 'CASH_DRAWER'
+  ) => {
+    if (amount <= 0) return;
+    if (mode === 'CASH_DRAWER') {
+      setDrawerCash((prev) => Math.max(0, prev - amount));
+    } else {
+      setBankBalance((prev) => Math.max(0, prev - amount));
+    }
+
+    setCashTransactions((prev) => [
+      {
+        id: `tx-${Date.now()}`,
+        date: todayDate,
+        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        type: 'OPERATING_EXPENSE',
+        category,
+        amount,
+        description,
+        paymentMode: mode,
+      },
+      ...prev,
+    ]);
+  };
+
+  // Action: Record Capital In / Infusion
+  const recordCapitalInjection = (
+    amount: number,
+    mode: 'CASH_DRAWER' | 'BANK_UPI',
+    description: string
+  ) => {
+    if (amount <= 0) return;
+    if (mode === 'CASH_DRAWER') {
+      setDrawerCash((prev) => prev + amount);
+    } else {
+      setBankBalance((prev) => prev + amount);
+    }
+
+    setCashTransactions((prev) => [
+      {
+        id: `tx-${Date.now()}`,
+        date: todayDate,
+        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        type: 'CAPITAL_IN',
+        category: 'Capital Addition',
+        amount,
+        description,
+        paymentMode: mode,
+      },
+      ...prev,
+    ]);
+  };
+
+  // Action: Save EOD Cash Drawer Reconciliation
+  const saveEodReconciliation = (
+    denominations: {
+      d5000: number;
+      d1000: number;
+      d500: number;
+      d100: number;
+      d50: number;
+      d20: number;
+      coins: number;
+    },
+    notes?: string
+  ) => {
+    const physicalCount =
+      denominations.d5000 * 5000 +
+      denominations.d1000 * 1000 +
+      denominations.d500 * 500 +
+      denominations.d100 * 100 +
+      denominations.d50 * 50 +
+      denominations.d20 * 20 +
+      denominations.coins;
+
+    const discrepancy = physicalCount - drawerCash;
+
+    const record: EodReconciliation = {
+      id: `eod-${Date.now()}`,
+      date: todayDate,
+      calculatedDrawerCash: drawerCash,
+      physicalCashCount: physicalCount,
+      denominations,
+      discrepancy,
+      notes,
+    };
+
+    setEodHistory((prev) => [record, ...prev]);
+    return record;
+  };
+
+  const saveManualDailyProfit = (entry: ManualDailyProfitEntry) => {
+    setManualDailyProfits((prev) => ({
+      ...prev,
+      [entry.date]: entry,
+    }));
+  };
+
+  const clearManualDailyProfit = (date: string) => {
+    setManualDailyProfits((prev) => {
+      const next = { ...prev };
+      delete next[date];
+      return next;
+    });
+  };
+
+  const resetToDemoData = () => {
+    setVarieties(INITIAL_VARIETIES);
+    setStockLots(INITIAL_STOCK_LOTS);
+    setManualDailyProfits({});
+    setDrawerCash(INITIAL_DRAWER_CASH);
+    setBankBalance(1250000);
+    setFarmerPurchases(INITIAL_PURCHASES);
+    setBuyerSales(INITIAL_SALES);
+    setCashTransactions(INITIAL_TRANSACTIONS);
+    setShrinkageLogs(INITIAL_SHRINKAGE);
+    setEodHistory([]);
+    setBuyerContacts(INITIAL_BUYER_CONTACTS);
+    clearLocalStorageLedger();
+    void clearIndexedDBLedger();
+  };
+
+  const exportDataJson = () => {
+    const dump = {
+      version: LEDGER_SCHEMA_VERSION,
+      exportTime: new Date().toISOString(),
+      settings: {
+        currency: 'LKR',
+        appName: 'Chilli Ledger & Capital Guard',
+        varietiesTracked: varieties.map((v) => ({
+          id: v.id,
+          name: v.name,
+          benchmarkMarketRate: v.benchmarkMarketRate,
+        })),
+      },
+      varieties,
+      stockLots,
+      manualDailyProfits,
+      drawerCash,
+      bankBalance,
+      farmerPurchases,
+      buyerSales,
+      cashTransactions,
+      shrinkageLogs,
+      eodHistory,
+      buyerContacts,
+    };
+    return JSON.stringify(dump, null, 2);
+  };
+
+  const importDataJson = (json: string) => {
+    const parsed = parseBackupJson(json);
+    if (!parsed.success || !parsed.data) {
+      return { success: false, message: parsed.message };
+    }
+    const data = parsed.data;
+    setVarieties(data.varieties);
+    if (Array.isArray(data.stockLots)) setStockLots(data.stockLots);
+    if (data.manualDailyProfits && typeof data.manualDailyProfits === 'object') {
+      setManualDailyProfits(data.manualDailyProfits);
+    }
+    if (typeof data.drawerCash === 'number') setDrawerCash(data.drawerCash);
+    if (typeof data.bankBalance === 'number') setBankBalance(data.bankBalance);
+    if (Array.isArray(data.farmerPurchases)) setFarmerPurchases(data.farmerPurchases);
+    if (Array.isArray(data.buyerSales)) setBuyerSales(data.buyerSales);
+    if (Array.isArray(data.cashTransactions)) setCashTransactions(data.cashTransactions);
+    if (Array.isArray(data.shrinkageLogs)) setShrinkageLogs(data.shrinkageLogs);
+    if (Array.isArray(data.eodHistory)) setEodHistory(data.eodHistory);
+    if (Array.isArray(data.buyerContacts)) setBuyerContacts(data.buyerContacts);
+    return { success: true, message: parsed.message };
+  };
+
+  return (
+    <ChiliContext.Provider
+      value={{
+        varieties,
+        stockLots,
+        manualDailyProfits,
+        drawerCash,
+        bankBalance,
+        farmerPurchases,
+        buyerSales,
+        cashTransactions,
+        shrinkageLogs,
+        eodHistory,
+        buyerContacts,
+        todayDate,
+        totalWorkingCapital,
+        inventoryValue,
+        uncollectedCredits,
+        totalFarmerPayables,
+        totalBagsInStock,
+        totalKgInStock,
+        creditAging,
+        capitalMeltRisk,
+        dailyProfitsHistory,
+        todayProfitSummary,
+        buyersDirectory,
+        totalBuyersCount,
+        todayStats,
+        addBuyerContact,
+        addFarmerPurchase,
+        settleFarmerPayment,
+        addBuyerSale,
+        saveManualDailyProfit,
+        clearManualDailyProfit,
+        recordCreditPayment,
+        recordShrinkage,
+        recordCashExpense,
+        recordCapitalInjection,
+        saveEodReconciliation,
+        resetToDemoData,
+        exportDataJson,
+        importDataJson,
+      }}
+    >
+      {children}
+    </ChiliContext.Provider>
+  );
+};
+
+export const useChili = (): ChiliContextType => {
+  const ctx = useContext(ChiliContext);
+  if (!ctx) throw new Error('useChili must be used within a ChiliProvider');
+  return ctx;
+};

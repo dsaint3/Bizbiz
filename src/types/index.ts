@@ -1,0 +1,224 @@
+export type ChiliGrade = 'Grade A (Fresh Green)' | 'Medium Green' | 'Thin Spicy Green' | 'Commercial Green';
+
+export interface ChiliVariety {
+  id: string;
+  name: string; // 'Wanni' or 'MICH'
+  localName: string;
+  grade: ChiliGrade;
+  bagsInStock: number;
+  netKgInStock: number;
+  avgCostPerKg: number;
+  benchmarkMarketRate: number; // current market selling benchmark
+  description?: string;
+}
+
+export type FarmerPaymentStatus = 'PAID' | 'PAY_LATER' | 'PARTIAL';
+
+export interface FarmerPurchase {
+  id: string;
+  invoiceNo: string;
+  date: string; // ISO date 'YYYY-MM-DD'
+  farmerName: string;
+  phone: string;
+  village: string;
+  varietyId: string;
+  varietyName: string;
+  bagsCount: number;
+  grossWeightKg: number;
+  tarePerBagKg: number;
+  netWeightKg: number;
+  ratePerKg: number;
+  totalGrossAmount: number;
+  unloadingLaborFee: number; // labor / handling fee
+  weighScaleFee: number; // weighing scale platform fee
+  netCashPaidToFarmer: number; // Actual cash handed over right now
+  paymentStatus: FarmerPaymentStatus; // 'PAID' | 'PAY_LATER' | 'PARTIAL'
+  unpaidPayableToFarmer: number; // Amount remaining to pay farmer later
+  paymentDueDate?: string; // Expected date to pay farmer
+  paymentSettledDate?: string; // Date when settled
+  notes?: string;
+}
+
+export type SalePaymentStatus = 'PAID' | 'PARTIAL' | 'PENDING' | 'OVERDUE';
+
+export interface CreditPaymentRecord {
+  id: string;
+  date: string;
+  amount: number;
+  paymentMode: 'CASH' | 'BANK_UPI';
+  referenceNo?: string;
+  notes?: string;
+}
+
+export interface StockLot {
+  id: string;
+  purchaseId?: string;
+  invoiceNo: string;
+  date: string;
+  time?: string;
+  farmerName: string;
+  varietyId: string;
+  varietyName: string;
+  ratePerKg: number; // exact purchase price per kg
+  initialBags: number;
+  remainingBags: number;
+  initialWeightKg: number;
+  remainingWeightKg: number;
+}
+
+export interface LotAllocation {
+  lotId: string;
+  lotLabel: string;
+  purchaseRatePerKg: number;
+  weightKg: number;
+  bagsCount: number;
+}
+
+export interface SaleItem {
+  varietyId: string;
+  varietyName: string;
+  bagsCount: number;
+  netWeightKg: number;
+  ratePerKg: number;
+  costBasisPerKg: number;
+  lineTotal: number;
+  lineGrossProfit: number;
+  lotAllocations?: LotAllocation[];
+}
+
+export interface BuyerSale {
+  id: string;
+  invoiceNo: string;
+  date: string;
+  buyerName: string;
+  buyerPhone: string;
+  items: SaleItem[];
+  varietyId: string;
+  varietyName: string;
+  bagsCount: number;
+  netWeightKg: number;
+  ratePerKg: number;
+  totalAmount: number;
+  costBasisPerKg: number;
+  grossProfit: number;
+  cashReceivedNow: number;
+  creditAmount: number;
+  dueDate: string;
+  status: SalePaymentStatus;
+  paymentHistory: CreditPaymentRecord[];
+  notes?: string;
+}
+
+export interface BuyerContact {
+  id: string;
+  name: string;
+  phone: string;
+  town?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface BuyerSummary {
+  id: string;
+  name: string;
+  phone: string;
+  town?: string;
+  notes?: string;
+  totalOrders: number;
+  totalKgBought: number;
+  totalBagsBought: number;
+  totalAmountBilled: number;
+  totalPaid: number;
+  outstandingBalance: number;
+  lastSaleDate: string;
+  preferredVarieties: string[];
+}
+
+export type CashTxType =
+  | 'FARMER_PAYOUT'
+  | 'BUYER_CASH_SALE'
+  | 'CREDIT_COLLECTION'
+  | 'OPERATING_EXPENSE'
+  | 'CAPITAL_IN'
+  | 'CAPITAL_OUT';
+
+export interface CashTransaction {
+  id: string;
+  date: string;
+  time: string;
+  type: CashTxType;
+  category: string;
+  amount: number;
+  description: string;
+  paymentMode: 'CASH_DRAWER' | 'BANK_UPI';
+  relatedEntityId?: string;
+}
+
+export interface ShrinkageLog {
+  id: string;
+  date: string;
+  varietyId: string;
+  varietyName: string;
+  lostKg: number;
+  reason: 'DRYING_MOISTURE_LOSS' | 'STORAGE_INSPECTION' | 'HANDLING_DAMAGE';
+  estimatedCostLoss: number;
+  notes?: string;
+}
+
+export interface EodReconciliation {
+  id: string;
+  date: string;
+  calculatedDrawerCash: number;
+  physicalCashCount: number;
+  denominations: {
+    d5000: number;
+    d1000: number;
+    d500: number;
+    d100: number;
+    d50: number;
+    d20: number;
+    coins: number;
+  };
+  discrepancy: number; // physical - calculated
+  notes?: string;
+}
+
+export interface DailyProfitSummary {
+  date: string;
+  salesRevenue: number;
+  costOfGoodsSold: number;
+  grossProfit: number;
+  operatingExpenses: number;
+  netDailyProfit: number;
+  profitMarginPercent: number;
+  totalBagsSold: number;
+  totalKgSold: number;
+  salesCount: number;
+  varietyBreakdown: {
+    wanniKg: number;
+    wanniRevenue: number;
+    wanniProfit: number;
+    michKg: number;
+    michRevenue: number;
+    michProfit: number;
+  };
+}
+
+export interface ManualProfitRow {
+  id: string;
+  label: string; // e.g., 'Wanni Green Chilli', 'MICH Green Chilli', 'Afternoon Batch'
+  weightKg: number;
+  profitPerKg: number;
+}
+
+export interface ManualDailyProfitEntry {
+  date: string;
+  rows: ManualProfitRow[];
+  deductOperatingExpenses: boolean;
+  operatingExpensesUsed: number;
+  totalKg: number;
+  grossManualProfit: number;
+  netManualProfit: number;
+  updatedAt: string;
+}
+
