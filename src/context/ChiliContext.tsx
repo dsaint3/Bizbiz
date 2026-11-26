@@ -132,7 +132,7 @@ interface ChiliContextType {
     paymentType?: 'FULL_CASH' | 'PAY_LATER' | 'SPLIT';
     cashPaidNow?: number;
     paymentDueDate?: string;
-    paymentModeForCash?: 'CASH' | 'BANK_UPI';
+    paymentModeForCash?: 'CASH' | 'BANK_UPI' | 'WALLET';
     notes?: string;
   }) => { success: boolean; message: string; purchase?: FarmerPurchase };
 
@@ -141,7 +141,7 @@ interface ChiliContextType {
   settleFarmerPayment: (
     purchaseId: string,
     amount: number,
-    paymentMode: 'CASH_DRAWER' | 'BANK_UPI',
+    paymentMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET',
     notes?: string
   ) => { success: boolean; message: string };
 
@@ -727,7 +727,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     paymentType?: 'FULL_CASH' | 'PAY_LATER' | 'SPLIT';
     cashPaidNow?: number;
     paymentDueDate?: string;
-    paymentModeForCash?: 'CASH' | 'BANK_UPI';
+    paymentModeForCash?: 'CASH' | 'BANK_UPI' | 'WALLET';
     notes?: string;
   }) => {
     const variety = varieties.find((v) => v.id === data.varietyId);
@@ -764,13 +764,19 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (paymentMode === 'CASH' && actualCashPaid > drawerCash) {
         return {
           success: false,
-          message: `Insufficient cash in drawer! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${drawerCash.toLocaleString('en-LK')}. Choose 'Pay Later' or deposit cash first.`,
+          message: `Insufficient cash in drawer! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${drawerCash.toLocaleString('en-LK')}. Choose 'Pay Later' or use another location.`,
         };
       }
       if (paymentMode === 'BANK_UPI' && actualCashPaid > bankBalance) {
         return {
           success: false,
           message: `Insufficient bank balance! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${bankBalance.toLocaleString('en-LK')}.`,
+        };
+      }
+      if (paymentMode === 'WALLET' && actualCashPaid > walletBalance) {
+        return {
+          success: false,
+          message: `Insufficient wallet balance! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${walletBalance.toLocaleString('en-LK')}.`,
         };
       }
     }
@@ -827,12 +833,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       prev.map((v) => (v.id === variety.id ? summarizeVarietyStockFromLots(v, nextStockLots) : v))
     );
 
-    // Deduct cash from drawer or bank if cash paid now
+    // Deduct cash from drawer, bank, or wallet if cash paid now
     if (actualCashPaid > 0) {
       if (paymentMode === 'CASH') {
         setDrawerCash((prev) => Math.max(0, prev - actualCashPaid));
-      } else {
+      } else if (paymentMode === 'BANK_UPI') {
         setBankBalance((prev) => Math.max(0, prev - actualCashPaid));
+      } else {
+        setWalletBalance((prev) => Math.max(0, prev - actualCashPaid));
       }
 
       const sacksText = cleanBagsCount > 0 ? `${cleanBagsCount} sacks / ` : '';
@@ -845,7 +853,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         category: 'Farmer Cash Purchase',
         amount: actualCashPaid,
         description: `${paymentType === 'SPLIT' ? 'Advance cash paid' : 'Spot cash paid'} to farmer ${data.farmerName} (${sacksText}${netWeightKg} kg ${variety.name})`,
-        paymentMode: paymentMode === 'CASH' ? 'CASH_DRAWER' : 'BANK_UPI',
+        paymentMode:
+          paymentMode === 'CASH'
+            ? 'CASH_DRAWER'
+            : paymentMode === 'BANK_UPI'
+            ? 'BANK_UPI'
+            : 'WALLET',
         relatedEntityId: newPurchase.id,
       };
       setCashTransactions((prev) => [newTx, ...prev]);
@@ -869,6 +882,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         cashTransactions,
         drawerCash,
         bankBalance,
+        walletBalance,
       },
       input
     );
@@ -883,6 +897,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCashTransactions(res.nextState.cashTransactions);
     setDrawerCash(res.nextState.drawerCash);
     setBankBalance(res.nextState.bankBalance);
+    setWalletBalance(res.nextState.walletBalance);
     return { success: true, message: res.message };
   };
 
@@ -897,6 +912,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         cashTransactions,
         drawerCash,
         bankBalance,
+        walletBalance,
       },
       input
     );
@@ -911,6 +927,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCashTransactions(res.nextState.cashTransactions);
     setDrawerCash(res.nextState.drawerCash);
     setBankBalance(res.nextState.bankBalance);
+    setWalletBalance(res.nextState.walletBalance);
     return { success: true, message: res.message };
   };
 
@@ -918,7 +935,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const settleFarmerPayment = (
     purchaseId: string,
     amount: number,
-    paymentMode: 'CASH_DRAWER' | 'BANK_UPI',
+    paymentMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET',
     notes?: string
   ) => {
     const purchase = farmerPurchases.find((p) => p.id === purchaseId);
@@ -936,13 +953,18 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (paymentMode === 'BANK_UPI' && amount > bankBalance) {
       return { success: false, message: `Insufficient bank balance! Available: Rs. ${bankBalance.toLocaleString('en-LK')}` };
     }
+    if (paymentMode === 'WALLET' && amount > walletBalance) {
+      return { success: false, message: `Insufficient wallet balance! Available: Rs. ${walletBalance.toLocaleString('en-LK')}` };
+    }
 
     markActiveLedger();
-    // Deduct cash from register / bank
+    // Deduct cash from drawer / bank / wallet
     if (paymentMode === 'CASH_DRAWER') {
       setDrawerCash((prev) => Math.max(0, prev - amount));
-    } else {
+    } else if (paymentMode === 'BANK_UPI') {
       setBankBalance((prev) => Math.max(0, prev - amount));
+    } else {
+      setWalletBalance((prev) => Math.max(0, prev - amount));
     }
 
     const newRemaining = remainingDue - amount;

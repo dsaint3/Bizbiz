@@ -48,7 +48,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
   const [scaleFee, setScaleFee] = useState<number | ''>(0);
   const [purchasePayType, setPurchasePayType] = useState<'FULL_CASH' | 'PAY_LATER' | 'SPLIT'>('FULL_CASH');
   const [purchaseCashPaid, setPurchaseCashPaid] = useState<number | ''>('');
-  const [purchasePayMode, setPurchasePayMode] = useState<'CASH_DRAWER' | 'BANK_UPI'>('CASH_DRAWER');
+  const [purchasePayMode, setPurchasePayMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET'>('CASH_DRAWER');
   const [purchaseDueDate, setPurchaseDueDate] = useState('');
 
   // Sale state
@@ -90,7 +90,13 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       const linkedTx = cashTransactions.find(
         (tx) => tx.type === 'FARMER_PAYOUT' && tx.relatedEntityId === p.id
       );
-      setPurchasePayMode(linkedTx?.paymentMode === 'BANK_UPI' ? 'BANK_UPI' : 'CASH_DRAWER');
+      setPurchasePayMode(
+        linkedTx?.paymentMode === 'WALLET'
+          ? 'WALLET'
+          : linkedTx?.paymentMode === 'BANK_UPI'
+          ? 'BANK_UPI'
+          : 'CASH_DRAWER'
+      );
       setPurchaseDueDate(p.paymentDueDate || p.date);
       setNotes(p.notes || '');
     } else {
@@ -577,7 +583,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                         checked={purchasePayMode === 'CASH_DRAWER'}
                         onChange={() => setPurchasePayMode('CASH_DRAWER')}
                       />
-                      <span>Shop Cash Drawer</span>
+                      <span>Drawer</span>
                     </label>
                     <label className="flex items-center gap-1.5 cursor-pointer">
                       <input
@@ -586,6 +592,14 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                         onChange={() => setPurchasePayMode('BANK_UPI')}
                       />
                       <span>Bank Account</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        checked={purchasePayMode === 'WALLET'}
+                        onChange={() => setPurchasePayMode('WALLET')}
+                      />
+                      <span>Wallet</span>
                     </label>
                   </div>
                 )}

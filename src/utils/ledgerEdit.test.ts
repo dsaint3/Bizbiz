@@ -27,6 +27,7 @@ function createSampleState(): LedgerEditableState {
     cashTransactions: INITIAL_TRANSACTIONS.map((t) => ({ ...t })),
     drawerCash: INITIAL_DRAWER_CASH,
     bankBalance: 1250000,
+    walletBalance: 600000,
   };
 }
 
@@ -218,4 +219,50 @@ test('applySaleEdit handles legacy sale without lotAllocations and rejects excee
   const edited = next.buyerSales.find((s) => s.id === 'sale-201')!;
   assert.equal(edited.totalAmount, 812000); // 1400 * 580
   assert.equal(edited.grossProfit, 140000); // 1400 * (580 - 480)
+});
+
+test('applyPurchaseEdit supports WALLET payment mode and restores prior payment location when switched', () => {
+  const state = createSampleState();
+  // pur-104 originally paid Rs. 506,500 via CASH_DRAWER (tx-003). Switch it to WALLET with updated amount Rs. 520,000.
+  const failRes = applyPurchaseEdit(state, {
+    id: 'pur-104',
+    date: '2026-10-27',
+    farmerName: 'M. Senanayake',
+    phone: '077-619-4022',
+    village: 'Nochchiyagama',
+    varietyId: 'var-wanni',
+    bagsCount: 25,
+    netWeightKg: 1500,
+    ratePerKg: 500,
+    unloadingLaborFee: 0,
+    weighScaleFee: 0,
+    cashPaidTotal: 750000, // exceeds walletBalance 600,000
+    paymentMode: 'WALLET',
+  });
+  assert.equal(failRes.success, false);
+
+  const okRes = applyPurchaseEdit(state, {
+    id: 'pur-104',
+    date: '2026-10-27',
+    farmerName: 'M. Senanayake',
+    phone: '077-619-4022',
+    village: 'Nochchiyagama',
+    varietyId: 'var-wanni',
+    bagsCount: 25,
+    netWeightKg: 1000,
+    ratePerKg: 520,
+    unloadingLaborFee: 0,
+    weighScaleFee: 0,
+    cashPaidTotal: 520000,
+    paymentMode: 'WALLET',
+  });
+  assert.equal(okRes.success, true);
+  const next = okRes.nextState!;
+  // Drawer restored 506,500 (425,000 + 506,500 = 931,500)
+  assert.equal(next.drawerCash, 931500);
+  // Wallet deducted 520,000 (600,000 - 520,000 = 80,000)
+  assert.equal(next.walletBalance, 80000);
+  const tx = next.cashTransactions.find((t) => t.relatedEntityId === 'pur-104')!;
+  assert.equal(tx.paymentMode, 'WALLET');
+  assert.equal(tx.amount, 520000);
 });

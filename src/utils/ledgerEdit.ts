@@ -24,6 +24,7 @@ export interface LedgerEditableState {
   cashTransactions: CashTransaction[];
   drawerCash: number;
   bankBalance: number;
+  walletBalance: number;
 }
 
 export interface PurchaseEditInput {
@@ -39,7 +40,7 @@ export interface PurchaseEditInput {
   unloadingLaborFee: number;
   weighScaleFee: number;
   cashPaidTotal: number;
-  paymentMode: 'CASH_DRAWER' | 'BANK_UPI';
+  paymentMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET';
   paymentDueDate?: string;
   notes?: string;
 }
@@ -336,38 +337,54 @@ export function applyPurchaseEdit(
     }
   }
 
-  // Cash & Bank adjustments
-  const cashDelta = actualCashPaid - (oldPurchase.netCashPaidToFarmer || 0);
-  let nextDrawerCash = state.drawerCash;
-  let nextBankBalance = state.bankBalance;
-
-  if (cashDelta > 0) {
-    if (input.paymentMode === 'CASH_DRAWER' && cashDelta > nextDrawerCash) {
-      return {
-        success: false,
-        message: `Insufficient cash in drawer for additional Rs. ${cashDelta.toLocaleString('en-LK')} payout (Available: Rs. ${nextDrawerCash.toLocaleString('en-LK')}).`,
-      };
-    }
-    if (input.paymentMode === 'BANK_UPI' && cashDelta > nextBankBalance) {
-      return {
-        success: false,
-        message: `Insufficient bank balance for additional Rs. ${cashDelta.toLocaleString('en-LK')} payout (Available: Rs. ${nextBankBalance.toLocaleString('en-LK')}).`,
-      };
-    }
-  }
-
-  if (cashDelta !== 0) {
-    if (input.paymentMode === 'CASH_DRAWER') {
-      nextDrawerCash = Math.max(0, nextDrawerCash - cashDelta);
-    } else {
-      nextBankBalance = Math.max(0, nextBankBalance - cashDelta);
-    }
-  }
-
-  // Update or record related CashTransaction
+  // Related CashTransaction lookup (used to determine prior payment location & sync logs)
   const relatedTxs = state.cashTransactions.filter(
     (t) => t.relatedEntityId === oldPurchase.id && t.type === 'FARMER_PAYOUT'
   );
+
+  // Cash, Bank & Wallet adjustments (supports switching location cleanly)
+  const oldPaid = oldPurchase.netCashPaidToFarmer || 0;
+  const balances: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
+    CASH_DRAWER: state.drawerCash,
+    BANK_UPI: state.bankBalance,
+    WALLET: state.walletBalance,
+  };
+  const locationLabels: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', string> = {
+    CASH_DRAWER: 'cash drawer',
+    BANK_UPI: 'bank account',
+    WALLET: 'wallet',
+  };
+
+  const oldMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' =
+    relatedTxs.length === 1 ? relatedTxs[0].paymentMode : 'CASH_DRAWER';
+  const cashDelta = actualCashPaid - oldPaid;
+
+  if (oldPaid > 0 && relatedTxs.length <= 1 && oldMode !== input.paymentMode) {
+    // Switching payment location on a payout: refund old location, charge new location
+    balances[oldMode] += oldPaid;
+    if (actualCashPaid > balances[input.paymentMode]) {
+      return {
+        success: false,
+        message: `Insufficient ${locationLabels[input.paymentMode]} balance for Rs. ${actualCashPaid.toLocaleString('en-LK')} payout (Available: Rs. ${balances[input.paymentMode].toLocaleString('en-LK')}).`,
+      };
+    }
+    balances[input.paymentMode] = Math.max(0, balances[input.paymentMode] - actualCashPaid);
+  } else {
+    if (cashDelta > 0 && cashDelta > balances[input.paymentMode]) {
+      return {
+        success: false,
+        message: `Insufficient ${locationLabels[input.paymentMode]} balance for additional Rs. ${cashDelta.toLocaleString('en-LK')} payout (Available: Rs. ${balances[input.paymentMode].toLocaleString('en-LK')}).`,
+      };
+    }
+    if (cashDelta !== 0) {
+      balances[input.paymentMode] = Math.max(0, balances[input.paymentMode] - cashDelta);
+    }
+  }
+
+  const nextDrawerCash = balances.CASH_DRAWER;
+  const nextBankBalance = balances.BANK_UPI;
+  const nextWalletBalance = balances.WALLET;
+
   let nextCashTransactions = [...state.cashTransactions];
 
   const bagsNote = cleanBags > 0 ? `${cleanBags} sacks / ` : '';
@@ -390,6 +407,21 @@ export function applyPurchaseEdit(
           }
         : t
     );
+  } else if (relatedTxs.length === 0 && oldMode !== input.paymentMode) {
+    nextCashTransactions = [
+      {
+        id: `tx-edit-${Date.now()}`,
+        date: input.date,
+        time: makeTimeLabel(),
+        type: 'FARMER_PAYOUT',
+        category: 'Farmer Cash Purchase',
+        amount: actualCashPaid,
+        description: updatedDesc,
+        paymentMode: input.paymentMode,
+        relatedEntityId: oldPurchase.id,
+      },
+      ...nextCashTransactions,
+    ];
   } else if (cashDelta !== 0) {
     nextCashTransactions = [
       {
@@ -450,6 +482,7 @@ export function applyPurchaseEdit(
       cashTransactions: nextCashTransactions,
       drawerCash: nextDrawerCash,
       bankBalance: nextBankBalance,
+      walletBalance: nextWalletBalance,
     },
   };
 }
@@ -889,6 +922,7 @@ export function applySaleEdit(
       cashTransactions: nextCashTransactions,
       drawerCash: nextDrawerCash,
       bankBalance: nextBankBalance,
+      walletBalance: state.walletBalance,
     },
   };
 }

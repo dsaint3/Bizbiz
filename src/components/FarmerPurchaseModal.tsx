@@ -9,7 +9,7 @@ interface FarmerPurchaseModalProps {
 }
 
 export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen, onClose }) => {
-  const { varieties, drawerCash, bankBalance, addFarmerPurchase, todayDate } = useChili();
+  const { varieties, drawerCash, bankBalance, walletBalance, addFarmerPurchase, todayDate } = useChili();
 
   const [farmerName, setFarmerName] = useState('');
   const [phone, setPhone] = useState('');
@@ -24,7 +24,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
   // Pay Later / Payment terms state
   const [paymentType, setPaymentType] = useState<'FULL_CASH' | 'PAY_LATER' | 'SPLIT'>('FULL_CASH');
   const [advanceCashNow, setAdvanceCashNow] = useState<number | ''>('');
-  const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI'>('CASH');
+  const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
 
   // Default payment due date: 3 days later
   const defaultDueDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -68,7 +68,11 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
 
   const isCashInsufficient =
     actualCashPaid > 0 &&
-    (paymentModeForCash === 'CASH' ? actualCashPaid > drawerCash : actualCashPaid > bankBalance);
+    (paymentModeForCash === 'CASH'
+      ? actualCashPaid > drawerCash
+      : paymentModeForCash === 'BANK_UPI'
+      ? actualCashPaid > bankBalance
+      : actualCashPaid > walletBalance);
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -133,6 +137,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     setWeighScaleFee(0);
     setPaymentType('FULL_CASH');
     setAdvanceCashNow('');
+    setPaymentModeForCash('CASH');
     setDueDate(defaultDueDate);
     setNotes('');
     setError(null);
@@ -429,7 +434,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                       }`}
                     >
                       <div className="font-bold">Paid Full Cash Now</div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">Spot cash from drawer</div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">Drawer, Bank, or Wallet</div>
                     </button>
 
                     <button
@@ -490,26 +495,52 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
 
                 {/* Account selector if paying cash now */}
                 {actualCashPaid > 0 && (
-                  <div className="flex items-center gap-3 pt-1 text-xs">
-                    <span className="text-slate-400">Pay from:</span>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={paymentModeForCash === 'CASH'}
-                        onChange={() => setPaymentModeForCash('CASH')}
-                        className="text-red-500"
-                      />
-                      <span>Shop Cash Drawer ({formatCurrency(drawerCash)})</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={paymentModeForCash === 'BANK_UPI'}
-                        onChange={() => setPaymentModeForCash('BANK_UPI')}
-                        className="text-red-500"
-                      />
-                      <span>Bank Account ({formatCurrency(bankBalance)})</span>
-                    </label>
+                  <div className="space-y-1.5 pt-1 text-xs">
+                    <span className="block text-slate-400 font-medium">Pay from Money Location:</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentModeForCash('CASH')}
+                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                          paymentModeForCash === 'CASH'
+                            ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold ring-1 ring-emerald-500'
+                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <div>Drawer</div>
+                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                          {formatCurrency(drawerCash)}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentModeForCash('BANK_UPI')}
+                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                          paymentModeForCash === 'BANK_UPI'
+                            ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold ring-1 ring-emerald-500'
+                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <div>Bank Account</div>
+                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                          {formatCurrency(bankBalance)}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentModeForCash('WALLET')}
+                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                          paymentModeForCash === 'WALLET'
+                            ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold ring-1 ring-emerald-500'
+                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <div>Wallet</div>
+                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                          {formatCurrency(walletBalance)}
+                        </div>
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -581,7 +612,13 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
 
               {isCashInsufficient && (
                 <div className="p-3 bg-amber-950/60 border border-amber-700 rounded-lg text-amber-200 text-xs">
-                  ⚠️ Insufficient balance in {paymentModeForCash === 'CASH' ? 'cash drawer' : 'bank account'} for Rs. {actualCashPaid.toLocaleString('en-LK')}. Switch to &apos;Pay Farmer Later&apos; or reduce advance cash.
+                  ⚠️ Insufficient balance in{' '}
+                  {paymentModeForCash === 'CASH'
+                    ? 'Drawer'
+                    : paymentModeForCash === 'BANK_UPI'
+                    ? 'Bank Account'
+                    : 'Wallet'}{' '}
+                  for Rs. {actualCashPaid.toLocaleString('en-LK')}. Choose another money location, switch to &apos;Pay Farmer Later&apos;, or reduce advance cash.
                 </div>
               )}
 

@@ -33,6 +33,7 @@ export const WarehouseStockView: React.FC = () => {
     totalKgInStock,
     drawerCash,
     bankBalance,
+    walletBalance,
   } = useChili();
 
   const [shrinkageVarietyFilter, setShrinkageVarietyFilter] = useState<string>('ALL');
@@ -51,7 +52,7 @@ export const WarehouseStockView: React.FC = () => {
   const [purchaseSearch, setPurchaseSearch] = useState<string>('');
   const [settlingPurchase, setSettlingPurchase] = useState<FarmerPurchase | null>(null);
   const [settleAmount, setSettleAmount] = useState<number | ''>('');
-  const [settleMode, setSettleMode] = useState<'CASH_DRAWER' | 'BANK_UPI'>('CASH_DRAWER');
+  const [settleMode, setSettleMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET'>('CASH_DRAWER');
   const [settleNotes, setSettleNotes] = useState('');
   const [settleError, setSettleError] = useState<string | null>(null);
   const [settleSuccess, setSettleSuccess] = useState<string | null>(null);
@@ -592,7 +593,7 @@ export const WarehouseStockView: React.FC = () => {
                 <label className="block text-xs font-medium text-slate-300 mb-1">
                   Payment Account *
                 </label>
-                <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                   <button
                     type="button"
                     onClick={() => setSettleMode('CASH_DRAWER')}
@@ -602,7 +603,7 @@ export const WarehouseStockView: React.FC = () => {
                         : 'bg-slate-800 border-slate-700 text-slate-300'
                     }`}
                   >
-                    <div>Cash Drawer</div>
+                    <div>Drawer</div>
                     <div className="text-[10px] text-slate-400 font-mono mt-0.5">Avail: {formatCurrency(drawerCash)}</div>
                   </button>
 
@@ -615,8 +616,21 @@ export const WarehouseStockView: React.FC = () => {
                         : 'bg-slate-800 border-slate-700 text-slate-300'
                     }`}
                   >
-                    <div>Bank Transfer</div>
+                    <div>Bank Account</div>
                     <div className="text-[10px] text-slate-400 font-mono mt-0.5">Avail: {formatCurrency(bankBalance)}</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSettleMode('WALLET')}
+                    className={`p-2 rounded-lg border text-left cursor-pointer ${
+                      settleMode === 'WALLET'
+                        ? 'bg-emerald-950/60 border-emerald-500 text-white font-bold'
+                        : 'bg-slate-800 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    <div>Wallet</div>
+                    <div className="text-[10px] text-slate-400 font-mono mt-0.5">Avail: {formatCurrency(walletBalance)}</div>
                   </button>
                 </div>
               </div>

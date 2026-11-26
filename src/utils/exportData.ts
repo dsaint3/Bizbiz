@@ -315,7 +315,11 @@ export function exportCashRegisterCSV(transactions: CashTransaction[]): void {
       tx.type,
       tx.category,
       tx.amount,
-      tx.paymentMode === 'CASH_DRAWER' ? 'Shop Cash Drawer' : 'Bank Account / Transfer',
+      tx.paymentMode === 'CASH_DRAWER'
+        ? 'Shop Cash Drawer'
+        : tx.paymentMode === 'WALLET'
+        ? 'Wallet'
+        : 'Bank Account / Transfer',
       tx.description,
     ]);
   });
