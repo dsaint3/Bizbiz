@@ -134,13 +134,17 @@ export interface BuyerSummary {
   preferredVarieties: string[];
 }
 
+export type MoneyLocation = 'DRAWER' | 'BANK' | 'WALLET';
+
 export type CashTxType =
   | 'FARMER_PAYOUT'
   | 'BUYER_CASH_SALE'
   | 'CREDIT_COLLECTION'
   | 'OPERATING_EXPENSE'
   | 'CAPITAL_IN'
-  | 'CAPITAL_OUT';
+  | 'CAPITAL_OUT'
+  | 'TRANSFER'
+  | 'PROFIT_PAYOUT';
 
 export interface CashTransaction {
   id: string;
@@ -150,8 +154,30 @@ export interface CashTransaction {
   category: string;
   amount: number;
   description: string;
-  paymentMode: 'CASH_DRAWER' | 'BANK_UPI';
+  paymentMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET';
   relatedEntityId?: string;
+  fromLocation?: MoneyLocation;
+  toLocation?: MoneyLocation;
+}
+
+export interface MoneyTransfer {
+  id: string;
+  date: string;
+  time: string;
+  fromLocation: MoneyLocation;
+  toLocation: MoneyLocation;
+  amount: number;
+  description?: string;
+}
+
+export interface ProfitPayout {
+  id: string;
+  date: string;
+  time: string;
+  location: MoneyLocation;
+  amount: number;
+  description?: string;
+  updatedAt?: string;
 }
 
 export interface ShrinkageLog {

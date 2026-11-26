@@ -8,6 +8,8 @@ import {
   BuyerContact,
   StockLot,
   ManualDailyProfitEntry,
+  MoneyTransfer,
+  ProfitPayout,
 } from '../types';
 
 export const LEGACY_STORAGE_PREFIX = 'chilli_ledger_data_v6';
@@ -28,9 +30,12 @@ export interface PersistedLedgerSnapshot {
   manualDailyProfits: Record<string, ManualDailyProfitEntry>;
   drawerCash: number;
   bankBalance: number;
+  walletBalance: number;
   farmerPurchases: FarmerPurchase[];
   buyerSales: BuyerSale[];
   cashTransactions: CashTransaction[];
+  moneyTransfers: MoneyTransfer[];
+  profitPayouts: ProfitPayout[];
   shrinkageLogs: ShrinkageLog[];
   eodHistory: EodReconciliation[];
   buyerContacts: BuyerContact[];
@@ -48,9 +53,12 @@ const LEGACY_KEYS = [
   'manualProfits',
   'drawerCash',
   'bankBalance',
+  'walletBalance',
   'purchases',
   'sales',
   'transactions',
+  'moneyTransfers',
+  'profitPayouts',
   'shrinkage',
   'eod',
   'buyerContacts',
@@ -70,12 +78,41 @@ export function createEmptyLedgerSnapshot(
     manualDailyProfits: {},
     drawerCash: 0,
     bankBalance: 0,
+    walletBalance: 0,
     farmerPurchases: [],
     buyerSales: [],
     cashTransactions: [],
+    moneyTransfers: [],
+    profitPayouts: [],
     shrinkageLogs: [],
     eodHistory: [],
     buyerContacts: [],
+  };
+}
+
+export function normalizeLedgerSnapshot(
+  raw: Partial<PersistedLedgerSnapshot>
+): PersistedLedgerSnapshot {
+  return {
+    version: typeof raw.version === 'number' ? raw.version : LEDGER_SCHEMA_VERSION,
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+    varieties: Array.isArray(raw.varieties) ? raw.varieties : [],
+    stockLots: Array.isArray(raw.stockLots) ? raw.stockLots : [],
+    manualDailyProfits:
+      raw.manualDailyProfits && typeof raw.manualDailyProfits === 'object'
+        ? raw.manualDailyProfits
+        : {},
+    drawerCash: typeof raw.drawerCash === 'number' ? raw.drawerCash : 0,
+    bankBalance: typeof raw.bankBalance === 'number' ? raw.bankBalance : 0,
+    walletBalance: typeof raw.walletBalance === 'number' ? raw.walletBalance : 0,
+    farmerPurchases: Array.isArray(raw.farmerPurchases) ? raw.farmerPurchases : [],
+    buyerSales: Array.isArray(raw.buyerSales) ? raw.buyerSales : [],
+    cashTransactions: Array.isArray(raw.cashTransactions) ? raw.cashTransactions : [],
+    moneyTransfers: Array.isArray(raw.moneyTransfers) ? raw.moneyTransfers : [],
+    profitPayouts: Array.isArray(raw.profitPayouts) ? raw.profitPayouts : [],
+    shrinkageLogs: Array.isArray(raw.shrinkageLogs) ? raw.shrinkageLogs : [],
+    eodHistory: Array.isArray(raw.eodHistory) ? raw.eodHistory : [],
+    buyerContacts: Array.isArray(raw.buyerContacts) ? raw.buyerContacts : [],
   };
 }
 
@@ -94,7 +131,10 @@ export function isValidLedgerSnapshot(data: unknown): data is PersistedLedgerSna
     typeof candidate.drawerCash === 'number' &&
     typeof candidate.bankBalance === 'number' &&
     typeof candidate.manualDailyProfits === 'object' &&
-    candidate.manualDailyProfits !== null
+    candidate.manualDailyProfits !== null &&
+    (candidate.walletBalance === undefined || typeof candidate.walletBalance === 'number') &&
+    (candidate.moneyTransfers === undefined || Array.isArray(candidate.moneyTransfers)) &&
+    (candidate.profitPayouts === undefined || Array.isArray(candidate.profitPayouts))
   );
 }
 
@@ -105,8 +145,8 @@ export function selectNewerSnapshot(
   localSnap: PersistedLedgerSnapshot | null,
   idbSnap: PersistedLedgerSnapshot | null
 ): { source: 'idb' | 'local' | 'none'; snapshot: PersistedLedgerSnapshot | null } {
-  const validLocal = isValidLedgerSnapshot(localSnap) ? localSnap : null;
-  const validIdb = isValidLedgerSnapshot(idbSnap) ? idbSnap : null;
+  const validLocal = isValidLedgerSnapshot(localSnap) ? normalizeLedgerSnapshot(localSnap) : null;
+  const validIdb = isValidLedgerSnapshot(idbSnap) ? normalizeLedgerSnapshot(idbSnap) : null;
 
   if (validIdb && !validLocal) {
     return { source: 'idb', snapshot: validIdb };
@@ -176,7 +216,7 @@ export function readSnapshotFromLocalStorage(
     if (unifiedRaw) {
       const parsed = JSON.parse(unifiedRaw);
       if (isValidLedgerSnapshot(parsed)) {
-        return parsed;
+        return normalizeLedgerSnapshot(parsed);
       }
     }
   } catch {
@@ -207,15 +247,18 @@ export function readSnapshotFromLocalStorage(
       manualDailyProfits: readKey('manualProfits', fallbackDefaults.manualDailyProfits),
       drawerCash: readKey('drawerCash', fallbackDefaults.drawerCash),
       bankBalance: readKey('bankBalance', fallbackDefaults.bankBalance),
+      walletBalance: readKey('walletBalance', fallbackDefaults.walletBalance),
       farmerPurchases: readKey('purchases', fallbackDefaults.farmerPurchases),
       buyerSales: readKey('sales', fallbackDefaults.buyerSales),
       cashTransactions: readKey('transactions', fallbackDefaults.cashTransactions),
+      moneyTransfers: readKey('moneyTransfers', fallbackDefaults.moneyTransfers),
+      profitPayouts: readKey('profitPayouts', fallbackDefaults.profitPayouts),
       shrinkageLogs: readKey('shrinkage', fallbackDefaults.shrinkageLogs),
       eodHistory: readKey('eod', fallbackDefaults.eodHistory),
       buyerContacts: readKey('buyerContacts', fallbackDefaults.buyerContacts),
     };
 
-    return isValidLedgerSnapshot(assembled) ? assembled : null;
+    return isValidLedgerSnapshot(assembled) ? normalizeLedgerSnapshot(assembled) : null;
   } catch {
     return null;
   }
@@ -235,9 +278,12 @@ export function writeSnapshotToLocalStorage(
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_manualProfits`, JSON.stringify(snapshot.manualDailyProfits));
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_drawerCash`, JSON.stringify(snapshot.drawerCash));
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_bankBalance`, JSON.stringify(snapshot.bankBalance));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_walletBalance`, JSON.stringify(snapshot.walletBalance));
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_purchases`, JSON.stringify(snapshot.farmerPurchases));
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_sales`, JSON.stringify(snapshot.buyerSales));
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_transactions`, JSON.stringify(snapshot.cashTransactions));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_moneyTransfers`, JSON.stringify(snapshot.moneyTransfers));
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_profitPayouts`, JSON.stringify(snapshot.profitPayouts));
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_shrinkage`, JSON.stringify(snapshot.shrinkageLogs));
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_eod`, JSON.stringify(snapshot.eodHistory));
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_buyerContacts`, JSON.stringify(snapshot.buyerContacts));
@@ -297,7 +343,7 @@ export async function readSnapshotFromIndexedDB(): Promise<PersistedLedgerSnapsh
       req.onsuccess = () => {
         const res = req.result;
         db.close();
-        resolve(isValidLedgerSnapshot(res) ? res : null);
+        resolve(isValidLedgerSnapshot(res) ? normalizeLedgerSnapshot(res) : null);
       };
       req.onerror = () => {
         db.close();

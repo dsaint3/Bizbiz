@@ -43,8 +43,10 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
 }) => {
   const {
     totalWorkingCapital,
+    totalLiquidCash,
     drawerCash,
     bankBalance,
+    walletBalance,
     inventoryValue,
     uncollectedCredits,
     totalFarmerPayables,
@@ -55,8 +57,6 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
     todayStats,
     varieties,
   } = useChili();
-
-  const totalLiquidCash = drawerCash + bankBalance;
 
   // Percentage shares of working capital
   const cashShare = totalWorkingCapital > 0 ? (totalLiquidCash / totalWorkingCapital) * 100 : 0;
@@ -193,9 +193,10 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
             <div className="mt-2 text-2xl font-bold text-white font-mono tabular-nums">
               {formatCurrency(totalLiquidCash)}
             </div>
-            <div className="mt-2 text-xs text-slate-400 flex items-center justify-between">
+            <div className="mt-2 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
               <span>Drawer: <strong className="text-slate-200 font-mono">{formatCurrency(drawerCash)}</strong></span>
               <span>Bank: <strong className="text-slate-200 font-mono">{formatCurrency(bankBalance)}</strong></span>
+              <span>Wallet: <strong className="text-violet-300 font-mono">{formatCurrency(walletBalance)}</strong></span>
             </div>
           </div>
 

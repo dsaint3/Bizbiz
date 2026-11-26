@@ -40,9 +40,12 @@ function makeSnapshot(overrides: Partial<PersistedLedgerSnapshot> = {}): Persist
     manualDailyProfits: {},
     drawerCash: 425000,
     bankBalance: 1250000,
+    walletBalance: 0,
     farmerPurchases: [],
     buyerSales: [],
     cashTransactions: [],
+    moneyTransfers: [],
+    profitPayouts: [],
     shrinkageLogs: [],
     eodHistory: [],
     buyerContacts: [],
@@ -58,6 +61,35 @@ test('isValidLedgerSnapshot validates complete ledger snapshots and rejects corr
     isValidLedgerSnapshot({ ...makeSnapshot(), stockLots: 'corrupt' as unknown as [] }),
     false
   );
+});
+
+test('existing snapshots without walletBalance/moneyTransfers/profitPayouts migrate cleanly with defaults', () => {
+  const mem = createMemoryStorage();
+  const defaults = makeSnapshot();
+  const preTreasurySnap = {
+    version: LEDGER_SCHEMA_VERSION,
+    updatedAt: 1500,
+    varieties: [],
+    stockLots: [],
+    manualDailyProfits: {},
+    drawerCash: 425000,
+    bankBalance: 1250000,
+    farmerPurchases: [],
+    buyerSales: [],
+    cashTransactions: [],
+    shrinkageLogs: [],
+    eodHistory: [],
+    buyerContacts: [],
+  };
+  mem.setItem('chilli_ledger_snapshot_v6', JSON.stringify(preTreasurySnap));
+
+  const loaded = readSnapshotFromLocalStorage(defaults, mem);
+  assert.ok(loaded);
+  assert.equal(loaded.drawerCash, 425000);
+  assert.equal(loaded.bankBalance, 1250000);
+  assert.equal(loaded.walletBalance, 0);
+  assert.deepEqual(loaded.moneyTransfers, []);
+  assert.deepEqual(loaded.profitPayouts, []);
 });
 
 test('selectNewerSnapshot prefers fresher IndexedDB snapshot and recovers when localStorage is cleared', () => {
@@ -89,13 +121,42 @@ test('selectNewerSnapshot prefers fresher IndexedDB snapshot and recovers when l
 test('writeSnapshotToLocalStorage, readSnapshotFromLocalStorage, and clearLocalStorageLedger round-trip cleanly', () => {
   const mem = createMemoryStorage();
   const defaults = makeSnapshot();
-  const snap = makeSnapshot({ updatedAt: 5000, drawerCash: 888000, bankBalance: 2000000 });
+  const snap = makeSnapshot({
+    updatedAt: 5000,
+    drawerCash: 888000,
+    bankBalance: 2000000,
+    walletBalance: 75000,
+    moneyTransfers: [
+      {
+        id: 'trf-1',
+        date: '2026-10-28',
+        time: '10:00 AM',
+        fromLocation: 'DRAWER',
+        toLocation: 'WALLET',
+        amount: 75000,
+        description: 'Morning wallet top-up',
+      },
+    ],
+    profitPayouts: [
+      {
+        id: 'pay-1',
+        date: '2026-10-28',
+        time: '04:00 PM',
+        location: 'WALLET',
+        amount: 25000,
+        description: 'Home expenses',
+      },
+    ],
+  });
 
   assert.equal(writeSnapshotToLocalStorage(snap, mem), true);
   const loaded = readSnapshotFromLocalStorage(defaults, mem);
   assert.ok(loaded);
   assert.equal(loaded.drawerCash, 888000);
   assert.equal(loaded.bankBalance, 2000000);
+  assert.equal(loaded.walletBalance, 75000);
+  assert.equal(loaded.moneyTransfers.length, 1);
+  assert.equal(loaded.profitPayouts.length, 1);
   assert.equal(loaded.updatedAt, 5000);
 
   clearLocalStorageLedger(mem);
@@ -161,8 +222,11 @@ test('createEmptyLedgerSnapshot zeroes all stock and balances while preserving v
   assert.equal(empty.buyerSales.length, 0);
   assert.equal(empty.farmerPurchases.length, 0);
   assert.equal(empty.cashTransactions.length, 0);
+  assert.equal(empty.moneyTransfers.length, 0);
+  assert.equal(empty.profitPayouts.length, 0);
   assert.equal(empty.drawerCash, 0);
   assert.equal(empty.bankBalance, 0);
+  assert.equal(empty.walletBalance, 0);
 });
 
 test('isLedgerWiped and setLedgerWipedFlag track device wipe state and reset when new data is written', () => {

@@ -20,12 +20,13 @@ import {
   X,
   Trash2,
   ClipboardList,
+  HandCoins,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useChili } from '../context/ChiliContext';
 import { buildBackupFilename } from '../utils/ledgerStorage';
 
-export type ActiveTab = 'overview' | 'records' | 'graphs' | 'profits' | 'credits' | 'buyers' | 'stock' | 'register' | 'analytics';
+export type ActiveTab = 'overview' | 'records' | 'graphs' | 'profits' | 'credits' | 'buyers' | 'stock' | 'register' | 'payout' | 'analytics';
 
 interface NavbarProps {
   activeTab: ActiveTab;
@@ -143,113 +144,124 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* Zone 2: Navigation links */}
-          <nav className="hidden md:flex items-center gap-0.5 text-xs font-medium min-w-0">
+          <nav className="hidden md:flex flex-1 items-center justify-center gap-0.5 text-xs font-medium min-w-0 overflow-x-auto">
             <button
               onClick={() => onTabChange('overview')}
-              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'overview'
                   ? 'bg-slate-800 text-white font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
               }`}
             >
-              <TrendingUp className="w-3.5 h-3.5" />
+              <TrendingUp className="w-3.5 h-3.5 hidden xl:block" />
               <span>Capital</span>
             </button>
 
             <button
               onClick={() => onTabChange('records')}
-              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'records'
                   ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
               }`}
             >
-              <ClipboardList className="w-3.5 h-3.5 text-emerald-400" />
+              <ClipboardList className="w-3.5 h-3.5 text-emerald-400 hidden xl:block" />
               <span>Records</span>
             </button>
 
             <button
               onClick={() => onTabChange('graphs')}
-              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'graphs'
                   ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
               }`}
             >
-              <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
+              <BarChart3 className="w-3.5 h-3.5 text-emerald-400 hidden xl:block" />
               <span>Graphs</span>
             </button>
 
             <button
               onClick={() => onTabChange('profits')}
-              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'profits'
                   ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
               }`}
             >
-              <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="xl:hidden">Profits</span>
-              <span className="hidden xl:inline">Daily Profits</span>
+              <DollarSign className="w-3.5 h-3.5 text-emerald-400 hidden xl:block" />
+              <span>Profits</span>
             </button>
 
             <button
               onClick={() => onTabChange('credits')}
-              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'credits'
                   ? 'bg-slate-800 text-white font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
               }`}
             >
-              <Users className="w-3.5 h-3.5" />
+              <Users className="w-3.5 h-3.5 hidden xl:block" />
               <span>Credits</span>
             </button>
 
             <button
               onClick={() => onTabChange('buyers')}
-              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'buyers'
                   ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
               }`}
             >
-              <Phone className="w-3.5 h-3.5 text-emerald-400" />
+              <Phone className="w-3.5 h-3.5 text-emerald-400 hidden xl:block" />
               <span>Buyers</span>
             </button>
 
             <button
               onClick={() => onTabChange('stock')}
-              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'stock'
                   ? 'bg-slate-800 text-white font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
               }`}
             >
-              <Package className="w-3.5 h-3.5" />
+              <Package className="w-3.5 h-3.5 hidden xl:block" />
               <span>Stock</span>
             </button>
 
             <button
               onClick={() => onTabChange('register')}
-              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'register'
                   ? 'bg-slate-800 text-white font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
               }`}
             >
-              <Wallet className="w-3.5 h-3.5" />
+              <Wallet className="w-3.5 h-3.5 hidden xl:block" />
               <span>Drawer</span>
             </button>
 
             <button
+              onClick={() => onTabChange('payout')}
+              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+                activeTab === 'payout'
+                  ? 'bg-slate-800 text-amber-400 font-semibold shadow-sm'
+                  : 'text-slate-400 hover:text-amber-300 hover:bg-slate-800/50'
+              }`}
+            >
+              <HandCoins className="w-3.5 h-3.5 text-amber-400 hidden xl:block" />
+              <span>Payout</span>
+            </button>
+
+            <button
               onClick={() => onTabChange('analytics')}
-              className={`px-1.5 lg:px-2 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 activeTab === 'analytics'
                   ? 'bg-slate-800 text-white font-semibold shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
               }`}
             >
-              <BookOpen className="w-3.5 h-3.5" />
+              <BookOpen className="w-3.5 h-3.5 hidden xl:block" />
               <span>Reports</span>
             </button>
           </nav>
@@ -359,8 +371,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-slate-100 bg-slate-800 border border-slate-700 rounded-lg hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="hidden xl:inline">Make Receipt</span>
-              <span className="hidden sm:inline xl:hidden">Receipt</span>
+              <span className="hidden 2xl:inline">Make Receipt</span>
+              <span className="hidden sm:inline 2xl:hidden">Receipt</span>
             </button>
             <button
               type="button"
@@ -369,8 +381,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-lg hover:bg-red-500 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span className="xl:hidden">Buy</span>
-              <span className="hidden xl:inline">Buy (Farmer)</span>
+              <span className="2xl:hidden">Buy</span>
+              <span className="hidden 2xl:inline">Buy (Farmer)</span>
             </button>
             <button
               type="button"
@@ -379,8 +391,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-emerald-400 rounded-lg hover:bg-emerald-300 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span className="xl:hidden">Sell</span>
-              <span className="hidden xl:inline">Sell (Buyer)</span>
+              <span className="2xl:hidden">Sell</span>
+              <span className="hidden 2xl:inline">Sell (Buyer)</span>
             </button>
           </div>
         </div>
@@ -487,6 +499,15 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <Wallet className="w-4 h-4 mb-0.5" />
             <span>Drawer</span>
+          </button>
+          <button
+            onClick={() => onTabChange('payout')}
+            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
+              activeTab === 'payout' ? 'text-amber-400 font-bold' : 'text-slate-400'
+            }`}
+          >
+            <HandCoins className="w-4 h-4 mb-0.5" />
+            <span>Payout</span>
           </button>
           <button
             onClick={() => onTabChange('analytics')}

@@ -15,6 +15,7 @@ import { BuyerCreditsView } from './components/BuyerCreditsView';
 import { BuyersDirectoryView } from './components/BuyersDirectoryView';
 import { WarehouseStockView } from './components/WarehouseStockView';
 import { CashRegisterView } from './components/CashRegisterView';
+import { PayoutView } from './components/PayoutView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { FarmerPurchaseModal } from './components/FarmerPurchaseModal';
 import { BuyerSaleModal } from './components/BuyerSaleModal';
@@ -111,6 +112,8 @@ function MainApp() {
         {activeTab === 'stock' && <WarehouseStockView />}
 
         {activeTab === 'register' && <CashRegisterView />}
+
+        {activeTab === 'payout' && <PayoutView />}
 
         {activeTab === 'analytics' && (
           <AnalyticsView

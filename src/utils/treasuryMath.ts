@@ -1,0 +1,431 @@
+import {
+  BuyerSale,
+  CashTransaction,
+  MoneyLocation,
+  MoneyTransfer,
+  ProfitPayout,
+} from '../types';
+
+export interface MoneyBalances {
+  DRAWER: number;
+  BANK: number;
+  WALLET: number;
+}
+
+export const ALL_MONEY_LOCATIONS: MoneyLocation[] = ['DRAWER', 'BANK', 'WALLET'];
+
+export const MONEY_LOCATION_LABELS: Record<MoneyLocation, string> = {
+  DRAWER: 'Drawer',
+  BANK: 'Bank Account',
+  WALLET: 'Wallet',
+};
+
+export const locationToChannel = (
+  location: MoneyLocation
+): CashTransaction['paymentMode'] => {
+  if (location === 'DRAWER') return 'CASH_DRAWER';
+  if (location === 'BANK') return 'BANK_UPI';
+  return 'WALLET';
+};
+
+export const channelToLocation = (
+  channel: CashTransaction['paymentMode']
+): MoneyLocation => {
+  if (channel === 'CASH_DRAWER') return 'DRAWER';
+  if (channel === 'BANK_UPI') return 'BANK';
+  return 'WALLET';
+};
+
+export function formatRupees(amount: number): string {
+  return `Rs. ${Math.round(amount).toLocaleString('en-LK')}`;
+}
+
+export interface RetainedProfitSummary {
+  totalEarnedNetProfit: number;
+  totalPaidOut: number;
+  availableRetainedProfit: number;
+}
+
+/**
+ * Computes total earned net profit strictly from trading gross profit minus operating expenses.
+ * Profit payouts and internal transfers NEVER affect earned business profit.
+ */
+export function calculateRetainedProfitSummary(
+  buyerSales: Pick<BuyerSale, 'grossProfit'>[],
+  cashTransactions: Pick<CashTransaction, 'type' | 'amount'>[],
+  profitPayouts: Pick<ProfitPayout, 'amount'>[]
+): RetainedProfitSummary {
+  const grossTradingProfit = buyerSales.reduce(
+    (sum, sale) => sum + (Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0),
+    0
+  );
+  const operatingExpenses = cashTransactions
+    .filter((tx) => tx.type === 'OPERATING_EXPENSE')
+    .reduce((sum, tx) => sum + (Number.isFinite(tx.amount) ? tx.amount : 0), 0);
+
+  const totalEarnedNetProfit = Math.round(grossTradingProfit - operatingExpenses);
+  const totalPaidOut = Math.round(
+    profitPayouts.reduce(
+      (sum, payout) => sum + (Number.isFinite(payout.amount) ? payout.amount : 0),
+      0
+    )
+  );
+  const availableRetainedProfit = totalEarnedNetProfit - totalPaidOut;
+
+  return {
+    totalEarnedNetProfit,
+    totalPaidOut,
+    availableRetainedProfit,
+  };
+}
+
+export interface TransferState {
+  balances: MoneyBalances;
+  moneyTransfers: MoneyTransfer[];
+  cashTransactions: CashTransaction[];
+}
+
+export interface TransferResult {
+  success: boolean;
+  message: string;
+  transfer?: MoneyTransfer;
+  nextState?: TransferState;
+}
+
+export function applyMoneyTransfer(
+  state: TransferState,
+  input: {
+    fromLocation: MoneyLocation;
+    toLocation: MoneyLocation;
+    amount: number;
+    description?: string;
+    date: string;
+    time: string;
+    idSeed?: number;
+  }
+): TransferResult {
+  const { fromLocation, toLocation, description, date, time } = input;
+  const amount = Math.round(input.amount);
+
+  if (fromLocation === toLocation) {
+    return {
+      success: false,
+      message: 'Source and destination money locations cannot be the same.',
+    };
+  }
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return {
+      success: false,
+      message: 'Transfer amount must be greater than zero.',
+    };
+  }
+
+  const availableSource = state.balances[fromLocation] ?? 0;
+  if (amount > availableSource) {
+    return {
+      success: false,
+      message: `Insufficient balance in ${MONEY_LOCATION_LABELS[fromLocation]} (${formatRupees(availableSource)} available).`,
+    };
+  }
+
+  const seed = input.idSeed ?? Date.now();
+  const cleanDescription = description?.trim() || undefined;
+  const fromLabel = MONEY_LOCATION_LABELS[fromLocation];
+  const toLabel = MONEY_LOCATION_LABELS[toLocation];
+
+  const transfer: MoneyTransfer = {
+    id: `trf-${seed}`,
+    date,
+    time,
+    fromLocation,
+    toLocation,
+    amount,
+    description: cleanDescription,
+  };
+
+  // Exactly ONE CashTransaction represents this internal transfer.
+  const tx: CashTransaction = {
+    id: `tx-${seed}`,
+    date,
+    time,
+    type: 'TRANSFER',
+    category: 'Internal Cash Transfer',
+    amount,
+    description: cleanDescription
+      ? `${fromLabel} → ${toLabel}: ${cleanDescription}`
+      : `Transferred from ${fromLabel} to ${toLabel}`,
+    paymentMode: locationToChannel(fromLocation),
+    relatedEntityId: transfer.id,
+    fromLocation,
+    toLocation,
+  };
+
+  const nextBalances: MoneyBalances = {
+    ...state.balances,
+    [fromLocation]: state.balances[fromLocation] - amount,
+    [toLocation]: state.balances[toLocation] + amount,
+  };
+
+  return {
+    success: true,
+    message: `Transferred ${formatRupees(amount)} from ${fromLabel} to ${toLabel}.`,
+    transfer,
+    nextState: {
+      balances: nextBalances,
+      moneyTransfers: [transfer, ...state.moneyTransfers],
+      cashTransactions: [tx, ...state.cashTransactions],
+    },
+  };
+}
+
+export interface PayoutState {
+  balances: MoneyBalances;
+  profitPayouts: ProfitPayout[];
+  cashTransactions: CashTransaction[];
+  buyerSales: Pick<BuyerSale, 'grossProfit'>[];
+}
+
+export interface PayoutMutationResult {
+  success: boolean;
+  message: string;
+  payout?: ProfitPayout;
+  nextState?: {
+    balances: MoneyBalances;
+    profitPayouts: ProfitPayout[];
+    cashTransactions: CashTransaction[];
+  };
+}
+
+function validatePayoutRules(
+  balances: MoneyBalances,
+  availableRetainedProfit: number,
+  location: MoneyLocation,
+  amount: number,
+  date: string
+): string | null {
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return 'Payout amount must be greater than zero.';
+  }
+  if (!date.trim()) {
+    return 'Please select a valid payout date.';
+  }
+
+  const eligibleProfit = Math.max(0, availableRetainedProfit);
+  const locationCash = balances[location] ?? 0;
+
+  if (amount > eligibleProfit) {
+    return `Payout exceeds available earned profit! Available profit for withdrawal: ${formatRupees(eligibleProfit)} (requested ${formatRupees(amount)}). Working capital cannot be withdrawn as profit.`;
+  }
+
+  if (amount > locationCash) {
+    return `Insufficient cash in ${MONEY_LOCATION_LABELS[location]}! Available: ${formatRupees(locationCash)} (requested ${formatRupees(amount)}).`;
+  }
+
+  return null;
+}
+
+export function applyCreatePayout(
+  state: PayoutState,
+  input: {
+    location: MoneyLocation;
+    amount: number;
+    date: string;
+    time: string;
+    description?: string;
+    idSeed?: number;
+  }
+): PayoutMutationResult {
+  const amount = Math.round(input.amount);
+  const summary = calculateRetainedProfitSummary(
+    state.buyerSales,
+    state.cashTransactions,
+    state.profitPayouts
+  );
+
+  const error = validatePayoutRules(
+    state.balances,
+    summary.availableRetainedProfit,
+    input.location,
+    amount,
+    input.date
+  );
+  if (error) {
+    return { success: false, message: error };
+  }
+
+  const seed = input.idSeed ?? Date.now();
+  const cleanDescription = input.description?.trim() || undefined;
+  const locationLabel = MONEY_LOCATION_LABELS[input.location];
+
+  const payout: ProfitPayout = {
+    id: `pay-${seed}`,
+    date: input.date.trim(),
+    time: input.time,
+    location: input.location,
+    amount,
+    description: cleanDescription,
+  };
+
+  const tx: CashTransaction = {
+    id: `tx-${seed}`,
+    date: payout.date,
+    time: payout.time,
+    type: 'PROFIT_PAYOUT',
+    category: 'Owner Profit Payout',
+    amount,
+    description: cleanDescription
+      ? `Profit payout from ${locationLabel}: ${cleanDescription}`
+      : `Owner profit payout taken from ${locationLabel}`,
+    paymentMode: locationToChannel(input.location),
+    relatedEntityId: payout.id,
+    fromLocation: input.location,
+  };
+
+  return {
+    success: true,
+    message: `Recorded profit payout of ${formatRupees(amount)} from ${locationLabel}.`,
+    payout,
+    nextState: {
+      balances: {
+        ...state.balances,
+        [input.location]: state.balances[input.location] - amount,
+      },
+      profitPayouts: [payout, ...state.profitPayouts],
+      cashTransactions: [tx, ...state.cashTransactions],
+    },
+  };
+}
+
+export function applyUpdatePayout(
+  state: PayoutState,
+  input: {
+    id: string;
+    location: MoneyLocation;
+    amount: number;
+    date: string;
+    description?: string;
+    updatedTime?: string;
+  }
+): PayoutMutationResult {
+  const existing = state.profitPayouts.find((p) => p.id === input.id);
+  if (!existing) {
+    return { success: false, message: 'Profit payout record not found.' };
+  }
+
+  // Step 1: Reverse the previous payout's cash deduction & retained profit reduction first
+  const restoredBalances: MoneyBalances = {
+    ...state.balances,
+    [existing.location]: (state.balances[existing.location] ?? 0) + existing.amount,
+  };
+  const payoutsWithoutOld = state.profitPayouts.filter((p) => p.id !== existing.id);
+  const txsWithoutOld = state.cashTransactions.filter(
+    (t) => !(t.type === 'PROFIT_PAYOUT' && t.relatedEntityId === existing.id)
+  );
+
+  // Step 2: Recompute available retained profit after reversal and validate new payout
+  const restoredSummary = calculateRetainedProfitSummary(
+    state.buyerSales,
+    txsWithoutOld,
+    payoutsWithoutOld
+  );
+  const newAmount = Math.round(input.amount);
+  const error = validatePayoutRules(
+    restoredBalances,
+    restoredSummary.availableRetainedProfit,
+    input.location,
+    newAmount,
+    input.date
+  );
+  if (error) {
+    return { success: false, message: error };
+  }
+
+  const cleanDescription = input.description?.trim() || undefined;
+  const locationLabel = MONEY_LOCATION_LABELS[input.location];
+
+  const updatedPayout: ProfitPayout = {
+    ...existing,
+    location: input.location,
+    amount: newAmount,
+    date: input.date.trim(),
+    description: cleanDescription,
+    updatedAt: input.updatedTime || new Date().toISOString(),
+  };
+
+  const existingTx = state.cashTransactions.find(
+    (t) => t.type === 'PROFIT_PAYOUT' && t.relatedEntityId === existing.id
+  );
+
+  const updatedTx: CashTransaction = {
+    id: existingTx?.id || `tx-${existing.id}`,
+    date: updatedPayout.date,
+    time: existingTx?.time || updatedPayout.time,
+    type: 'PROFIT_PAYOUT',
+    category: 'Owner Profit Payout',
+    amount: newAmount,
+    description: cleanDescription
+      ? `Profit payout from ${locationLabel}: ${cleanDescription}`
+      : `Owner profit payout taken from ${locationLabel}`,
+    paymentMode: locationToChannel(input.location),
+    relatedEntityId: updatedPayout.id,
+    fromLocation: input.location,
+  };
+
+  // Preserve list positions cleanly
+  const nextPayouts = state.profitPayouts.map((p) =>
+    p.id === existing.id ? updatedPayout : p
+  );
+  const nextTransactions = existingTx
+    ? state.cashTransactions.map((t) =>
+        t.type === 'PROFIT_PAYOUT' && t.relatedEntityId === existing.id
+          ? updatedTx
+          : t
+      )
+    : [updatedTx, ...txsWithoutOld];
+
+  return {
+    success: true,
+    message: `Updated profit payout to ${formatRupees(newAmount)} from ${locationLabel}.`,
+    payout: updatedPayout,
+    nextState: {
+      balances: {
+        ...restoredBalances,
+        [input.location]: restoredBalances[input.location] - newAmount,
+      },
+      profitPayouts: nextPayouts,
+      cashTransactions: nextTransactions,
+    },
+  };
+}
+
+export function applyDeletePayout(
+  state: Pick<PayoutState, 'balances' | 'profitPayouts' | 'cashTransactions'>,
+  payoutId: string
+): PayoutMutationResult {
+  const existing = state.profitPayouts.find((p) => p.id === payoutId);
+  if (!existing) {
+    return { success: false, message: 'Profit payout record not found.' };
+  }
+
+  const nextBalances: MoneyBalances = {
+    ...state.balances,
+    [existing.location]: (state.balances[existing.location] ?? 0) + existing.amount,
+  };
+
+  const nextPayouts = state.profitPayouts.filter((p) => p.id !== payoutId);
+  const nextTransactions = state.cashTransactions.filter(
+    (t) => !(t.type === 'PROFIT_PAYOUT' && t.relatedEntityId === payoutId)
+  );
+
+  return {
+    success: true,
+    message: `Deleted payout and restored ${formatRupees(existing.amount)} to ${MONEY_LOCATION_LABELS[existing.location]} and retained profit.`,
+    payout: existing,
+    nextState: {
+      balances: nextBalances,
+      profitPayouts: nextPayouts,
+      cashTransactions: nextTransactions,
+    },
+  };
+}

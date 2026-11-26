@@ -14,6 +14,9 @@ import {
   StockLot,
   LotAllocation,
   ManualDailyProfitEntry,
+  MoneyLocation,
+  MoneyTransfer,
+  ProfitPayout,
 } from '../types';
 import {
   INITIAL_VARIETIES,
@@ -57,6 +60,13 @@ import {
   PurchaseEditInput,
   SaleEditInput,
 } from '../utils/ledgerEdit';
+import {
+  calculateRetainedProfitSummary,
+  applyMoneyTransfer,
+  applyCreatePayout,
+  applyUpdatePayout,
+  applyDeletePayout,
+} from '../utils/treasuryMath';
 
 interface ChiliContextType {
   varieties: ChiliVariety[];
@@ -64,15 +74,22 @@ interface ChiliContextType {
   manualDailyProfits: Record<string, ManualDailyProfitEntry>;
   drawerCash: number;
   bankBalance: number;
+  walletBalance: number;
   farmerPurchases: FarmerPurchase[];
   buyerSales: BuyerSale[];
   cashTransactions: CashTransaction[];
+  moneyTransfers: MoneyTransfer[];
+  profitPayouts: ProfitPayout[];
   shrinkageLogs: ShrinkageLog[];
   eodHistory: EodReconciliation[];
   buyerContacts: BuyerContact[];
   todayDate: string;
 
   // Derived metrics
+  totalLiquidCash: number;
+  totalEarnedNetProfit: number;
+  totalPaidOut: number;
+  availableRetainedProfit: number;
   totalWorkingCapital: number;
   inventoryValue: number;
   uncollectedCredits: number;
@@ -176,14 +193,38 @@ interface ChiliContextType {
     category: string,
     amount: number,
     description: string,
-    mode?: 'CASH_DRAWER' | 'BANK_UPI'
+    mode?: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET'
   ) => void;
 
   recordCapitalInjection: (
     amount: number,
-    mode: 'CASH_DRAWER' | 'BANK_UPI',
+    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET',
     description: string
   ) => void;
+
+  transferMoney: (
+    fromLocation: MoneyLocation,
+    toLocation: MoneyLocation,
+    amount: number,
+    description?: string
+  ) => { success: boolean; message: string; transfer?: MoneyTransfer };
+
+  recordProfitPayout: (input: {
+    location: MoneyLocation;
+    amount: number;
+    date: string;
+    description?: string;
+  }) => { success: boolean; message: string; payout?: ProfitPayout };
+
+  updateProfitPayout: (input: {
+    id: string;
+    location: MoneyLocation;
+    amount: number;
+    date: string;
+    description?: string;
+  }) => { success: boolean; message: string; payout?: ProfitPayout };
+
+  deleteProfitPayout: (payoutId: string) => { success: boolean; message: string };
 
   saveEodReconciliation: (
     denominations: {
@@ -216,9 +257,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       manualDailyProfits: {} as Record<string, ManualDailyProfitEntry>,
       drawerCash: INITIAL_DRAWER_CASH,
       bankBalance: 1250000,
+      walletBalance: 0,
       farmerPurchases: INITIAL_PURCHASES,
       buyerSales: INITIAL_SALES,
       cashTransactions: INITIAL_TRANSACTIONS,
+      moneyTransfers: [] as MoneyTransfer[],
+      profitPayouts: [] as ProfitPayout[],
       shrinkageLogs: INITIAL_SHRINKAGE,
       eodHistory: [] as EodReconciliation[],
       buyerContacts: INITIAL_BUYER_CONTACTS,
@@ -259,6 +303,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [bankBalance, setBankBalance] = useState<number>(
     () => initialSeedOrEmpty.bankBalance
   );
+  const [walletBalance, setWalletBalance] = useState<number>(
+    () => initialSeedOrEmpty.walletBalance ?? 0
+  );
   const [farmerPurchases, setFarmerPurchases] = useState<FarmerPurchase[]>(
     () => initialSeedOrEmpty.farmerPurchases
   );
@@ -267,6 +314,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
   const [cashTransactions, setCashTransactions] = useState<CashTransaction[]>(
     () => initialSeedOrEmpty.cashTransactions
+  );
+  const [moneyTransfers, setMoneyTransfers] = useState<MoneyTransfer[]>(
+    () => initialSeedOrEmpty.moneyTransfers ?? []
+  );
+  const [profitPayouts, setProfitPayouts] = useState<ProfitPayout[]>(
+    () => initialSeedOrEmpty.profitPayouts ?? []
   );
   const [shrinkageLogs, setShrinkageLogs] = useState<ShrinkageLog[]>(
     () => initialSeedOrEmpty.shrinkageLogs
@@ -311,9 +364,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setManualDailyProfits(snapshot.manualDailyProfits);
         setDrawerCash(snapshot.drawerCash);
         setBankBalance(snapshot.bankBalance);
+        setWalletBalance(snapshot.walletBalance ?? 0);
         setFarmerPurchases(snapshot.farmerPurchases);
         setBuyerSales(snapshot.buyerSales);
         setCashTransactions(snapshot.cashTransactions);
+        setMoneyTransfers(snapshot.moneyTransfers ?? []);
+        setProfitPayouts(snapshot.profitPayouts ?? []);
         setShrinkageLogs(snapshot.shrinkageLogs);
         setEodHistory(snapshot.eodHistory);
         setBuyerContacts(snapshot.buyerContacts);
@@ -341,9 +397,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       manualDailyProfits,
       drawerCash,
       bankBalance,
+      walletBalance,
       farmerPurchases,
       buyerSales,
       cashTransactions,
+      moneyTransfers,
+      profitPayouts,
       shrinkageLogs,
       eodHistory,
       buyerContacts,
@@ -358,15 +417,26 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     manualDailyProfits,
     drawerCash,
     bankBalance,
+    walletBalance,
     farmerPurchases,
     buyerSales,
     cashTransactions,
+    moneyTransfers,
+    profitPayouts,
     shrinkageLogs,
     eodHistory,
     buyerContacts,
   ]);
 
   // Derived Calculations
+  const totalLiquidCash = useMemo(() => {
+    return drawerCash + bankBalance + walletBalance;
+  }, [drawerCash, bankBalance, walletBalance]);
+
+  const retainedProfitSummary = useMemo(() => {
+    return calculateRetainedProfitSummary(buyerSales, cashTransactions, profitPayouts);
+  }, [buyerSales, cashTransactions, profitPayouts]);
+
   const inventoryValue = useMemo(() => {
     return varieties.reduce((acc, v) => acc + (v.netKgInStock * v.avgCostPerKg), 0);
   }, [varieties]);
@@ -391,8 +461,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [farmerPurchases]);
 
   const totalWorkingCapital = useMemo(() => {
-    return calculateWorkingCapital(drawerCash + bankBalance, inventoryValue, uncollectedCredits).totalWorkingCapital;
-  }, [drawerCash, bankBalance, inventoryValue, uncollectedCredits]);
+    return calculateWorkingCapital(totalLiquidCash, inventoryValue, uncollectedCredits).totalWorkingCapital;
+  }, [totalLiquidCash, inventoryValue, uncollectedCredits]);
 
   const creditAging = useMemo(() => {
     const items = buyerSales.map((s) => {
@@ -1288,14 +1358,16 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     category: string,
     amount: number,
     description: string,
-    mode: 'CASH_DRAWER' | 'BANK_UPI' = 'CASH_DRAWER'
+    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' = 'CASH_DRAWER'
   ) => {
     if (amount <= 0) return;
     markActiveLedger();
     if (mode === 'CASH_DRAWER') {
       setDrawerCash((prev) => Math.max(0, prev - amount));
-    } else {
+    } else if (mode === 'BANK_UPI') {
       setBankBalance((prev) => Math.max(0, prev - amount));
+    } else {
+      setWalletBalance((prev) => Math.max(0, prev - amount));
     }
 
     setCashTransactions((prev) => [
@@ -1316,15 +1388,17 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Action: Record Capital In / Infusion
   const recordCapitalInjection = (
     amount: number,
-    mode: 'CASH_DRAWER' | 'BANK_UPI',
+    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET',
     description: string
   ) => {
     if (amount <= 0) return;
     markActiveLedger();
     if (mode === 'CASH_DRAWER') {
       setDrawerCash((prev) => prev + amount);
-    } else {
+    } else if (mode === 'BANK_UPI') {
       setBankBalance((prev) => prev + amount);
+    } else {
+      setWalletBalance((prev) => prev + amount);
     }
 
     setCashTransactions((prev) => [
@@ -1340,6 +1414,132 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
       ...prev,
     ]);
+  };
+
+  // Action: Internal Send / Fill transfer between Drawer, Bank Account, and Wallet
+  const transferMoney = (
+    fromLocation: MoneyLocation,
+    toLocation: MoneyLocation,
+    amount: number,
+    description?: string
+  ) => {
+    const timeNow = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const res = applyMoneyTransfer(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        moneyTransfers,
+        cashTransactions,
+      },
+      {
+        fromLocation,
+        toLocation,
+        amount,
+        description,
+        date: todayDate,
+        time: timeNow,
+      }
+    );
+
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setMoneyTransfers(res.nextState.moneyTransfers);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message, transfer: res.transfer };
+  };
+
+  // Action: Record Owner Profit Payout
+  const recordProfitPayout = (input: {
+    location: MoneyLocation;
+    amount: number;
+    date: string;
+    description?: string;
+  }) => {
+    const timeNow = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const res = applyCreatePayout(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        profitPayouts,
+        cashTransactions,
+        buyerSales,
+      },
+      {
+        ...input,
+        time: timeNow,
+      }
+    );
+
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setProfitPayouts(res.nextState.profitPayouts);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message, payout: res.payout };
+  };
+
+  // Action: Edit existing Owner Profit Payout (reverses old effect before applying new)
+  const updateProfitPayout = (input: {
+    id: string;
+    location: MoneyLocation;
+    amount: number;
+    date: string;
+    description?: string;
+  }) => {
+    const res = applyUpdatePayout(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        profitPayouts,
+        cashTransactions,
+        buyerSales,
+      },
+      input
+    );
+
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setProfitPayouts(res.nextState.profitPayouts);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message, payout: res.payout };
+  };
+
+  // Action: Delete Owner Profit Payout (restores cash balance and retained profit)
+  const deleteProfitPayout = (payoutId: string) => {
+    const res = applyDeletePayout(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        profitPayouts,
+        cashTransactions,
+      },
+      payoutId
+    );
+
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setProfitPayouts(res.nextState.profitPayouts);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
   };
 
   // Action: Save EOD Cash Drawer Reconciliation
@@ -1405,9 +1605,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setManualDailyProfits({});
     setDrawerCash(INITIAL_DRAWER_CASH);
     setBankBalance(1250000);
+    setWalletBalance(0);
     setFarmerPurchases(INITIAL_PURCHASES);
     setBuyerSales(INITIAL_SALES);
     setCashTransactions(INITIAL_TRANSACTIONS);
+    setMoneyTransfers([]);
+    setProfitPayouts([]);
     setShrinkageLogs(INITIAL_SHRINKAGE);
     setEodHistory([]);
     setBuyerContacts(INITIAL_BUYER_CONTACTS);
@@ -1426,9 +1629,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setManualDailyProfits(empty.manualDailyProfits);
     setDrawerCash(empty.drawerCash);
     setBankBalance(empty.bankBalance);
+    setWalletBalance(empty.walletBalance);
     setFarmerPurchases(empty.farmerPurchases);
     setBuyerSales(empty.buyerSales);
     setCashTransactions(empty.cashTransactions);
+    setMoneyTransfers(empty.moneyTransfers);
+    setProfitPayouts(empty.profitPayouts);
     setShrinkageLogs(empty.shrinkageLogs);
     setEodHistory(empty.eodHistory);
     setBuyerContacts(empty.buyerContacts);
@@ -1452,9 +1658,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       manualDailyProfits,
       drawerCash,
       bankBalance,
+      walletBalance,
       farmerPurchases,
       buyerSales,
       cashTransactions,
+      moneyTransfers,
+      profitPayouts,
       shrinkageLogs,
       eodHistory,
       buyerContacts,
@@ -1476,9 +1685,24 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     if (typeof data.drawerCash === 'number') setDrawerCash(data.drawerCash);
     if (typeof data.bankBalance === 'number') setBankBalance(data.bankBalance);
+    if (typeof data.walletBalance === 'number') {
+      setWalletBalance(data.walletBalance);
+    } else {
+      setWalletBalance(0);
+    }
     if (Array.isArray(data.farmerPurchases)) setFarmerPurchases(data.farmerPurchases);
     if (Array.isArray(data.buyerSales)) setBuyerSales(data.buyerSales);
     if (Array.isArray(data.cashTransactions)) setCashTransactions(data.cashTransactions);
+    if (Array.isArray(data.moneyTransfers)) {
+      setMoneyTransfers(data.moneyTransfers);
+    } else {
+      setMoneyTransfers([]);
+    }
+    if (Array.isArray(data.profitPayouts)) {
+      setProfitPayouts(data.profitPayouts);
+    } else {
+      setProfitPayouts([]);
+    }
     if (Array.isArray(data.shrinkageLogs)) setShrinkageLogs(data.shrinkageLogs);
     if (Array.isArray(data.eodHistory)) setEodHistory(data.eodHistory);
     if (Array.isArray(data.buyerContacts)) setBuyerContacts(data.buyerContacts);
@@ -1493,13 +1717,20 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         manualDailyProfits,
         drawerCash,
         bankBalance,
+        walletBalance,
         farmerPurchases,
         buyerSales,
         cashTransactions,
+        moneyTransfers,
+        profitPayouts,
         shrinkageLogs,
         eodHistory,
         buyerContacts,
         todayDate,
+        totalLiquidCash,
+        totalEarnedNetProfit: retainedProfitSummary.totalEarnedNetProfit,
+        totalPaidOut: retainedProfitSummary.totalPaidOut,
+        availableRetainedProfit: retainedProfitSummary.availableRetainedProfit,
         totalWorkingCapital,
         inventoryValue,
         uncollectedCredits,
@@ -1525,6 +1756,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         recordShrinkage,
         recordCashExpense,
         recordCapitalInjection,
+        transferMoney,
+        recordProfitPayout,
+        updateProfitPayout,
+        deleteProfitPayout,
         saveEodReconciliation,
         resetToDemoData,
         wipeAllLedgerData,
