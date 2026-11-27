@@ -1,4 +1,5 @@
 import { DailyProfitSummary, BuyerSale, FarmerPurchase, CashTransaction, BuyerSummary, ChiliVariety, ShrinkageLog } from '../types';
+import { getLocalDateString } from './tradingMath';
 
 /**
  * Clean CSV field escaper handling commas, quotes, and newlines
@@ -74,7 +75,7 @@ export function exportDailyProfitsCSV(profits: DailyProfitSummary[]): void {
     ]);
   });
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateString();
   downloadCSV(`chilli-daily-profits-report-${today}.csv`, rows);
 }
 
@@ -128,7 +129,7 @@ export function exportBuyerSalesCSV(sales: BuyerSale[]): void {
     ]);
   });
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateString();
   downloadCSV(`chilli-buyer-sales-ledger-${today}.csv`, rows);
 }
 
@@ -186,7 +187,7 @@ export function exportFarmerPurchasesCSV(purchases: FarmerPurchase[]): void {
     ]);
   });
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateString();
   downloadCSV(`chilli-farmer-purchases-${today}.csv`, rows);
 }
 
@@ -244,7 +245,7 @@ export function exportBuyerCreditsCSV(sales: BuyerSale[]): void {
       ]);
     });
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateString();
   downloadCSV(`chilli-buyer-credits-aging-${today}.csv`, rows);
 }
 
@@ -288,7 +289,7 @@ export function exportBuyersDirectoryCSV(buyers: BuyerSummary[]): void {
     ]);
   });
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateString();
   downloadCSV(`chilli-wholesale-buyers-directory-${today}.csv`, rows);
 }
 
@@ -324,7 +325,7 @@ export function exportCashRegisterCSV(transactions: CashTransaction[]): void {
     ]);
   });
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateString();
   downloadCSV(`chilli-cash-register-ledger-${today}.csv`, rows);
 }
 
@@ -379,6 +380,6 @@ export function exportWarehouseStockCSV(varieties: ChiliVariety[], shrinkage: Sh
     ]);
   });
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateString();
   downloadCSV(`chilli-warehouse-stock-inventory-${today}.csv`, rows);
 }

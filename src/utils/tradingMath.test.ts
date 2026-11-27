@@ -15,6 +15,8 @@ import {
   calculateManualDailyProfit,
   getSalePaymentTotals,
   calculateMultiPriceLotSale,
+  getLocalDateString,
+  shiftLocalDateString,
 } from './tradingMath';
 import { generateReceiptWhatsAppText } from './receiptGenerator';
 
@@ -301,5 +303,14 @@ test('calculateMultiPriceLotSale handles splitting the same purchase stock batch
   assert.equal(result.totalCost, 76500);
   assert.equal(result.grossProfit, 11000);
 });
+
+test('getLocalDateString and shiftLocalDateString format local calendar dates without UTC drift', () => {
+  const sample = new Date(2026, 10, 27, 23, 45, 0); // Nov 27, 2026 23:45 local time
+  assert.equal(getLocalDateString(sample), '2026-11-27');
+  assert.equal(shiftLocalDateString(3, sample), '2026-11-30');
+  assert.equal(shiftLocalDateString(4, sample), '2026-12-01');
+  assert.equal(shiftLocalDateString(-2, sample), '2026-11-25');
+});
+
 
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { MoneyLocation, ProfitPayout } from '../types';
 import {
@@ -42,6 +42,7 @@ export const PayoutView: React.FC = () => {
     WALLET: walletBalance,
   };
 
+  const prevTodayRef = useRef(todayDate);
   // Create form state
   const [location, setLocation] = useState<MoneyLocation>('DRAWER');
   const [amountInput, setAmountInput] = useState<string>('');
@@ -50,6 +51,13 @@ export const PayoutView: React.FC = () => {
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(
     null
   );
+
+  useEffect(() => {
+    if (prevTodayRef.current !== todayDate) {
+      setDate((prev) => (prev === prevTodayRef.current ? todayDate : prev));
+      prevTodayRef.current = todayDate;
+    }
+  }, [todayDate]);
 
   // Edit modal state
   const [editingPayout, setEditingPayout] = useState<ProfitPayout | null>(null);

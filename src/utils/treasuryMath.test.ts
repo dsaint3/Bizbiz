@@ -9,6 +9,7 @@ import {
   applyCreateExpense,
   applyUpdateExpense,
   applyDeleteExpense,
+  calculateWorkingCapitalBreakdown,
 } from './treasuryMath';
 import { CashTransaction, MoneyTransfer, ProfitPayout } from '../types';
 
@@ -328,3 +329,51 @@ test('daily expenses (Food, Transport, etc.) deduct cash balances & profits, and
   );
   assert.equal(profitAfterDelete.totalEarnedNetProfit, 47500);
 });
+
+test('calculateWorkingCapitalBreakdown splits assets and reconciles previous days profits vs today vs payouts vs base capital', () => {
+  const breakdown = calculateWorkingCapitalBreakdown({
+    todayDate: '2026-11-27',
+    drawerCash: 300000,
+    bankBalance: 1200000,
+    walletBalance: 50000,
+    inventoryValue: 500000,
+    uncollectedCredits: 250000,
+    totalFarmerPayables: 80000,
+    buyerSales: [
+      { date: '2026-11-25', totalAmount: 400000, grossProfit: 60000 },
+      { date: '2026-11-26', totalAmount: 500000, grossProfit: 90000 },
+      { date: '2026-11-27', totalAmount: 200000, grossProfit: 35000 },
+    ],
+    cashTransactions: [
+      { date: '2026-11-25', type: 'OPERATING_EXPENSE', amount: 10000 },
+      { date: '2026-11-27', type: 'OPERATING_EXPENSE', amount: 5000 },
+      { date: '2026-11-27', type: 'TRANSFER', amount: 50000 },
+    ],
+    profitPayouts: [{ amount: 20000 }],
+  });
+
+  // Assets side: (300k + 1.2M + 50k = 1.55M) + 500k stock + 250k credits = 2,300,000
+  assert.equal(breakdown.totalLiquidCash, 1550000);
+  assert.equal(breakdown.totalWorkingCapital, 2300000);
+
+  // Previous days net profit: (60k - 10k) + 90k = 140,000 across 2 days
+  assert.equal(breakdown.previousDaysCount, 2);
+  assert.equal(breakdown.previousDaysNetProfit, 140000);
+  assert.equal(breakdown.previousDaysBreakdown[0].date, '2026-11-26');
+  assert.equal(breakdown.previousDaysBreakdown[0].netProfit, 90000);
+  assert.equal(breakdown.previousDaysBreakdown[1].date, '2026-11-25');
+  assert.equal(breakdown.previousDaysBreakdown[1].netProfit, 50000);
+
+  // Today net profit: 35k - 5k = 30,000
+  assert.equal(breakdown.todayNetProfit, 30000);
+  assert.equal(breakdown.totalEarnedNetProfit, 170000);
+  assert.equal(breakdown.totalPaidOut, 20000);
+
+  // Retained profit in capital = 170,000 - 20,000 = 150,000
+  assert.equal(breakdown.retainedProfitsInCapital, 150000);
+
+  // Base Working Capital = 2,300,000 - 150,000 = 2,150,000
+  assert.equal(breakdown.baseWorkingCapital, 2150000);
+  assert.equal(breakdown.baseWorkingCapital + breakdown.retainedProfitsInCapital, breakdown.totalWorkingCapital);
+});
+

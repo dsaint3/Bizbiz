@@ -19,6 +19,31 @@ export interface CreditAgingSummary {
 }
 
 /**
+ * Returns local calendar date formatted as YYYY-MM-DD without UTC timezone drift.
+ */
+export function getLocalDateString(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Shifts a local date by a number of calendar days and returns YYYY-MM-DD.
+ */
+export function shiftLocalDateString(
+  daysOffset: number,
+  baseDate: Date = new Date()
+): string {
+  const shifted = new Date(
+    baseDate.getFullYear(),
+    baseDate.getMonth(),
+    baseDate.getDate() + daysOffset
+  );
+  return getLocalDateString(shifted);
+}
+
+/**
  * Calculates net weight of chilli by subtracting tare bag weight from gross weight.
  * Standard bag tare is typically 0.8kg - 1.0kg per gunny/poly bag.
  */
@@ -88,7 +113,7 @@ export function calculateWorkingCapital(
  */
 export function calculateCreditAging(
   creditItems: Array<{ amountRemaining: number; dueDateStr: string }>,
-  referenceDateStr: string = new Date().toISOString().split('T')[0]
+  referenceDateStr: string = getLocalDateString()
 ): CreditAgingSummary {
   const refDate = new Date(referenceDateStr).getTime();
   const ONE_DAY_MS = 24 * 60 * 60 * 1000;

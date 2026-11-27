@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { BuyerSale, CashTransaction } from '../types';
 import { formatCurrency, formatWeight } from '../utils/tradingMath';
@@ -37,7 +37,14 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
     deleteCashExpense,
   } = useChili();
 
+  const prevTodayRef = useRef(todayDate);
   const [selectedDate, setSelectedDate] = useState<string>(todayDate);
+  useEffect(() => {
+    if (prevTodayRef.current !== todayDate) {
+      setSelectedDate((prev) => (prev === prevTodayRef.current ? todayDate : prev));
+      prevTodayRef.current = todayDate;
+    }
+  }, [todayDate]);
   const [historySearch, setHistorySearch] = useState<string>('');
   const [varietyFilter, setVarietyFilter] = useState<'ALL' | 'Wanni' | 'MICH'>('ALL');
   const [showManualWindow, setShowManualWindow] = useState<boolean>(true);

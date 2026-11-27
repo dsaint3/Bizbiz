@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useChili } from '../context/ChiliContext';
-import { formatCurrency, formatWeight } from '../utils/tradingMath';
+import { formatCurrency, formatWeight, shiftLocalDateString } from '../utils/tradingMath';
 import { X, Scale, AlertCircle, CheckCircle2, Banknote, Clock } from 'lucide-react';
 
 interface FarmerPurchaseModalProps {
@@ -27,8 +27,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
   const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
 
   // Default payment due date: 3 days later
-  const defaultDueDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const [dueDate, setDueDate] = useState<string>(defaultDueDate);
+  const [dueDate, setDueDate] = useState<string>(() => shiftLocalDateString(3));
 
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +38,12 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
       setVarietyId(varieties[0].id);
     }
   }, [varieties, varietyId]);
+
+  useEffect(() => {
+    if (isOpen && !successReceipt) {
+      setDueDate(shiftLocalDateString(3));
+    }
+  }, [isOpen, successReceipt]);
 
   if (!isOpen) return null;
 
@@ -138,7 +143,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     setPaymentType('FULL_CASH');
     setAdvanceCashNow('');
     setPaymentModeForCash('CASH');
-    setDueDate(defaultDueDate);
+    setDueDate(shiftLocalDateString(3));
     setNotes('');
     setError(null);
     setSuccessReceipt(null);
@@ -565,9 +570,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                         { label: '3 Days', days: 3 },
                         { label: '7 Days', days: 7 },
                       ].map((preset) => {
-                        const targetDate = new Date(Date.now() + preset.days * 24 * 60 * 60 * 1000)
-                          .toISOString()
-                          .split('T')[0];
+                        const targetDate = shiftLocalDateString(preset.days);
                         const isSelected = dueDate === targetDate;
                         return (
                           <button

@@ -7,6 +7,7 @@ import {
   calculateMultiPriceLotSale,
   getSalePaymentTotals,
   MultiPriceLotEntry,
+  shiftLocalDateString,
 } from '../utils/tradingMath';
 import { downloadReceiptPNG, sendReceiptViaWhatsApp } from '../utils/receiptGenerator';
 import { StockLotSelector, LotPickRow } from './StockLotSelector';
@@ -67,8 +68,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
   const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
 
   // Due Date (default: 2 days after sale)
-  const defaultDueDate = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const [dueDate, setDueDate] = useState<string>(defaultDueDate);
+  const [dueDate, setDueDate] = useState<string>(() => shiftLocalDateString(2));
   const [notes, setNotes] = useState('');
 
   const [error, setError] = useState<string | null>(null);
@@ -93,14 +93,15 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     [stockLots, michVariety]
   );
 
-  // Initialize rates and buyer info when modal opens
+  // Initialize rates, due date, and buyer info when modal opens
   useEffect(() => {
     if (!isOpen) return;
     if (initialBuyerName) setBuyerName(initialBuyerName);
     if (initialBuyerPhone) setBuyerPhone(initialBuyerPhone);
     if (wanniVariety && wanniRate === '') setWanniRate(wanniVariety.benchmarkMarketRate);
     if (michVariety && michRate === '') setMichRate(michVariety.benchmarkMarketRate);
-  }, [isOpen, initialBuyerName, initialBuyerPhone, wanniVariety, michVariety]);
+    if (!successReceipt) setDueDate(shiftLocalDateString(2));
+  }, [isOpen, initialBuyerName, initialBuyerPhone, wanniVariety, michVariety, successReceipt]);
 
   if (!isOpen) return null;
 
@@ -840,10 +841,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                             key={opt.days}
                             type="button"
                             onClick={() => {
-                              const d = new Date(Date.now() + opt.days * 24 * 60 * 60 * 1000)
-                                .toISOString()
-                                .split('T')[0];
-                              setDueDate(d);
+                              setDueDate(shiftLocalDateString(opt.days));
                             }}
                             className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 rounded text-xs text-slate-300 cursor-pointer"
                           >

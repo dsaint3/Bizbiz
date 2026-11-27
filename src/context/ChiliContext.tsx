@@ -37,6 +37,7 @@ import {
   allocateFifoFromStockLots,
   deductFromStockLots,
   summarizeVarietyStockFromLots,
+  getLocalDateString,
 } from '../utils/tradingMath';
 import {
   LEDGER_SCHEMA_VERSION,
@@ -62,6 +63,8 @@ import {
 } from '../utils/ledgerEdit';
 import {
   calculateRetainedProfitSummary,
+  calculateWorkingCapitalBreakdown,
+  WorkingCapitalBreakdown,
   applyMoneyTransfer,
   applyCreatePayout,
   applyUpdatePayout,
@@ -95,6 +98,7 @@ interface ChiliContextType {
   totalPaidOut: number;
   availableRetainedProfit: number;
   totalWorkingCapital: number;
+  workingCapitalBreakdown: WorkingCapitalBreakdown;
   inventoryValue: number;
   uncollectedCredits: number;
   totalFarmerPayables: number;
@@ -264,7 +268,24 @@ interface ChiliContextType {
 const ChiliContext = createContext<ChiliContextType | null>(null);
 
 export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const todayDate = '2026-10-28';
+  const [todayDate, setTodayDate] = useState<string>(() => getLocalDateString());
+
+  useEffect(() => {
+    const syncCurrentDate = () => {
+      const next = getLocalDateString();
+      setTodayDate((prev) => (prev === next ? prev : next));
+    };
+
+    const intervalId = window.setInterval(syncCurrentDate, 60_000);
+    window.addEventListener('focus', syncCurrentDate);
+    document.addEventListener('visibilitychange', syncCurrentDate);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncCurrentDate);
+      document.removeEventListener('visibilitychange', syncCurrentDate);
+    };
+  }, []);
 
   const defaultLedger = useMemo(
     () => ({
@@ -479,6 +500,32 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const totalWorkingCapital = useMemo(() => {
     return calculateWorkingCapital(totalLiquidCash, inventoryValue, uncollectedCredits).totalWorkingCapital;
   }, [totalLiquidCash, inventoryValue, uncollectedCredits]);
+
+  const workingCapitalBreakdown = useMemo(() => {
+    return calculateWorkingCapitalBreakdown({
+      todayDate,
+      drawerCash,
+      bankBalance,
+      walletBalance,
+      inventoryValue,
+      uncollectedCredits,
+      totalFarmerPayables,
+      buyerSales,
+      cashTransactions,
+      profitPayouts,
+    });
+  }, [
+    todayDate,
+    drawerCash,
+    bankBalance,
+    walletBalance,
+    inventoryValue,
+    uncollectedCredits,
+    totalFarmerPayables,
+    buyerSales,
+    cashTransactions,
+    profitPayouts,
+  ]);
 
   const creditAging = useMemo(() => {
     const items = buyerSales.map((s) => {
@@ -716,13 +763,15 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }) => {
     if (!data.name.trim()) return { success: false, message: 'Buyer name is required' };
     markActiveLedger();
+    const currentDay = getLocalDateString();
+    if (currentDay !== todayDate) setTodayDate(currentDay);
     const newContact: BuyerContact = {
       id: `buy-${Date.now()}`,
       name: data.name.trim(),
       phone: data.phone.trim(),
       town: data.town?.trim(),
       notes: data.notes?.trim(),
-      createdAt: todayDate,
+      createdAt: currentDay,
     };
     setBuyerContacts((prev) => [newContact, ...prev]);
     return { success: true, message: 'Buyer contact added successfully', contact: newContact };
@@ -798,11 +847,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const paymentStatus = unpaidPayable === 0 ? 'PAID' : actualCashPaid > 0 ? 'PARTIAL' : 'PAY_LATER';
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
 
     const newPurchase: FarmerPurchase = {
       id: `pur-${Date.now()}`,
-      invoiceNo: `FP-2026-${Math.floor(100 + Math.random() * 900)}`,
-      date: todayDate,
+      invoiceNo: `FP-${nowDateObj.getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
+      date: currentDay,
       farmerName: data.farmerName.trim(),
       phone: data.phone.trim(),
       village: data.village.trim(),
@@ -819,8 +871,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       netCashPaidToFarmer: actualCashPaid,
       paymentStatus,
       unpaidPayableToFarmer: unpaidPayable,
-      paymentDueDate: unpaidPayable > 0 ? (data.paymentDueDate || todayDate) : todayDate,
-      paymentSettledDate: unpaidPayable === 0 ? todayDate : undefined,
+      paymentDueDate: unpaidPayable > 0 ? (data.paymentDueDate || currentDay) : currentDay,
+      paymentSettledDate: unpaidPayable === 0 ? currentDay : undefined,
       notes: data.notes,
     };
 
@@ -829,8 +881,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       id: `lot-${Date.now()}`,
       purchaseId: newPurchase.id,
       invoiceNo: newPurchase.invoiceNo,
-      date: todayDate,
-      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+      date: currentDay,
+      time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
       farmerName: data.farmerName.trim(),
       varietyId: variety.id,
       varietyName: variety.name,
@@ -863,8 +915,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Record Cash Transaction
       const newTx: CashTransaction = {
         id: `tx-${Date.now()}`,
-        date: todayDate,
-        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        date: currentDay,
+        time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
         type: 'FARMER_PAYOUT',
         category: 'Farmer Cash Purchase',
         amount: actualCashPaid,
@@ -985,6 +1037,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const newRemaining = remainingDue - amount;
     const isFullyPaid = newRemaining === 0;
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
 
     // Update farmer purchase record
     setFarmerPurchases((prev) =>
@@ -995,7 +1050,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               unpaidPayableToFarmer: newRemaining,
               netCashPaidToFarmer: p.netCashPaidToFarmer + amount,
               paymentStatus: isFullyPaid ? 'PAID' : 'PARTIAL',
-              paymentSettledDate: isFullyPaid ? todayDate : p.paymentSettledDate,
+              paymentSettledDate: isFullyPaid ? currentDay : p.paymentSettledDate,
             }
           : p
       )
@@ -1004,8 +1059,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // Record Cash Transaction
     const newTx: CashTransaction = {
       id: `tx-${Date.now()}`,
-      date: todayDate,
-      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+      date: currentDay,
+      time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
       type: 'FARMER_PAYOUT',
       category: 'Farmer Pay-Later Settlement',
       amount: amount,
@@ -1197,12 +1252,15 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const cashNow = Math.min(totalAmount, Math.max(0, data.cashReceivedNow));
     const creditAmount = totalAmount - cashNow;
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
 
     const initialPayments: CreditPaymentRecord[] = [];
     if (cashNow > 0) {
       initialPayments.push({
         id: `cp-${Date.now()}`,
-        date: todayDate,
+        date: currentDay,
         amount: cashNow,
         paymentMode: data.paymentModeForCash,
         notes: 'Advance deposit on pickup / dispatch',
@@ -1218,8 +1276,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const newSale: BuyerSale = {
       id: `sale-${Date.now()}`,
-      invoiceNo: `INV-2026-${Math.floor(100 + Math.random() * 900)}`,
-      date: todayDate,
+      invoiceNo: `INV-${nowDateObj.getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
+      date: currentDay,
       buyerName: data.buyerName.trim(),
       buyerPhone: data.buyerPhone.trim(),
       items: computedItems,
@@ -1258,8 +1316,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setCashTransactions((prev) => [
         {
           id: `tx-${Date.now()}`,
-          date: todayDate,
-          time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+          date: currentDay,
+          time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
           type: 'BUYER_CASH_SALE',
           category: 'Sale Cash Receipt',
           amount: cashNow,
@@ -1303,9 +1361,13 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
     }
 
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+
     const newPaymentRecord: CreditPaymentRecord = {
       id: `cp-${Date.now()}`,
-      date: todayDate,
+      date: currentDay,
       amount,
       paymentMode,
       referenceNo,
@@ -1341,8 +1403,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCashTransactions((prev) => [
       {
         id: `tx-${Date.now()}`,
-        date: todayDate,
-        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        date: currentDay,
+        time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
         type: 'CREDIT_COLLECTION',
         category: 'Buyer Credit Collection',
         amount,
@@ -1374,10 +1436,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (lostKg > variety.netKgInStock) return { success: false, message: 'Loss cannot exceed stock weight' };
 
     const estimatedCostLoss = Math.round(lostKg * variety.avgCostPerKg);
+    const currentDay = getLocalDateString();
+    if (currentDay !== todayDate) setTodayDate(currentDay);
 
     const newLog: ShrinkageLog = {
       id: `sh-${Date.now()}`,
-      date: todayDate,
+      date: currentDay,
       varietyId: variety.id,
       varietyName: variety.name,
       lostKg,
@@ -1413,7 +1477,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' = 'CASH_DRAWER',
     date?: string
   ) => {
-    const timeNow = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const timeNow = nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
     const res = applyCreateExpense(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -1424,7 +1491,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         amount,
         description,
         location: channelToLocation(mode),
-        date: date?.trim() || todayDate,
+        date: date?.trim() || currentDay,
         time: timeNow,
       }
     );
@@ -1505,6 +1572,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   ) => {
     if (amount <= 0) return;
     markActiveLedger();
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+
     if (mode === 'CASH_DRAWER') {
       setDrawerCash((prev) => prev + amount);
     } else if (mode === 'BANK_UPI') {
@@ -1516,8 +1587,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCashTransactions((prev) => [
       {
         id: `tx-${Date.now()}`,
-        date: todayDate,
-        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        date: currentDay,
+        time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
         type: 'CAPITAL_IN',
         category: 'Capital Addition',
         amount,
@@ -1535,7 +1606,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     amount: number,
     description?: string
   ) => {
-    const timeNow = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const timeNow = nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
     const res = applyMoneyTransfer(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -1547,7 +1621,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         toLocation,
         amount,
         description,
-        date: todayDate,
+        date: currentDay,
         time: timeNow,
       }
     );
@@ -1677,10 +1751,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       denominations.coins;
 
     const discrepancy = physicalCount - drawerCash;
+    const currentDay = getLocalDateString();
+    if (currentDay !== todayDate) setTodayDate(currentDay);
 
     const record: EodReconciliation = {
       id: `eod-${Date.now()}`,
-      date: todayDate,
+      date: currentDay,
       calculatedDrawerCash: drawerCash,
       physicalCashCount: physicalCount,
       denominations,
@@ -1844,6 +1920,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         totalPaidOut: retainedProfitSummary.totalPaidOut,
         availableRetainedProfit: retainedProfitSummary.availableRetainedProfit,
         totalWorkingCapital,
+        workingCapitalBreakdown,
         inventoryValue,
         uncollectedCredits,
         totalFarmerPayables,

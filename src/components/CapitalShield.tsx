@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency, formatWeight } from '../utils/tradingMath';
 import {
@@ -11,12 +11,15 @@ import {
   Warehouse,
   Wallet,
   Users,
-  DollarSign,
   BarChart3,
   Scale,
   FileJson,
   ClipboardList,
   Receipt,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  Calendar,
 } from 'lucide-react';
 
 interface CapitalShieldProps {
@@ -46,6 +49,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
 }) => {
   const {
     totalWorkingCapital,
+    workingCapitalBreakdown,
     totalLiquidCash,
     drawerCash,
     bankBalance,
@@ -58,34 +62,100 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
     creditAging,
     capitalMeltRisk,
     todayStats,
+    todayDate,
     varieties,
   } = useChili();
+
+  const [isCapitalExpanded, setIsCapitalExpanded] = useState(false);
 
   // Percentage shares of working capital
   const cashShare = totalWorkingCapital > 0 ? (totalLiquidCash / totalWorkingCapital) * 100 : 0;
   const stockShare = totalWorkingCapital > 0 ? (inventoryValue / totalWorkingCapital) * 100 : 0;
   const creditShare = totalWorkingCapital > 0 ? (uncollectedCredits / totalWorkingCapital) * 100 : 0;
 
+  const priorProfitPositive = workingCapitalBreakdown.previousDaysNetProfit >= 0;
+
   return (
     <div className="space-y-6">
       {/* Capital Shield Hero Card */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 sm:p-6 shadow-xl relative overflow-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-          <div>
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
               <span>Live Business Net Working Capital</span>
             </div>
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-white tracking-tight font-mono tabular-nums">
-              {formatCurrency(totalWorkingCapital)}
-            </h1>
+            <button
+              type="button"
+              onClick={() => setIsCapitalExpanded((prev) => !prev)}
+              aria-expanded={isCapitalExpanded}
+              aria-controls="working-capital-breakdown"
+              data-testid="working-capital-toggle"
+              className="group flex flex-wrap items-center gap-3 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer"
+            >
+              <span className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-white tracking-tight font-mono tabular-nums whitespace-nowrap group-hover:text-emerald-300 transition-colors">
+                {formatCurrency(totalWorkingCapital)}
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800/90 group-hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-emerald-300 whitespace-nowrap transition-colors">
+                <span>{isCapitalExpanded ? 'Hide Breakdown' : 'View Breakdown'}</span>
+                {isCapitalExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </span>
+            </button>
+
+            {/* Previous Days' Profit Callout */}
+            <div
+              data-testid="previous-days-profit-callout"
+              className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs sm:text-sm"
+            >
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-medium ${
+                  priorProfitPositive
+                    ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
+                    : 'bg-rose-950/60 border-rose-700/60 text-rose-300'
+                }`}
+              >
+                <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Includes{' '}
+                  <strong className="font-mono tabular-nums font-bold">
+                    {formatCurrency(workingCapitalBreakdown.previousDaysNetProfit)}
+                  </strong>{' '}
+                  profit from previous days
+                </span>
+              </span>
+              {workingCapitalBreakdown.todayNetProfit !== 0 && (
+                <span className="text-xs text-slate-300 font-mono tabular-nums">
+                  Today ({todayDate}):{' '}
+                  <strong
+                    className={
+                      workingCapitalBreakdown.todayNetProfit >= 0
+                        ? 'text-emerald-400'
+                        : 'text-rose-400'
+                    }
+                  >
+                    {workingCapitalBreakdown.todayNetProfit >= 0 ? '+' : ''}
+                    {formatCurrency(workingCapitalBreakdown.todayNetProfit)}
+                  </strong>
+                </span>
+              )}
+              {workingCapitalBreakdown.totalPaidOut > 0 && (
+                <span className="text-xs text-amber-300 font-mono tabular-nums">
+                  Payouts taken: -{formatCurrency(workingCapitalBreakdown.totalPaidOut)}
+                </span>
+              )}
+            </div>
+
             <p className="mt-2 text-xs sm:text-sm text-slate-400 max-w-2xl leading-relaxed">
-              Every single rupee tracked across your cash register, physical warehouse stock (Wanni & MICH), and outstanding buyer credits.
+              Every single rupee tracked across your cash register, physical warehouse stock (Wanni & MICH), and outstanding buyer credits. Click the amount above to inspect the full breakdown.
             </p>
           </div>
 
           {/* Quick Transaction Action Buttons */}
-          <div className="flex flex-wrap gap-2.5 shrink-0">
+          <div className="flex flex-wrap gap-2.5 lg:max-w-[440px] xl:max-w-[480px] lg:justify-end shrink-0">
             {onOpenBackupModal && (
               <button
                 type="button"
@@ -143,6 +213,277 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Expandable Working Capital Composition & Profit Origin Panel */}
+        {isCapitalExpanded && (
+          <div
+            id="working-capital-breakdown"
+            data-testid="working-capital-breakdown"
+            className="mt-5 p-4 sm:p-5 bg-slate-950/90 border border-slate-700/80 rounded-xl space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div>
+                  <h2 className="text-sm font-bold text-white">
+                    What Makes Up {formatCurrency(workingCapitalBreakdown.totalWorkingCapital)}
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Reconciled by where assets sit today and by base capital vs. retained daily profits
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCapitalExpanded(false)}
+                className="self-start sm:self-auto px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-300 cursor-pointer"
+              >
+                Collapse
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Column 1: Asset Breakdown (Cash + Stock + Buyer Credits) */}
+              <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-4 flex flex-col justify-between space-y-3">
+                <div className="space-y-3">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    1. Where Your Capital Sits (Assets)
+                  </div>
+
+                  {/* Cash Liquid */}
+                  <div className="p-3 rounded-lg bg-slate-800/50 border border-slate-700/50 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-bold text-emerald-400">
+                      <span>Cash Liquid Total</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(workingCapitalBreakdown.totalLiquidCash)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] text-slate-300 border-t border-slate-700/40">
+                      <div>
+                        <span className="text-slate-400 block">Drawer</span>
+                        <span className="font-mono font-semibold text-white">
+                          {formatCurrency(workingCapitalBreakdown.drawerCash)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Bank Account</span>
+                        <span className="font-mono font-semibold text-white">
+                          {formatCurrency(workingCapitalBreakdown.bankBalance)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Wallet</span>
+                        <span className="font-mono font-semibold text-violet-300">
+                          {formatCurrency(workingCapitalBreakdown.walletBalance)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Chilli Stock */}
+                  <div className="p-3 rounded-lg bg-slate-800/50 border border-slate-700/50 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-bold text-amber-400">
+                      <span>Chilli Warehouse Stock</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(workingCapitalBreakdown.inventoryValue)}
+                      </span>
+                    </div>
+                    <div className="space-y-1 pt-1 text-[11px] text-slate-300 border-t border-slate-700/40">
+                      {varieties.map((v) => {
+                        const val = Math.round(v.netKgInStock * v.avgCostPerKg);
+                        return (
+                          <div key={v.id} className="flex items-center justify-between">
+                            <span className="text-slate-400">
+                              {v.name} ({formatWeight(v.netKgInStock)} @ Rs.{' '}
+                              {v.avgCostPerKg.toLocaleString('en-LK')}/kg)
+                            </span>
+                            <span className="font-mono font-semibold text-white">
+                              {formatCurrency(val)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Buyer Credits */}
+                  <div className="p-3 rounded-lg bg-slate-800/50 border border-slate-700/50 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-bold text-blue-400">
+                      <span>Buyer Credits Receivable</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(workingCapitalBreakdown.uncollectedCredits)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] text-slate-300 border-t border-slate-700/40">
+                      <div>
+                        <span className="text-slate-400 block">Due Today</span>
+                        <span className="font-mono font-semibold text-white">
+                          {formatCurrency(creditAging.dueToday)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">1-3 Days</span>
+                        <span className="font-mono font-semibold text-white">
+                          {formatCurrency(creditAging.withinThreeDays)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Overdue (&gt;3d)</span>
+                        <span
+                          className={`font-mono font-semibold ${
+                            creditAging.fourToSevenDays + creditAging.severeOverdue > 0
+                              ? 'text-rose-400'
+                              : 'text-white'
+                          }`}
+                        >
+                          {formatCurrency(
+                            creditAging.fourToSevenDays + creditAging.severeOverdue
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2.5 border-t border-slate-800 flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-300">Total Working Capital</span>
+                  <span className="text-white font-mono text-sm tabular-nums">
+                    {formatCurrency(workingCapitalBreakdown.totalWorkingCapital)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Column 2: Profit vs Base Capital Origin */}
+              <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-4 flex flex-col justify-between space-y-3">
+                <div className="space-y-3">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    2. Capital &amp; Previous Days&apos; Profit Origin
+                  </div>
+
+                  {/* Base Working Capital */}
+                  <div className="p-3 rounded-lg bg-slate-800/50 border border-slate-700/50 flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-slate-200">
+                        Base Working Capital
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Starting &amp; injected capital excluding retained profit
+                      </div>
+                    </div>
+                    <span className="font-mono font-bold text-sm text-white tabular-nums">
+                      {formatCurrency(workingCapitalBreakdown.baseWorkingCapital)}
+                    </span>
+                  </div>
+
+                  {/* Profits from Previous Days */}
+                  <div className="p-3 rounded-lg bg-emerald-950/30 border border-emerald-700/40 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>
+                          Profits from Previous Days ({workingCapitalBreakdown.previousDaysCount}{' '}
+                          {workingCapitalBreakdown.previousDaysCount === 1 ? 'day' : 'days'})
+                        </span>
+                      </div>
+                      <span
+                        className={`font-mono font-bold text-sm tabular-nums ${
+                          workingCapitalBreakdown.previousDaysNetProfit >= 0
+                            ? 'text-emerald-400'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        {workingCapitalBreakdown.previousDaysNetProfit >= 0 ? '+' : ''}
+                        {formatCurrency(workingCapitalBreakdown.previousDaysNetProfit)}
+                      </span>
+                    </div>
+
+                    {workingCapitalBreakdown.previousDaysBreakdown.length > 0 ? (
+                      <div className="max-h-36 overflow-y-auto space-y-1 pt-1.5 border-t border-emerald-800/40 text-[11px]">
+                        {workingCapitalBreakdown.previousDaysBreakdown.map((day) => (
+                          <div
+                            key={day.date}
+                            className="flex items-center justify-between text-slate-300"
+                          >
+                            <span className="font-mono text-slate-400">
+                              {day.date}
+                              {day.operatingExpenses > 0 && (
+                                <span className="text-rose-300/80 ml-1.5">
+                                  (exp -{formatCurrency(day.operatingExpenses)})
+                                </span>
+                              )}
+                            </span>
+                            <span
+                              className={`font-mono font-semibold tabular-nums ${
+                                day.netProfit >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                              }`}
+                            >
+                              {day.netProfit >= 0 ? '+' : ''}
+                              {formatCurrency(day.netProfit)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-400 pt-1 border-t border-emerald-800/40">
+                        No profits recorded on dates prior to {todayDate}.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Today's Profit & Payouts */}
+                  <div className="p-3 rounded-lg bg-slate-800/50 border border-slate-700/50 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-300">
+                        Today&apos;s Net Profit ({todayDate})
+                      </span>
+                      <span
+                        className={`font-mono font-bold tabular-nums ${
+                          workingCapitalBreakdown.todayNetProfit >= 0
+                            ? 'text-emerald-400'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        {workingCapitalBreakdown.todayNetProfit >= 0 ? '+' : ''}
+                        {formatCurrency(workingCapitalBreakdown.todayNetProfit)}
+                      </span>
+                    </div>
+                    {workingCapitalBreakdown.totalPaidOut > 0 && (
+                      <div className="flex items-center justify-between text-amber-300">
+                        <span>Less Owner Profit Payouts Taken</span>
+                        <span className="font-mono font-bold tabular-nums">
+                          - {formatCurrency(workingCapitalBreakdown.totalPaidOut)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between pt-1.5 border-t border-slate-700/50 text-[11px] font-semibold">
+                      <span className="text-slate-400">Retained Profits in Working Capital</span>
+                      <span className="font-mono text-emerald-300 tabular-nums">
+                        {formatCurrency(workingCapitalBreakdown.retainedProfitsInCapital)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2.5 border-t border-slate-800 space-y-1">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="text-slate-300">Base Capital + Retained Profits</span>
+                    <span className="text-white font-mono text-sm tabular-nums">
+                      {formatCurrency(workingCapitalBreakdown.totalWorkingCapital)}
+                    </span>
+                  </div>
+                  {workingCapitalBreakdown.totalFarmerPayables > 0 && (
+                    <div className="text-[11px] text-amber-300/90 flex items-center justify-between">
+                      <span>Pending Farmer Pay-Later Debt (tracked separately):</span>
+                      <span className="font-mono font-semibold">
+                        {formatCurrency(workingCapitalBreakdown.totalFarmerPayables)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Farmer Payables Alert if any pending debts */}
         {totalFarmerPayables > 0 && (

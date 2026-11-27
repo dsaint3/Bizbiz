@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { BuyerSale, SaleItem } from '../types';
-import { formatCurrency, formatWeight } from '../utils/tradingMath';
+import { formatCurrency, formatWeight, shiftLocalDateString } from '../utils/tradingMath';
 import {
   downloadReceiptPNG,
   sendReceiptViaWhatsApp,
@@ -40,7 +40,9 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
   const [buyerName, setBuyerName] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
   const [receiptDate, setReceiptDate] = useState(todayDate);
-  const [invoiceNo, setInvoiceNo] = useState(`INV-2026-${Math.floor(100 + Math.random() * 900)}`);
+  const [invoiceNo, setInvoiceNo] = useState(
+    () => `INV-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`
+  );
 
   // Varieties inclusion mode
   const [varietyMode, setVarietyMode] = useState<'BOTH' | 'WANNI_ONLY' | 'MICH_ONLY'>('BOTH');
@@ -59,12 +61,16 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
   const [paymentType, setPaymentType] = useState<'FULL_CASH' | 'FULL_CREDIT' | 'SPLIT'>('FULL_CASH');
   const [cashPaidNow, setCashPaidNow] = useState<number | ''>('');
   const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
-  const [dueDate, setDueDate] = useState<string>(
-    new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
-  );
+  const [dueDate, setDueDate] = useState<string>(() => shiftLocalDateString(2));
   const [notes, setNotes] = useState('');
   const [saveToLedger, setSaveToLedger] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setReceiptDate(todayDate);
+    setDueDate(shiftLocalDateString(2));
+  }, [isOpen, todayDate]);
 
   if (!isOpen) return null;
 

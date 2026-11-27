@@ -79,6 +79,158 @@ export function calculateRetainedProfitSummary(
   };
 }
 
+export interface PriorDayProfitEntry {
+  date: string;
+  salesRevenue: number;
+  grossProfit: number;
+  operatingExpenses: number;
+  netProfit: number;
+}
+
+export interface WorkingCapitalBreakdown {
+  totalWorkingCapital: number;
+  totalLiquidCash: number;
+  drawerCash: number;
+  bankBalance: number;
+  walletBalance: number;
+  inventoryValue: number;
+  uncollectedCredits: number;
+  totalFarmerPayables: number;
+  previousDaysNetProfit: number;
+  previousDaysGrossProfit: number;
+  previousDaysExpenses: number;
+  previousDaysCount: number;
+  previousDaysBreakdown: PriorDayProfitEntry[];
+  todayNetProfit: number;
+  todayGrossProfit: number;
+  todayExpenses: number;
+  totalEarnedNetProfit: number;
+  totalPaidOut: number;
+  retainedProfitsInCapital: number;
+  baseWorkingCapital: number;
+}
+
+/**
+ * Reconciles Live Business Net Working Capital from BOTH sides:
+ * 1) Asset side: Liquid Cash (Drawer + Bank + Wallet) + Stock Valuation + Buyer Credits = totalWorkingCapital
+ * 2) Origin side: Base Working Capital + Retained Profits (Previous Days' Profits + Today's Profit - Owner Payouts) = totalWorkingCapital
+ */
+export function calculateWorkingCapitalBreakdown(input: {
+  todayDate: string;
+  drawerCash: number;
+  bankBalance: number;
+  walletBalance: number;
+  inventoryValue: number;
+  uncollectedCredits: number;
+  totalFarmerPayables: number;
+  buyerSales: Pick<BuyerSale, 'date' | 'totalAmount' | 'grossProfit'>[];
+  cashTransactions: Pick<CashTransaction, 'date' | 'type' | 'amount'>[];
+  profitPayouts: Pick<ProfitPayout, 'amount'>[];
+}): WorkingCapitalBreakdown {
+  const drawerCash = Math.max(0, input.drawerCash);
+  const bankBalance = Math.max(0, input.bankBalance);
+  const walletBalance = Math.max(0, input.walletBalance);
+  const totalLiquidCash = drawerCash + bankBalance + walletBalance;
+  const inventoryValue = Math.max(0, input.inventoryValue);
+  const uncollectedCredits = Math.max(0, input.uncollectedCredits);
+  const totalFarmerPayables = Math.max(0, input.totalFarmerPayables);
+
+  const totalWorkingCapital =
+    Math.round((totalLiquidCash + inventoryValue + uncollectedCredits) * 100) / 100;
+
+  // Group sales & operating expenses by date
+  const dayMap = new Map<
+    string,
+    { salesRevenue: number; grossProfit: number; operatingExpenses: number }
+  >();
+
+  for (const sale of input.buyerSales) {
+    const entry = dayMap.get(sale.date) || {
+      salesRevenue: 0,
+      grossProfit: 0,
+      operatingExpenses: 0,
+    };
+    entry.salesRevenue += Number.isFinite(sale.totalAmount) ? sale.totalAmount : 0;
+    entry.grossProfit += Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0;
+    dayMap.set(sale.date, entry);
+  }
+
+  for (const tx of input.cashTransactions) {
+    if (tx.type !== 'OPERATING_EXPENSE') continue;
+    const entry = dayMap.get(tx.date) || {
+      salesRevenue: 0,
+      grossProfit: 0,
+      operatingExpenses: 0,
+    };
+    entry.operatingExpenses += Number.isFinite(tx.amount) ? tx.amount : 0;
+    dayMap.set(tx.date, entry);
+  }
+
+  const previousDaysBreakdown: PriorDayProfitEntry[] = [];
+  let previousDaysGrossProfit = 0;
+  let previousDaysExpenses = 0;
+  let todayGrossProfit = 0;
+  let todayExpenses = 0;
+
+  for (const [date, stats] of dayMap.entries()) {
+    const netProfit = Math.round(stats.grossProfit - stats.operatingExpenses);
+    if (date < input.todayDate) {
+      previousDaysGrossProfit += stats.grossProfit;
+      previousDaysExpenses += stats.operatingExpenses;
+      previousDaysBreakdown.push({
+        date,
+        salesRevenue: Math.round(stats.salesRevenue),
+        grossProfit: Math.round(stats.grossProfit),
+        operatingExpenses: Math.round(stats.operatingExpenses),
+        netProfit,
+      });
+    } else if (date === input.todayDate) {
+      todayGrossProfit += stats.grossProfit;
+      todayExpenses += stats.operatingExpenses;
+    }
+  }
+
+  previousDaysBreakdown.sort((a, b) => b.date.localeCompare(a.date));
+
+  const previousDaysNetProfit = Math.round(previousDaysGrossProfit - previousDaysExpenses);
+  const todayNetProfit = Math.round(todayGrossProfit - todayExpenses);
+
+  const retainedSummary = calculateRetainedProfitSummary(
+    input.buyerSales,
+    input.cashTransactions,
+    input.profitPayouts
+  );
+
+  // Use retainedSummary.totalEarnedNetProfit so future-dated entries (if any) stay consistent,
+  // while previousDaysNetProfit + todayNetProfit equals totalEarnedNetProfit for all <= todayDate.
+  const retainedProfitsInCapital = retainedSummary.availableRetainedProfit;
+  const baseWorkingCapital =
+    Math.round((totalWorkingCapital - retainedProfitsInCapital) * 100) / 100;
+
+  return {
+    totalWorkingCapital,
+    totalLiquidCash,
+    drawerCash,
+    bankBalance,
+    walletBalance,
+    inventoryValue,
+    uncollectedCredits,
+    totalFarmerPayables,
+    previousDaysNetProfit,
+    previousDaysGrossProfit: Math.round(previousDaysGrossProfit),
+    previousDaysExpenses: Math.round(previousDaysExpenses),
+    previousDaysCount: previousDaysBreakdown.length,
+    previousDaysBreakdown,
+    todayNetProfit,
+    todayGrossProfit: Math.round(todayGrossProfit),
+    todayExpenses: Math.round(todayExpenses),
+    totalEarnedNetProfit: retainedSummary.totalEarnedNetProfit,
+    totalPaidOut: retainedSummary.totalPaidOut,
+    retainedProfitsInCapital,
+    baseWorkingCapital,
+  };
+}
+
 export interface TransferState {
   balances: MoneyBalances;
   moneyTransfers: MoneyTransfer[];
