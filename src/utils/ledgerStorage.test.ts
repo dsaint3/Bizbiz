@@ -242,4 +242,42 @@ test('isLedgerWiped and setLedgerWipedFlag track device wipe state and reset whe
   assert.equal(isLedgerWiped(mem), false);
 });
 
+test('older saved stock entries without newer fields normalize safely under chilli_ledger_snapshot_v6', () => {
+  const mem = createMemoryStorage();
+  const defaults = makeSnapshot();
+  const legacySnap = {
+    version: 5,
+    varieties: [{ id: 'var-mango', name: 'Mango' }],
+    stockLots: [
+      {
+        id: 'old-lot-1',
+        varietyId: 'var-mango',
+        itemName: 'Mango',
+        purchaseDate: '2026-11-20',
+        pricePerKg: 230,
+        netWeightKg: 85,
+      },
+    ],
+    manualDailyProfits: {},
+    drawerCash: 120000,
+    bankBalance: 300000,
+    farmerPurchases: [],
+    buyerSales: [],
+    cashTransactions: [],
+    shrinkageLogs: [],
+    eodHistory: [],
+    buyerContacts: [],
+  };
+
+  mem.setItem('chilli_ledger_snapshot_v6', JSON.stringify(legacySnap));
+  const loaded = readSnapshotFromLocalStorage(defaults, mem);
+  assert.ok(loaded);
+  assert.equal(loaded.varieties[0].name, 'Mango');
+  assert.equal(loaded.varieties[0].netKgInStock, 0);
+  assert.equal(loaded.stockLots[0].varietyName, 'Mango');
+  assert.equal(loaded.stockLots[0].date, '2026-11-20');
+  assert.equal(loaded.stockLots[0].ratePerKg, 230);
+  assert.equal(loaded.stockLots[0].remainingWeightKg, 85);
+  assert.equal(loaded.stockLots[0].remainingBags, 0);
+});
 

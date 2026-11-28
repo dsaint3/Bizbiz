@@ -6,46 +6,30 @@ import {
   TrendingUp,
   ArrowDownRight,
   ArrowUpRight,
-  PlusCircle,
   Clock,
   Warehouse,
   Wallet,
   Users,
-  BarChart3,
   Scale,
-  FileJson,
-  ClipboardList,
-  Receipt,
   ChevronDown,
   ChevronUp,
   Layers,
   Calendar,
 } from 'lucide-react';
+import { classifyStockItemKind } from '../utils/stockDisplay';
 
 interface CapitalShieldProps {
-  onOpenFarmerModal: () => void;
-  onOpenBuyerModal: () => void;
   onNavigateToCredits: () => void;
   onNavigateToStock: () => void;
   onNavigateToRegister: () => void;
   onNavigateToProfits: () => void;
-  onNavigateToGraphs?: () => void;
-  onNavigateToRecords?: () => void;
-  onOpenBackupModal?: () => void;
-  onOpenExpenseModal?: () => void;
 }
 
 export const CapitalShield: React.FC<CapitalShieldProps> = ({
-  onOpenFarmerModal,
-  onOpenBuyerModal,
   onNavigateToCredits,
   onNavigateToStock,
   onNavigateToRegister,
   onNavigateToProfits,
-  onNavigateToGraphs,
-  onNavigateToRecords,
-  onOpenBackupModal,
-  onOpenExpenseModal,
 }) => {
   const {
     totalWorkingCapital,
@@ -152,65 +136,6 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
             <p className="mt-2 text-xs sm:text-sm text-slate-400 max-w-2xl leading-relaxed">
               Every single rupee tracked across your cash register, physical warehouse stock (Wanni & MICH), and outstanding buyer credits. Click the amount above to inspect the full breakdown.
             </p>
-          </div>
-
-          {/* Quick Transaction Action Buttons */}
-          <div className="flex flex-wrap gap-2.5 lg:max-w-[440px] xl:max-w-[480px] lg:justify-end shrink-0">
-            {onOpenBackupModal && (
-              <button
-                type="button"
-                onClick={onOpenBackupModal}
-                aria-label="Export or Import JSON Backup"
-                className="w-full sm:w-auto px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-              >
-                <FileJson className="w-4 h-4 text-emerald-400" />
-                <span>Backup JSON</span>
-              </button>
-            )}
-            {onNavigateToRecords && (
-              <button
-                type="button"
-                onClick={onNavigateToRecords}
-                className="w-full sm:w-auto px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-              >
-                <ClipboardList className="w-4 h-4 text-emerald-400" />
-                <span>All Records</span>
-              </button>
-            )}
-            {onNavigateToGraphs && (
-              <button
-                type="button"
-                onClick={onNavigateToGraphs}
-                className="w-full sm:w-auto px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-              >
-                <BarChart3 className="w-4 h-4" />
-                <span>Quick Graphs</span>
-              </button>
-            )}
-            {onOpenExpenseModal && (
-              <button
-                type="button"
-                onClick={onOpenExpenseModal}
-                className="w-full sm:w-auto px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-rose-300 border border-rose-500/40 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-              >
-                <Receipt className="w-4 h-4 text-rose-400" />
-                <span>Add Expense</span>
-              </button>
-            )}
-            <button
-              onClick={onOpenFarmerModal}
-              className="w-full sm:w-auto px-4 py-2.5 bg-red-600 hover:bg-red-500 text-white rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>Buy (Farmer)</span>
-            </button>
-            <button
-              onClick={onOpenBuyerModal}
-              className="w-full sm:w-auto px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>Sell (Buyer)</span>
-            </button>
           </div>
         </div>
 
@@ -710,7 +635,9 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {varieties.map((v) => {
+          {varieties
+            .filter((v) => classifyStockItemKind(v.id, v.name) !== 'OTHER')
+            .map((v) => {
             const stockVal = v.netKgInStock * v.avgCostPerKg;
 
             return (

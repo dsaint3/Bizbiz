@@ -377,3 +377,68 @@ test('calculateWorkingCapitalBreakdown splits assets and reconciles previous day
   assert.equal(breakdown.baseWorkingCapital + breakdown.retainedProfitsInCapital, breakdown.totalWorkingCapital);
 });
 
+test('SPOILAGE_LOSS reduces retained net profit, today net profit, and working capital equally without creating a sale', () => {
+  const sales = [{ date: '2026-11-27', totalAmount: 100000, grossProfit: 20000 }];
+  const txs: CashTransaction[] = [];
+  const spoilageLogs = [
+    { date: '2026-11-27', reason: 'SPOILAGE_LOSS' as const, estimatedCostLoss: 3500 },
+    { date: '2026-11-26', reason: 'DRYING_MOISTURE_LOSS' as const, estimatedCostLoss: 1200 },
+  ];
+
+  // Retained profit subtracts SPOILAGE_LOSS (3,500) -> 16,500 (existing DRYING_MOISTURE_LOSS untouched)
+  const retained = calculateRetainedProfitSummary(sales, txs, [], spoilageLogs);
+  assert.equal(retained.totalEarnedNetProfit, 16500);
+  assert.equal(retained.availableRetainedProfit, 16500);
+
+  // Payout exceeding net profit after spoilage loss is blocked
+  const payoutBlocked = applyCreatePayout(
+    {
+      balances: { DRAWER: 100000, BANK: 100000, WALLET: 0 },
+      profitPayouts: [],
+      cashTransactions: txs,
+      buyerSales: sales,
+      shrinkageLogs: spoilageLogs,
+    },
+    {
+      location: 'DRAWER',
+      amount: 18000,
+      date: '2026-11-27',
+      time: '04:00 PM',
+    }
+  );
+  assert.equal(payoutBlocked.success, false);
+
+  // Working capital breakdown reflects drop in both inventoryValue and retained profit so baseWorkingCapital stays invariant
+  const beforeSpoilage = calculateWorkingCapitalBreakdown({
+    todayDate: '2026-11-27',
+    drawerCash: 200000,
+    bankBalance: 0,
+    walletBalance: 0,
+    inventoryValue: 50000,
+    uncollectedCredits: 0,
+    totalFarmerPayables: 0,
+    buyerSales: sales,
+    cashTransactions: txs,
+    profitPayouts: [],
+    shrinkageLogs: [],
+  });
+  const afterSpoilage = calculateWorkingCapitalBreakdown({
+    todayDate: '2026-11-27',
+    drawerCash: 200000,
+    bankBalance: 0,
+    walletBalance: 0,
+    inventoryValue: 50000 - 3500,
+    uncollectedCredits: 0,
+    totalFarmerPayables: 0,
+    buyerSales: sales,
+    cashTransactions: txs,
+    profitPayouts: [],
+    shrinkageLogs: spoilageLogs,
+  });
+
+  assert.equal(afterSpoilage.totalWorkingCapital, beforeSpoilage.totalWorkingCapital - 3500);
+  assert.equal(afterSpoilage.todayNetProfit, 16500);
+  assert.equal(afterSpoilage.baseWorkingCapital, beforeSpoilage.baseWorkingCapital);
+});
+
+

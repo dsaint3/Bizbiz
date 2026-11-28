@@ -17,6 +17,7 @@ import {
   MoneyLocation,
   MoneyTransfer,
   ProfitPayout,
+  ManualMarketRateEntry,
 } from '../types';
 import {
   INITIAL_VARIETIES,
@@ -35,9 +36,11 @@ import {
   CreditAgingSummary,
   calculateLotSaleProfit,
   allocateFifoFromStockLots,
+  allocateFromSpecificLotIds,
   deductFromStockLots,
   summarizeVarietyStockFromLots,
   getLocalDateString,
+  formatWeight,
 } from '../utils/tradingMath';
 import {
   LEDGER_SCHEMA_VERSION,
@@ -74,6 +77,7 @@ import {
   applyDeleteExpense,
   channelToLocation,
 } from '../utils/treasuryMath';
+import { normalizePriceItemIdentity } from '../utils/priceHistory';
 
 interface ChiliContextType {
   varieties: ChiliVariety[];
@@ -90,6 +94,7 @@ interface ChiliContextType {
   shrinkageLogs: ShrinkageLog[];
   eodHistory: EodReconciliation[];
   buyerContacts: BuyerContact[];
+  manualMarketRates: ManualMarketRateEntry[];
   todayDate: string;
 
   // Derived metrics
@@ -131,6 +136,7 @@ interface ChiliContextType {
     phone: string;
     village: string;
     varietyId: string;
+    customItemName?: string;
     bagsCount?: number;
     grossWeightKg: number;
     tarePerBagKg?: number;
@@ -197,6 +203,15 @@ interface ChiliContextType {
     notes?: string
   ) => { success: boolean; message: string };
 
+  recordBatchSpoilage: (input: {
+    varietyId: string;
+    itemName: string;
+    lotIds: string[];
+    spoiledWeightKg: number;
+    batchRatePerKg: number;
+    notes?: string;
+  }) => { success: boolean; message: string };
+
   recordCashExpense: (
     category: string,
     amount: number,
@@ -259,6 +274,15 @@ interface ChiliContextType {
     notes?: string
   ) => EodReconciliation;
 
+  saveManualMarketRate: (input: {
+    date: string;
+    varietyId?: string;
+    itemName: string;
+    buyRatePerKg?: number;
+    sellRatePerKg?: number;
+    notes?: string;
+  }) => { success: boolean; message: string; entry?: ManualMarketRateEntry };
+
   resetToDemoData: () => void;
   wipeAllLedgerData: () => Promise<void>;
   exportDataJson: () => string;
@@ -303,6 +327,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       shrinkageLogs: INITIAL_SHRINKAGE,
       eodHistory: [] as EodReconciliation[],
       buyerContacts: INITIAL_BUYER_CONTACTS,
+      manualMarketRates: [] as ManualMarketRateEntry[],
     }),
     []
   );
@@ -367,6 +392,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [buyerContacts, setBuyerContacts] = useState<BuyerContact[]>(
     () => initialSeedOrEmpty.buyerContacts
   );
+  const [manualMarketRates, setManualMarketRates] = useState<ManualMarketRateEntry[]>(
+    () => initialSeedOrEmpty.manualMarketRates ?? []
+  );
 
   // Guard flags: never overwrite IndexedDB until initial IDB hydration finishes,
   // never overwrite live user mutations during async hydration, and never re-write while wiped.
@@ -410,6 +438,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setShrinkageLogs(snapshot.shrinkageLogs);
         setEodHistory(snapshot.eodHistory);
         setBuyerContacts(snapshot.buyerContacts);
+        setManualMarketRates(snapshot.manualMarketRates ?? []);
         writeSnapshotToLocalStorage(snapshot);
       }
 
@@ -443,6 +472,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       shrinkageLogs,
       eodHistory,
       buyerContacts,
+      manualMarketRates,
     };
 
     writeSnapshotToLocalStorage(snapshot);
@@ -463,6 +493,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     shrinkageLogs,
     eodHistory,
     buyerContacts,
+    manualMarketRates,
   ]);
 
   // Derived Calculations
@@ -471,8 +502,13 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [drawerCash, bankBalance, walletBalance]);
 
   const retainedProfitSummary = useMemo(() => {
-    return calculateRetainedProfitSummary(buyerSales, cashTransactions, profitPayouts);
-  }, [buyerSales, cashTransactions, profitPayouts]);
+    return calculateRetainedProfitSummary(
+      buyerSales,
+      cashTransactions,
+      profitPayouts,
+      shrinkageLogs
+    );
+  }, [buyerSales, cashTransactions, profitPayouts, shrinkageLogs]);
 
   const inventoryValue = useMemo(() => {
     return varieties.reduce((acc, v) => acc + (v.netKgInStock * v.avgCostPerKg), 0);
@@ -513,6 +549,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       buyerSales,
       cashTransactions,
       profitPayouts,
+      shrinkageLogs,
     });
   }, [
     todayDate,
@@ -525,6 +562,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     buyerSales,
     cashTransactions,
     profitPayouts,
+    shrinkageLogs,
   ]);
 
   const creditAging = useMemo(() => {
@@ -545,10 +583,13 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Comprehensive Daily Profits History
   const dailyProfitsHistory = useMemo(() => {
-    // Collect all unique dates across sales and expenses
+    // Collect all unique dates across sales, expenses, and spoilage write-offs
     const datesSet = new Set<string>();
     buyerSales.forEach((s) => datesSet.add(s.date));
     cashTransactions.forEach((t) => datesSet.add(t.date));
+    shrinkageLogs.forEach((l) => {
+      if (l.reason === 'SPOILAGE_LOSS') datesSet.add(l.date);
+    });
     datesSet.add(todayDate);
 
     const sortedDates = Array.from(datesSet).sort((a, b) => b.localeCompare(a));
@@ -558,11 +599,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const dateExpenses = cashTransactions
         .filter((t) => t.date === date && t.type === 'OPERATING_EXPENSE')
         .reduce((acc, t) => acc + t.amount, 0);
+      const dateSpoilageLosses = shrinkageLogs
+        .filter((l) => l.date === date && l.reason === 'SPOILAGE_LOSS')
+        .reduce((acc, l) => acc + l.estimatedCostLoss, 0);
 
       const salesRevenue = dateSales.reduce((acc, s) => acc + s.totalAmount, 0);
       const grossProfit = dateSales.reduce((acc, s) => acc + s.grossProfit, 0);
       const costOfGoodsSold = dateSales.reduce((acc, s) => acc + (s.totalAmount - s.grossProfit), 0);
-      const netDailyProfit = grossProfit - dateExpenses;
+      const netDailyProfit = grossProfit - dateExpenses - dateSpoilageLosses;
       const profitMarginPercent = salesRevenue > 0 ? (netDailyProfit / salesRevenue) * 100 : 0;
       const totalBagsSold = dateSales.reduce((acc, s) => acc + s.bagsCount, 0);
       const totalKgSold = dateSales.reduce((acc, s) => acc + s.netWeightKg, 0);
@@ -624,7 +668,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         },
       };
     });
-  }, [buyerSales, cashTransactions, todayDate]);
+  }, [buyerSales, cashTransactions, shrinkageLogs, todayDate]);
 
   const todayProfitSummary = useMemo(() => {
     return (
@@ -668,7 +712,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .filter((t) => t.type === 'OPERATING_EXPENSE')
       .reduce((acc, t) => acc + t.amount, 0);
 
-    const netProfit = realizedProfit - expenses;
+    const spoilageLosses = shrinkageLogs
+      .filter((l) => l.date === todayDate && l.reason === 'SPOILAGE_LOSS')
+      .reduce((acc, l) => acc + l.estimatedCostLoss, 0);
+
+    const netProfit = realizedProfit - expenses - spoilageLosses;
 
     return {
       farmerPayouts,
@@ -678,7 +726,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       expenses,
       netProfit,
     };
-  }, [farmerPurchases, buyerSales, cashTransactions, todayDate]);
+  }, [farmerPurchases, buyerSales, cashTransactions, shrinkageLogs, todayDate]);
 
   // Derived Buyers Directory (Combines contacts with transaction history)
   const buyersDirectory = useMemo<BuyerSummary[]>(() => {
@@ -783,6 +831,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     phone: string;
     village: string;
     varietyId: string;
+    customItemName?: string;
     bagsCount?: number;
     grossWeightKg: number;
     tarePerBagKg?: number;
@@ -795,8 +844,33 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     paymentModeForCash?: 'CASH' | 'BANK_UPI' | 'WALLET';
     notes?: string;
   }) => {
-    const variety = varieties.find((v) => v.id === data.varietyId);
-    if (!variety) return { success: false, message: 'Selected chilli variety not found' };
+    const trimmedCustom = data.customItemName?.trim();
+    const resolvedFarmerName = data.farmerName.trim() || (trimmedCustom ? 'Market Supplier' : '');
+    if (!resolvedFarmerName) {
+      return { success: false, message: 'Farmer or supplier name is required' };
+    }
+
+    let variety = trimmedCustom
+      ? varieties.find((v) => v.name.trim().toLowerCase() === trimmedCustom.toLowerCase())
+      : varieties.find((v) => v.id === data.varietyId);
+    let isNewVariety = false;
+
+    if (!variety && trimmedCustom) {
+      const slug = trimmedCustom.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      variety = {
+        id: `var-${slug || Date.now()}`,
+        name: trimmedCustom,
+        localName: trimmedCustom,
+        grade: 'Commercial Green',
+        bagsInStock: 0,
+        netKgInStock: 0,
+        avgCostPerKg: data.ratePerKg,
+        benchmarkMarketRate: 0,
+      };
+      isNewVariety = true;
+    }
+
+    if (!variety) return { success: false, message: 'Selected item or variety not found' };
 
     const cleanBagsCount = Math.max(0, Math.round(data.bagsCount || 0));
     const cleanTare = Math.max(0, data.tarePerBagKg ?? 0);
@@ -855,7 +929,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       id: `pur-${Date.now()}`,
       invoiceNo: `FP-${nowDateObj.getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
       date: currentDay,
-      farmerName: data.farmerName.trim(),
+      farmerName: resolvedFarmerName,
       phone: data.phone.trim(),
       village: data.village.trim(),
       varietyId: variety.id,
@@ -883,7 +957,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       invoiceNo: newPurchase.invoiceNo,
       date: currentDay,
       time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-      farmerName: data.farmerName.trim(),
+      farmerName: resolvedFarmerName,
       varietyId: variety.id,
       varietyName: variety.name,
       ratePerKg: data.ratePerKg,
@@ -897,9 +971,13 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setStockLots(nextStockLots);
 
     // Update Variety Stock and exact WAC from active stock lots
-    setVarieties((prev) =>
-      prev.map((v) => (v.id === variety.id ? summarizeVarietyStockFromLots(v, nextStockLots) : v))
-    );
+    const resolvedVariety = variety;
+    setVarieties((prev) => {
+      const base = isNewVariety ? [...prev, resolvedVariety] : prev;
+      return base.map((v) =>
+        v.id === resolvedVariety.id ? summarizeVarietyStockFromLots(v, nextStockLots) : v
+      );
+    });
 
     // Deduct cash from drawer, bank, or wallet if cash paid now
     if (actualCashPaid > 0) {
@@ -920,7 +998,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         type: 'FARMER_PAYOUT',
         category: 'Farmer Cash Purchase',
         amount: actualCashPaid,
-        description: `${paymentType === 'SPLIT' ? 'Advance cash paid' : 'Spot cash paid'} to farmer ${data.farmerName} (${sacksText}${netWeightKg} kg ${variety.name})`,
+        description: `${paymentType === 'SPLIT' ? 'Advance cash paid' : 'Spot cash paid'} to ${resolvedFarmerName} (${sacksText}${netWeightKg} kg ${variety.name})`,
         paymentMode:
           paymentMode === 'CASH'
             ? 'CASH_DRAWER'
@@ -1185,7 +1263,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               lotId: lot.id,
               lotLabel: `${lot.invoiceNo} · ${lot.farmerName}`,
               purchaseRatePerKg: lot.ratePerKg,
-              weightKg: Math.round(a.weightKg * 100) / 100,
+              weightKg: Math.round(a.weightKg * 1000) / 1000,
               bagsCount: a.bagsCount,
             };
           });
@@ -1321,7 +1399,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           type: 'BUYER_CASH_SALE',
           category: 'Sale Cash Receipt',
           amount: cashNow,
-          description: `Advance receipt from ${data.buyerName} for ${totalBags} bags (${varietyName})`,
+          description: `Advance receipt from ${data.buyerName} for ${
+            totalBags > 0 ? `${totalBags} bags` : formatWeight(totalNetKg)
+          } (${varietyName})`,
           paymentMode:
             data.paymentModeForCash === 'CASH'
               ? 'CASH_DRAWER'
@@ -1466,6 +1546,141 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return {
       success: true,
       message: `Adjusted ${lostKg} kg shrinkage for ${variety.name} (Estimated value: Rs. ${estimatedCostLoss.toLocaleString('en-LK')})`,
+    };
+  };
+
+  // Action: Record Batch Spoilage Loss (deducts from specific batch, reduces Working Capital & Net Profit, no sale)
+  const recordBatchSpoilage = (input: {
+    varietyId: string;
+    itemName: string;
+    lotIds: string[];
+    spoiledWeightKg: number;
+    batchRatePerKg: number;
+    notes?: string;
+  }) => {
+    const cleanWeightKg = Math.round(input.spoiledWeightKg * 1000) / 1000;
+    if (!Number.isFinite(cleanWeightKg) || cleanWeightKg <= 0) {
+      return { success: false, message: 'Spoiled weight must be greater than zero' };
+    }
+
+    const currentDay = getLocalDateString();
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+
+    const matchingBatchLots = stockLots.filter(
+      (l) => input.lotIds.includes(l.id) && l.remainingWeightKg > 0
+    );
+
+    if (matchingBatchLots.length > 0) {
+      const batchAvailableKg =
+        Math.round(
+          matchingBatchLots.reduce((sum, l) => sum + l.remainingWeightKg, 0) * 1000
+        ) / 1000;
+
+      if (cleanWeightKg > batchAvailableKg + 0.0005) {
+        return {
+          success: false,
+          message: `Spoiled weight (${formatWeight(cleanWeightKg)}) exceeds remaining batch weight (${formatWeight(batchAvailableKg)}).`,
+        };
+      }
+
+      const clampedWeightKg = Math.min(cleanWeightKg, batchAvailableKg);
+      const allocs = allocateFromSpecificLotIds(
+        stockLots,
+        input.lotIds,
+        clampedWeightKg,
+        0
+      );
+      if (allocs.length === 0) {
+        return { success: false, message: 'Selected stock batch is already empty.' };
+      }
+
+      const estimatedCostLoss = Math.round(
+        allocs.reduce((sum, a) => sum + a.weightKg * a.purchaseRatePerKg, 0)
+      );
+
+      markActiveLedger();
+      const updatedLots = deductFromStockLots(
+        stockLots,
+        allocs.map((a) => ({
+          lotId: a.lotId,
+          weightKg: a.weightKg,
+          bagsCount: a.bagsCount,
+        }))
+      );
+      setStockLots(updatedLots);
+      setVarieties((prev) =>
+        prev.map((v) => summarizeVarietyStockFromLots(v, updatedLots))
+      );
+
+      const newLog: ShrinkageLog = {
+        id: `sp-${Date.now()}`,
+        date: currentDay,
+        varietyId: input.varietyId,
+        varietyName: input.itemName,
+        lostKg: clampedWeightKg,
+        reason: 'SPOILAGE_LOSS',
+        estimatedCostLoss,
+        lotIds: allocs.map((a) => a.lotId),
+        ratePerKg: input.batchRatePerKg,
+        notes: input.notes?.trim() || undefined,
+      };
+      setShrinkageLogs((prev) => [newLog, ...prev]);
+
+      return {
+        success: true,
+        message: `Logged ${formatWeight(clampedWeightKg)} spoilage loss on ${input.itemName} (Rs. ${estimatedCostLoss.toLocaleString('en-LK')} deducted from stock & net profit).`,
+      };
+    }
+
+    // Legacy fallback if batch had no backing StockLot records
+    const variety = varieties.find((v) => v.id === input.varietyId);
+    if (!variety || variety.netKgInStock <= 0) {
+      return { success: false, message: 'Selected stock batch was not found or is empty.' };
+    }
+    if (cleanWeightKg > variety.netKgInStock + 0.0005) {
+      return {
+        success: false,
+        message: `Spoiled weight (${formatWeight(cleanWeightKg)}) exceeds remaining stock (${formatWeight(variety.netKgInStock)}).`,
+      };
+    }
+
+    const clampedWeightKg = Math.min(cleanWeightKg, variety.netKgInStock);
+    const rate = input.batchRatePerKg > 0 ? input.batchRatePerKg : variety.avgCostPerKg;
+    const estimatedCostLoss = Math.round(clampedWeightKg * rate);
+    const nextKg = Math.max(
+      0,
+      Math.round((variety.netKgInStock - clampedWeightKg) * 1000) / 1000
+    );
+
+    markActiveLedger();
+    setVarieties((prev) =>
+      prev.map((v) =>
+        v.id === variety.id
+          ? {
+              ...v,
+              netKgInStock: nextKg,
+              bagsInStock: nextKg <= 0 ? 0 : v.bagsInStock,
+            }
+          : v
+      )
+    );
+
+    const newLog: ShrinkageLog = {
+      id: `sp-${Date.now()}`,
+      date: currentDay,
+      varietyId: variety.id,
+      varietyName: input.itemName || variety.name,
+      lostKg: clampedWeightKg,
+      reason: 'SPOILAGE_LOSS',
+      estimatedCostLoss,
+      ratePerKg: rate,
+      notes: input.notes?.trim() || undefined,
+    };
+    setShrinkageLogs((prev) => [newLog, ...prev]);
+
+    return {
+      success: true,
+      message: `Logged ${formatWeight(clampedWeightKg)} spoilage loss on ${input.itemName} (Rs. ${estimatedCostLoss.toLocaleString('en-LK')} deducted from stock & net profit).`,
     };
   };
 
@@ -1653,6 +1868,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         profitPayouts,
         cashTransactions,
         buyerSales,
+        shrinkageLogs,
       },
       {
         ...input,
@@ -1687,6 +1903,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         profitPayouts,
         cashTransactions,
         buyerSales,
+        shrinkageLogs,
       },
       input
     );
@@ -1786,6 +2003,49 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   };
 
+  const saveManualMarketRate = (input: {
+    date: string;
+    varietyId?: string;
+    itemName: string;
+    buyRatePerKg?: number;
+    sellRatePerKg?: number;
+    notes?: string;
+  }) => {
+    const cleanDate = (input.date || getLocalDateString()).trim();
+    const { itemKey, displayName } = normalizePriceItemIdentity(input.varietyId, input.itemName);
+    const cleanBuy =
+      typeof input.buyRatePerKg === 'number' && Number.isFinite(input.buyRatePerKg) && input.buyRatePerKg > 0
+        ? Math.round(input.buyRatePerKg * 100) / 100
+        : undefined;
+    const cleanSell =
+      typeof input.sellRatePerKg === 'number' && Number.isFinite(input.sellRatePerKg) && input.sellRatePerKg > 0
+        ? Math.round(input.sellRatePerKg * 100) / 100
+        : undefined;
+
+    if (!cleanBuy && !cleanSell) {
+      return { success: false, message: 'Enter at least one market rate (Buy Rs./kg or Sell Rs./kg).' };
+    }
+
+    const entry: ManualMarketRateEntry = {
+      id: `mkt-${itemKey}-${cleanDate}`,
+      date: cleanDate,
+      itemKey,
+      varietyId: input.varietyId,
+      itemName: displayName,
+      buyRatePerKg: cleanBuy,
+      sellRatePerKg: cleanSell,
+      notes: input.notes?.trim() || undefined,
+      updatedAt: new Date().toISOString(),
+    };
+
+    markActiveLedger();
+    setManualMarketRates((prev) => {
+      const filtered = prev.filter((r) => !(r.date === cleanDate && r.itemKey === itemKey));
+      return [entry, ...filtered].sort((a, b) => b.date.localeCompare(a.date));
+    });
+    return { success: true, message: `Saved ${displayName} market rate for ${cleanDate}.`, entry };
+  };
+
   const resetToDemoData = () => {
     markActiveLedger();
     setVarieties(INITIAL_VARIETIES);
@@ -1802,6 +2062,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setShrinkageLogs(INITIAL_SHRINKAGE);
     setEodHistory([]);
     setBuyerContacts(INITIAL_BUYER_CONTACTS);
+    setManualMarketRates([]);
   };
 
   const wipeAllLedgerData = async () => {
@@ -1826,6 +2087,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setShrinkageLogs(empty.shrinkageLogs);
     setEodHistory(empty.eodHistory);
     setBuyerContacts(empty.buyerContacts);
+    setManualMarketRates(empty.manualMarketRates ?? []);
   };
 
   const exportDataJson = () => {
@@ -1855,6 +2117,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       shrinkageLogs,
       eodHistory,
       buyerContacts,
+      manualMarketRates,
     };
     return JSON.stringify(dump, null, 2);
   };
@@ -1894,6 +2157,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (Array.isArray(data.shrinkageLogs)) setShrinkageLogs(data.shrinkageLogs);
     if (Array.isArray(data.eodHistory)) setEodHistory(data.eodHistory);
     if (Array.isArray(data.buyerContacts)) setBuyerContacts(data.buyerContacts);
+    if (Array.isArray(data.manualMarketRates)) {
+      setManualMarketRates(data.manualMarketRates);
+    } else {
+      setManualMarketRates([]);
+    }
     return { success: true, message: parsed.message };
   };
 
@@ -1914,6 +2182,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         shrinkageLogs,
         eodHistory,
         buyerContacts,
+        manualMarketRates,
         todayDate,
         totalLiquidCash,
         totalEarnedNetProfit: retainedProfitSummary.totalEarnedNetProfit,
@@ -1943,6 +2212,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         clearManualDailyProfit,
         recordCreditPayment,
         recordShrinkage,
+        recordBatchSpoilage,
         recordCashExpense,
         updateCashExpense,
         deleteCashExpense,
@@ -1952,6 +2222,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateProfitPayout,
         deleteProfitPayout,
         saveEodReconciliation,
+        saveManualMarketRate,
         resetToDemoData,
         wipeAllLedgerData,
         exportDataJson,

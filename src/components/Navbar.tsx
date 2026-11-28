@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ShieldCheck,
-  Plus,
   Wallet,
   Package,
   Users,
@@ -26,24 +25,49 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { useChili } from '../context/ChiliContext';
 import { buildBackupFilename } from '../utils/ledgerStorage';
 
-export type ActiveTab = 'overview' | 'records' | 'graphs' | 'profits' | 'credits' | 'buyers' | 'stock' | 'register' | 'payout' | 'analytics';
+export type ActiveTab =
+  | 'overview'
+  | 'records'
+  | 'graphs'
+  | 'profits'
+  | 'credits'
+  | 'buyers'
+  | 'stock'
+  | 'register'
+  | 'payout'
+  | 'analytics';
 
 interface NavbarProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
-  onOpenFarmerModal: () => void;
-  onOpenBuyerModal: () => void;
   onOpenReceiptMaker: () => void;
   onOpenBackupModal: () => void;
   onOpenResetModal: () => void;
   resetCompletedCount?: number;
 }
 
+const NAV_TABS: Array<{
+  id: ActiveTab;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}> = [
+  // Row 1 (5 equal columns)
+  { id: 'overview', label: 'Capital', Icon: TrendingUp },
+  { id: 'stock', label: 'Stock', Icon: Package },
+  { id: 'records', label: 'Records', Icon: ClipboardList },
+  { id: 'credits', label: 'Credit', Icon: Users },
+  { id: 'register', label: 'Drawer', Icon: Wallet },
+  // Row 2 (5 equal columns)
+  { id: 'buyers', label: 'Buyers', Icon: Phone },
+  { id: 'profits', label: 'Profits', Icon: DollarSign },
+  { id: 'payout', label: 'Payout', Icon: HandCoins },
+  { id: 'graphs', label: 'Graphs', Icon: BarChart3 },
+  { id: 'analytics', label: 'Reports', Icon: BookOpen },
+];
+
 export const Navbar: React.FC<NavbarProps> = ({
   activeTab,
   onTabChange,
-  onOpenFarmerModal,
-  onOpenBuyerModal,
   onOpenReceiptMaker,
   onOpenBackupModal,
   onOpenResetModal,
@@ -51,7 +75,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const { exportDataJson, importDataJson, stockLots, buyerSales, farmerPurchases } = useChili();
   const [isBackupMenuOpen, setIsBackupMenuOpen] = useState(false);
-  const [headerToast, setHeaderToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [headerToast, setHeaderToast] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
   const menuRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -128,145 +154,22 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-slate-900 border-b border-slate-800 text-slate-100 shadow-md">
-      <div className="max-w-7xl mx-auto px-3 sm:px-4 lg:px-5">
-        <div className="flex items-center justify-between gap-2 h-16">
-          {/* Zone 1: Single text wordmark */}
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-4 lg:px-5">
+        {/* Top Utility Row: Brand + Settings + Receipt */}
+        <div className="flex items-center justify-between gap-2 h-12">
           <div className="flex items-center gap-2 shrink-0">
-            <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center text-white font-bold shadow-inner">
+            <div className="w-7 h-7 rounded-lg bg-emerald-600 flex items-center justify-center text-white font-bold shadow-inner">
               <ShieldCheck className="w-4 h-4 text-white" />
             </div>
             <button
+              type="button"
               onClick={() => onTabChange('overview')}
-              className="text-left font-bold text-sm lg:text-base tracking-tight text-white hover:text-emerald-400 transition-colors whitespace-nowrap cursor-pointer"
+              className="text-left font-bold text-sm sm:text-base tracking-tight text-white hover:text-emerald-400 transition-colors whitespace-nowrap cursor-pointer"
             >
               Chilli Ledger
             </button>
           </div>
 
-          {/* Zone 2: Navigation links */}
-          <nav className="hidden md:flex flex-1 items-center justify-center gap-0.5 text-xs font-medium min-w-0 overflow-x-auto">
-            <button
-              onClick={() => onTabChange('overview')}
-              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                activeTab === 'overview'
-                  ? 'bg-slate-800 text-white font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <TrendingUp className="w-3.5 h-3.5 hidden xl:block" />
-              <span>Capital</span>
-            </button>
-
-            <button
-              onClick={() => onTabChange('records')}
-              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                activeTab === 'records'
-                  ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
-              }`}
-            >
-              <ClipboardList className="w-3.5 h-3.5 text-emerald-400 hidden xl:block" />
-              <span>Records</span>
-            </button>
-
-            <button
-              onClick={() => onTabChange('graphs')}
-              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                activeTab === 'graphs'
-                  ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5 text-emerald-400 hidden xl:block" />
-              <span>Graphs</span>
-            </button>
-
-            <button
-              onClick={() => onTabChange('profits')}
-              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                activeTab === 'profits'
-                  ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
-              }`}
-            >
-              <DollarSign className="w-3.5 h-3.5 text-emerald-400 hidden xl:block" />
-              <span>Profits</span>
-            </button>
-
-            <button
-              onClick={() => onTabChange('credits')}
-              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                activeTab === 'credits'
-                  ? 'bg-slate-800 text-white font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5 hidden xl:block" />
-              <span>Credits</span>
-            </button>
-
-            <button
-              onClick={() => onTabChange('buyers')}
-              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                activeTab === 'buyers'
-                  ? 'bg-slate-800 text-emerald-400 font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/50'
-              }`}
-            >
-              <Phone className="w-3.5 h-3.5 text-emerald-400 hidden xl:block" />
-              <span>Buyers</span>
-            </button>
-
-            <button
-              onClick={() => onTabChange('stock')}
-              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                activeTab === 'stock'
-                  ? 'bg-slate-800 text-white font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <Package className="w-3.5 h-3.5 hidden xl:block" />
-              <span>Stock</span>
-            </button>
-
-            <button
-              onClick={() => onTabChange('register')}
-              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                activeTab === 'register'
-                  ? 'bg-slate-800 text-white font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <Wallet className="w-3.5 h-3.5 hidden xl:block" />
-              <span>Drawer</span>
-            </button>
-
-            <button
-              onClick={() => onTabChange('payout')}
-              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                activeTab === 'payout'
-                  ? 'bg-slate-800 text-amber-400 font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-amber-300 hover:bg-slate-800/50'
-              }`}
-            >
-              <HandCoins className="w-3.5 h-3.5 text-amber-400 hidden xl:block" />
-              <span>Payout</span>
-            </button>
-
-            <button
-              onClick={() => onTabChange('analytics')}
-              className={`px-1.5 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                activeTab === 'analytics'
-                  ? 'bg-slate-800 text-white font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <BookOpen className="w-3.5 h-3.5 hidden xl:block" />
-              <span>Reports</span>
-            </button>
-          </nav>
-
-          {/* Zone 3: Quick Actions */}
           <div className="flex items-center gap-1.5 shrink-0">
             <PWAInstallButton />
 
@@ -287,8 +190,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                 onClick={() => setIsBackupMenuOpen((prev) => !prev)}
                 aria-expanded={isBackupMenuOpen}
                 aria-haspopup="menu"
-                aria-label="Backup and Settings"
-                title="Export or Import Backup (JSON)"
+                aria-label="Settings and Backup"
+                title="Settings, Export or Import Backup (JSON)"
                 className={`px-2 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm cursor-pointer ${
                   isBackupMenuOpen
                     ? 'bg-slate-700 text-white border-emerald-500/60'
@@ -296,13 +199,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                 }`}
               >
                 <Settings className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="hidden lg:inline">Backup</span>
+                <span className="hidden sm:inline">Settings</span>
               </button>
 
               {isBackupMenuOpen && (
                 <div
                   role="menu"
-                  className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-72 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-3 space-y-2.5 z-50"
+                  className="fixed inset-x-3 top-13 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-72 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-3 space-y-2.5 z-50"
                 >
                   <div className="pb-2 border-b border-slate-800">
                     <div className="text-xs font-bold text-white flex items-center gap-1.5">
@@ -310,7 +213,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <span>Ledger Backup &amp; Settings</span>
                     </div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      {stockLots.length} batches · {buyerSales.length} sales · {farmerPurchases.length} purchases
+                      {stockLots.length} batches · {buyerSales.length} sales · {farmerPurchases.length}{' '}
+                      purchases
                     </p>
                   </div>
 
@@ -374,26 +278,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="hidden 2xl:inline">Make Receipt</span>
               <span className="hidden sm:inline 2xl:hidden">Receipt</span>
             </button>
-            <button
-              type="button"
-              onClick={onOpenFarmerModal}
-              aria-label="Buy (Farmer)"
-              className="px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-lg hover:bg-red-500 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span className="2xl:hidden">Buy</span>
-              <span className="hidden 2xl:inline">Buy (Farmer)</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenBuyerModal}
-              aria-label="Sell (Buyer)"
-              className="px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-emerald-400 rounded-lg hover:bg-emerald-300 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span className="2xl:hidden">Sell</span>
-              <span className="hidden 2xl:inline">Sell (Buyer)</span>
-            </button>
           </div>
         </div>
 
@@ -426,99 +310,38 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         )}
 
-        {/* Mobile Navigation Bar */}
-        <div className="md:hidden flex items-center justify-between gap-1 py-2 border-t border-slate-800 text-[11px] overflow-x-auto">
-          <button
-            onClick={() => onTabChange('overview')}
-            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
-              activeTab === 'overview' ? 'text-emerald-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <TrendingUp className="w-4 h-4 mb-0.5" />
-            <span>Capital</span>
-          </button>
-          <button
-            onClick={() => onTabChange('records')}
-            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
-              activeTab === 'records' ? 'text-emerald-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <ClipboardList className="w-4 h-4 mb-0.5" />
-            <span>Records</span>
-          </button>
-          <button
-            onClick={() => onTabChange('graphs')}
-            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
-              activeTab === 'graphs' ? 'text-emerald-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4 mb-0.5" />
-            <span>Graphs</span>
-          </button>
-          <button
-            onClick={() => onTabChange('profits')}
-            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
-              activeTab === 'profits' ? 'text-emerald-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <DollarSign className="w-4 h-4 mb-0.5" />
-            <span>Profits</span>
-          </button>
-          <button
-            onClick={() => onTabChange('credits')}
-            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
-              activeTab === 'credits' ? 'text-emerald-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <Users className="w-4 h-4 mb-0.5" />
-            <span>Credits</span>
-          </button>
-          <button
-            onClick={() => onTabChange('buyers')}
-            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
-              activeTab === 'buyers' ? 'text-emerald-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <Phone className="w-4 h-4 mb-0.5" />
-            <span>Buyers</span>
-          </button>
-          <button
-            onClick={() => onTabChange('stock')}
-            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
-              activeTab === 'stock' ? 'text-red-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <Package className="w-4 h-4 mb-0.5" />
-            <span>Stock</span>
-          </button>
-          <button
-            onClick={() => onTabChange('register')}
-            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
-              activeTab === 'register' ? 'text-red-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <Wallet className="w-4 h-4 mb-0.5" />
-            <span>Drawer</span>
-          </button>
-          <button
-            onClick={() => onTabChange('payout')}
-            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
-              activeTab === 'payout' ? 'text-amber-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <HandCoins className="w-4 h-4 mb-0.5" />
-            <span>Payout</span>
-          </button>
-          <button
-            onClick={() => onTabChange('analytics')}
-            className={`py-1 px-1.5 rounded flex flex-col items-center shrink-0 ${
-              activeTab === 'analytics' ? 'text-red-400 font-bold' : 'text-slate-400'
-            }`}
-          >
-            <BookOpen className="w-4 h-4 mb-0.5" />
-            <span>Reports</span>
-          </button>
-        </div>
+        {/* Compact 5x2 Navigation Grid (10 tabs total, zero horizontal scrolling) */}
+        <nav
+          aria-label="Primary sections"
+          data-testid="primary-nav-grid"
+          className="grid grid-cols-5 gap-1 py-1.5 border-t border-slate-800/90"
+        >
+          {NAV_TABS.map(({ id, label, Icon }) => {
+            const isActive = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onTabChange(id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`py-1.5 px-1 rounded-lg border transition-colors flex flex-col items-center justify-center gap-0.5 min-w-0 cursor-pointer ${
+                  isActive
+                    ? 'bg-emerald-500/15 border-emerald-500/70 text-emerald-300 font-semibold shadow-sm'
+                    : 'bg-transparent border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+                }`}
+              >
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    isActive ? 'text-emerald-400' : 'text-slate-400'
+                  }`}
+                />
+                <span className="text-[12px] leading-tight whitespace-nowrap truncate max-w-full">
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
     </header>
   );

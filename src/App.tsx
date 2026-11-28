@@ -25,6 +25,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { SafeResetModal } from './components/SafeResetModal';
 import { DailyExpenseModal } from './components/DailyExpenseModal';
+import { BottomActionDock } from './components/BottomActionDock';
 
 function MainApp() {
   const { wipeAllLedgerData } = useChili();
@@ -60,11 +61,6 @@ function MainApp() {
       <Navbar
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        onOpenFarmerModal={() => setIsFarmerModalOpen(true)}
-        onOpenBuyerModal={() => {
-          setSelectedBuyerForSale(null);
-          setIsBuyerModalOpen(true);
-        }}
         onOpenReceiptMaker={() => setIsCustomReceiptOpen(true)}
         onOpenBackupModal={() => setIsBackupModalOpen(true)}
         onOpenResetModal={() => setIsResetModalOpen(true)}
@@ -72,22 +68,13 @@ function MainApp() {
       />
 
       {/* Main Content Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-28">
         {activeTab === 'overview' && (
           <CapitalShield
-            onOpenFarmerModal={() => setIsFarmerModalOpen(true)}
-            onOpenBuyerModal={() => {
-              setSelectedBuyerForSale(null);
-              setIsBuyerModalOpen(true);
-            }}
             onNavigateToCredits={() => setActiveTab('credits')}
             onNavigateToStock={() => setActiveTab('stock')}
             onNavigateToRegister={() => setActiveTab('register')}
             onNavigateToProfits={() => setActiveTab('profits')}
-            onNavigateToGraphs={() => setActiveTab('graphs')}
-            onNavigateToRecords={() => setActiveTab('records')}
-            onOpenBackupModal={() => setIsBackupModalOpen(true)}
-            onOpenExpenseModal={() => setIsExpenseModalOpen(true)}
           />
         )}
 
@@ -171,6 +158,15 @@ function MainApp() {
       />
 
       <OfflineIndicator />
+
+      <BottomActionDock
+        onOpenBuy={() => setIsFarmerModalOpen(true)}
+        onOpenSell={() => {
+          setSelectedBuyerForSale(null);
+          setIsBuyerModalOpen(true);
+        }}
+        onOpenExpense={() => setIsExpenseModalOpen(true)}
+      />
     </div>
   );
 }

@@ -27,6 +27,7 @@ interface StockLotSelectorProps {
   onApplyDefaultRateToAll: () => void;
   totalStockKg: number;
   totalStockBags: number;
+  lastPriceHint?: string | null;
 }
 
 export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
@@ -41,6 +42,7 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
   onApplyDefaultRateToAll,
   totalStockKg,
   totalStockBags,
+  lastPriceHint,
 }) => {
   const activeLots = lots.filter((l) => l.remainingWeightKg > 0);
   const fallbackRate = typeof defaultSellRate === 'number' ? defaultSellRate : 0;
@@ -148,15 +150,11 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
   return (
     <div className="bg-slate-800/40 p-3.5 sm:p-4 rounded-xl border border-slate-700/70 space-y-3">
       {/* Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <span className={`font-bold text-sm ${accentTitleClass}`}>{title}</span>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Pick which purchase stock batch(es) you are selling and set the exact selling price (Rs./kg) for each.
-          </p>
-        </div>
-        <div className="text-xs text-slate-400 font-mono shrink-0 bg-slate-900/70 px-2.5 py-1.5 rounded-lg border border-slate-700/60">
-          Total Available: <strong className="text-white">{formatWeight(totalStockKg)}</strong> ({totalStockBags} bags)
+      <div className="flex items-center justify-between gap-2">
+        <span className={`font-bold text-sm ${accentTitleClass}`}>{title}</span>
+        <div className="text-xs text-slate-400 font-mono shrink-0 bg-slate-900/70 px-2.5 py-1 rounded-lg border border-slate-700/60">
+          Stock: <strong className="text-white">{formatWeight(totalStockKg)}</strong>
+          {totalStockBags > 0 ? ` (${totalStockBags} bags)` : ''}
         </div>
       </div>
 
@@ -186,9 +184,11 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
               Apply to All
             </button>
           </div>
-          <p className="text-[10px] text-slate-400 mt-1">
-            You can override the selling price individually on any batch below.
-          </p>
+          {lastPriceHint && (
+            <p className="text-[11px] font-mono text-slate-400 mt-1 tabular-nums">
+              {lastPriceHint}
+            </p>
+          )}
         </div>
         <div className="flex flex-col justify-center text-xs">
           <span className="text-slate-400">Selected to Sell:</span>

@@ -10,6 +10,7 @@ import {
   formatWeight,
   calculateLotSaleProfit,
   allocateFifoFromStockLots,
+  allocateFromSpecificLotIds,
   deductFromStockLots,
   summarizeVarietyStockFromLots,
   calculateManualDailyProfit,
@@ -311,6 +312,49 @@ test('getLocalDateString and shiftLocalDateString format local calendar dates wi
   assert.equal(shiftLocalDateString(4, sample), '2026-12-01');
   assert.equal(shiftLocalDateString(-2, sample), '2026-11-25');
 });
+
+test('formatWeight preserves 3 decimal places for gram retail sales (100g, 250g, 500g)', () => {
+  assert.equal(formatWeight(0.1), '0.1 kg');
+  assert.equal(formatWeight(0.25), '0.25 kg');
+  assert.equal(formatWeight(0.125), '0.125 kg');
+  assert.equal(formatWeight(0.5), '0.5 kg');
+});
+
+test('allocateFromSpecificLotIds deducts strictly from the selected price batch without touching other price batches', () => {
+  const lots = [
+    {
+      id: 'lot-cheap',
+      invoiceNo: 'FP-10',
+      date: '2026-11-20',
+      farmerName: 'Old Batch',
+      varietyId: 'var-mango',
+      ratePerKg: 200,
+      remainingWeightKg: 10,
+      remainingBags: 1,
+    },
+    {
+      id: 'lot-target',
+      invoiceNo: 'FP-11',
+      date: '2026-11-25',
+      farmerName: 'Target Batch',
+      varietyId: 'var-mango',
+      ratePerKg: 260,
+      remainingWeightKg: 5,
+      remainingBags: 1,
+    },
+  ];
+
+  const allocs = allocateFromSpecificLotIds(lots, ['lot-target'], 0.25, 0);
+  assert.equal(allocs.length, 1);
+  assert.equal(allocs[0].lotId, 'lot-target');
+  assert.equal(allocs[0].purchaseRatePerKg, 260);
+  assert.equal(allocs[0].weightKg, 0.25);
+
+  const afterDeduct = deductFromStockLots(lots, allocs);
+  assert.equal(afterDeduct[0].remainingWeightKg, 10);
+  assert.equal(afterDeduct[1].remainingWeightKg, 4.75);
+});
+
 
 
 

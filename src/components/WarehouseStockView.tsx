@@ -2,20 +2,16 @@ import React, { useState, useMemo } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { FarmerPurchase } from '../types';
 import { formatCurrency, formatWeight } from '../utils/tradingMath';
+import { buildStockTileGroups, StockTileItem } from '../utils/stockDisplay';
 import { exportWarehouseStockCSV, exportFarmerPurchasesCSV } from '../utils/exportData';
+import { StockTileActionModal } from './StockTileActionModal';
 import {
-  Package,
   Droplets,
-  AlertCircle,
-  Plus,
-  History,
-  TrendingUp,
   X,
   CheckCircle2,
   Download,
   Scale,
   Banknote,
-  Clock,
   Search,
 } from 'lucide-react';
 
@@ -35,10 +31,12 @@ export const WarehouseStockView: React.FC = () => {
     drawerCash,
     bankBalance,
     walletBalance,
+    todayDate,
   } = useChili();
 
   const [shrinkageVarietyFilter, setShrinkageVarietyFilter] = useState<string>('ALL');
   const [shrinkageSearch, setShrinkageSearch] = useState<string>('');
+  const [selectedStockTile, setSelectedStockTile] = useState<StockTileItem | null>(null);
 
   // Shrinkage modal
   const [isShrinkageModalOpen, setIsShrinkageModalOpen] = useState(false);
@@ -59,6 +57,11 @@ export const WarehouseStockView: React.FC = () => {
   const [settleSuccess, setSettleSuccess] = useState<string | null>(null);
 
   const selectedVariety = varieties.find((v) => v.id === selectedVarietyId);
+
+  const { chilliTiles, otherTiles } = useMemo(
+    () => buildStockTileGroups(varieties, stockLots, todayDate),
+    [varieties, stockLots, todayDate]
+  );
 
   const filteredShrinkageLogs = useMemo(() => {
     return shrinkageLogs.filter((log) => {
@@ -205,7 +208,7 @@ export const WarehouseStockView: React.FC = () => {
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Total Chilli Weight:</span>
+          <span className="text-xs text-slate-400">Total Stock Weight:</span>
           <div className="text-2xl font-bold text-white font-mono mt-1 tabular-nums">
             {formatWeight(totalKgInStock)}
           </div>
@@ -223,94 +226,143 @@ export const WarehouseStockView: React.FC = () => {
         </div>
       </div>
 
-      {/* Varieties Detailed Cards: Wanni & MICH */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {varieties.map((v) => {
-          const totalCostVal = v.netKgInStock * v.avgCostPerKg;
-          const totalMarketVal = v.netKgInStock * v.benchmarkMarketRate;
-          const spread = totalMarketVal - totalCostVal;
+      {/* Top Row: Wanni & MICH Price Batch Tiles */}
+      <div
+        data-testid="chilli-stock-row"
+        className={`grid gap-3 ${
+          chilliTiles.length <= 2
+            ? 'grid-cols-2'
+            : chilliTiles.length === 3
+            ? 'grid-cols-2 md:grid-cols-3'
+            : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
+        }`}
+      >
+        {chilliTiles.map((tile: StockTileItem) => {
+          const badgeClasses =
+            tile.ageSeverity === 'red'
+              ? 'bg-rose-950/70 text-rose-300 border-rose-700/70'
+              : tile.ageSeverity === 'amber'
+              ? 'bg-amber-950/70 text-amber-300 border-amber-700/70'
+              : 'bg-slate-800 text-slate-300 border-slate-700';
+
+          const tileContent = (
+            <>
+              <div className="flex items-start justify-between gap-2 w-full">
+                <h3 className="text-sm sm:text-base font-bold text-white leading-tight truncate">
+                  {tile.itemName}
+                </h3>
+                <span
+                  data-testid="stock-age-badge"
+                  className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border whitespace-nowrap shrink-0 ${badgeClasses}`}
+                >
+                  {tile.ageDays} {tile.ageDays === 1 ? 'day' : 'days'}
+                </span>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-slate-800/80 w-full">
+                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
+                  <span className="text-[11px] text-slate-400">Remaining Weight</span>
+                  <span className="text-sm sm:text-base font-bold text-white font-mono tabular-nums whitespace-nowrap">
+                    {formatWeight(tile.remainingWeightKg)}
+                  </span>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
+                  <span className="text-[11px] text-slate-400">Purchase Price</span>
+                  <span className="text-xs sm:text-sm font-semibold text-emerald-400 font-mono tabular-nums whitespace-nowrap">
+                    Rs. {tile.ratePerKg.toLocaleString('en-LK')}/kg
+                  </span>
+                </div>
+              </div>
+            </>
+          );
+
+          if (tile.isEmptyPlaceholder || tile.remainingWeightKg <= 0) {
+            return (
+              <div
+                key={tile.key}
+                data-testid="stock-tile"
+                data-item-kind={tile.kind}
+                data-age-severity={tile.ageSeverity}
+                className="bg-slate-900 border border-slate-800 rounded-xl p-3 sm:p-4 flex flex-col justify-between gap-2.5 sm:gap-3 opacity-75"
+              >
+                {tileContent}
+              </div>
+            );
+          }
 
           return (
-            <div
-              key={v.id}
-              className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 shadow"
+            <button
+              key={tile.key}
+              type="button"
+              onClick={() => setSelectedStockTile(tile)}
+              data-testid="stock-tile"
+              data-item-kind={tile.kind}
+              data-age-severity={tile.ageSeverity}
+              aria-label={`Sell or manage ${tile.itemName} at Rs. ${tile.ratePerKg} per kg (${formatWeight(tile.remainingWeightKg)} left)`}
+              className="bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/60 rounded-xl p-3 sm:p-4 flex flex-col justify-between gap-2.5 sm:gap-3 text-left transition-colors cursor-pointer"
             >
-              <div className="flex items-start justify-between pb-3 border-b border-slate-800">
-                <div>
-                  <h3 className="text-lg font-bold text-white">{v.name} Chilli</h3>
-                  <p className="text-xs text-slate-400 mt-0.5">{v.localName} · {v.grade}</p>
-                </div>
-                <div className="text-right">
-                  <span className="text-sm font-bold text-amber-400 font-mono">{v.bagsInStock} Bags</span>
-                  <div className="text-xs text-slate-400 font-mono">{formatWeight(v.netKgInStock)}</div>
-                </div>
-              </div>
-
-              {v.description && (
-                <p className="text-xs text-slate-400 italic">{v.description}</p>
-              )}
-
-              <div className="grid grid-cols-2 gap-3 bg-slate-800/40 p-3.5 rounded-lg border border-slate-800/80 text-xs">
-                <div>
-                  <span className="text-slate-400">Weighted Avg Cost:</span>
-                  <div className="font-bold text-white font-mono text-sm mt-0.5">
-                    Rs. {v.avgCostPerKg.toLocaleString('en-LK')}/kg
-                  </div>
-                </div>
-                <div>
-                  <span className="text-slate-400">Market Benchmark Rate:</span>
-                  <div className="font-bold text-emerald-400 font-mono text-sm mt-0.5">
-                    Rs. {v.benchmarkMarketRate.toLocaleString('en-LK')}/kg
-                  </div>
-                </div>
-                <div>
-                  <span className="text-slate-400">Stock Valuation:</span>
-                  <div className="font-bold text-amber-400 font-mono text-sm mt-0.5">
-                    {formatCurrency(totalCostVal)}
-                  </div>
-                </div>
-                <div>
-                  <span className="text-slate-400">Unrealized Spread:</span>
-                  <div className="font-bold text-emerald-400 font-mono text-sm mt-0.5">
-                    + {formatCurrency(spread)}
-                  </div>
-                </div>
-              </div>
-
-              {/* Active Stock Batches by Purchase Price */}
-              <div className="space-y-1.5 pt-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Active Stock Batches by Purchase Price
-                </div>
-                <div className="space-y-1.5">
-                  {stockLots
-                    .filter((l) => l.varietyId === v.id && l.remainingWeightKg > 0)
-                    .map((lot) => (
-                      <div
-                        key={lot.id}
-                        className="flex items-center justify-between text-xs bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-mono font-bold text-emerald-400">
-                            Rs. {lot.ratePerKg}/kg
-                          </span>
-                          <span className="text-slate-300 ml-2">{lot.farmerName}</span>
-                          <span className="text-slate-500 font-mono text-[11px] ml-1.5">
-                            ({lot.date}{lot.time ? ` · ${lot.time}` : ''})
-                          </span>
-                        </div>
-                        <div className="font-mono text-slate-200 font-semibold shrink-0 ml-2">
-                          {formatWeight(lot.remainingWeightKg)}{' '}
-                          <span className="text-slate-500 font-normal">({lot.remainingBags}b)</span>
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              </div>
-            </div>
+              {tileContent}
+            </button>
           );
         })}
       </div>
+
+      {/* Flat 2-Column Grid Below: All Other Bought Items (No Wrapper Box) */}
+      {otherTiles.length > 0 && (
+        <div
+          data-testid="other-stock-grid"
+          className="grid grid-cols-2 gap-3"
+        >
+          {otherTiles.map((tile: StockTileItem) => {
+            const badgeClasses =
+              tile.ageSeverity === 'red'
+                ? 'bg-rose-950/70 text-rose-300 border-rose-700/70'
+                : tile.ageSeverity === 'amber'
+                ? 'bg-amber-950/70 text-amber-300 border-amber-700/70'
+                : 'bg-slate-800 text-slate-300 border-slate-700';
+
+            return (
+              <button
+                key={tile.key}
+                type="button"
+                onClick={() => setSelectedStockTile(tile)}
+                data-testid="stock-tile"
+                data-item-kind={tile.kind}
+                data-age-severity={tile.ageSeverity}
+                aria-label={`Sell or manage ${tile.itemName} at Rs. ${tile.ratePerKg} per kg (${formatWeight(tile.remainingWeightKg)} left)`}
+                className="bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/60 rounded-xl p-3 sm:p-4 flex flex-col justify-between gap-2.5 sm:gap-3 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-start justify-between gap-2 w-full">
+                  <h3 className="text-sm sm:text-base font-bold text-white leading-tight truncate">
+                    {tile.itemName}
+                  </h3>
+                  <span
+                    data-testid="stock-age-badge"
+                    className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border whitespace-nowrap shrink-0 ${badgeClasses}`}
+                  >
+                    {tile.ageDays} {tile.ageDays === 1 ? 'day' : 'days'}
+                  </span>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-slate-800/80 w-full">
+                  <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
+                    <span className="text-[11px] text-slate-400">Remaining Weight</span>
+                    <span className="text-sm sm:text-base font-bold text-white font-mono tabular-nums whitespace-nowrap">
+                      {formatWeight(tile.remainingWeightKg)}
+                    </span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
+                    <span className="text-[11px] text-slate-400">Purchase Price</span>
+                    <span className="text-xs sm:text-sm font-semibold text-emerald-400 font-mono tabular-nums whitespace-nowrap">
+                      Rs. {tile.ratePerKg.toLocaleString('en-LK')}/kg
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* SECTION: Farmer Inward Purchases & Pay-Later Settlements */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow space-y-4">
@@ -496,9 +548,17 @@ export const WarehouseStockView: React.FC = () => {
               onChange={(e) => setShrinkageVarietyFilter(e.target.value)}
               className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none"
             >
-              <option value="ALL">All Varieties</option>
-              <option value="Wanni">Wanni Only</option>
-              <option value="MICH">MICH Only</option>
+              <option value="ALL">All Items</option>
+              {Array.from(
+                new Set([
+                  ...varieties.map((v) => v.name),
+                  ...shrinkageLogs.map((l) => l.varietyName),
+                ])
+              ).map((name) => (
+                <option key={name} value={name}>
+                  {name} Only
+                </option>
+              ))}
             </select>
             <input
               type="text"
@@ -532,11 +592,12 @@ export const WarehouseStockView: React.FC = () => {
                   <tr key={log.id} className="hover:bg-slate-800/30">
                     <td className="px-4 py-3 font-mono text-slate-400">{log.date}</td>
                     <td className="px-4 py-3 font-semibold text-white">{log.varietyName}</td>
-                    <td className="px-4 py-3 font-mono text-amber-400 font-bold">-{log.lostKg} kg</td>
+                    <td className="px-4 py-3 font-mono text-amber-400 font-bold">-{formatWeight(log.lostKg)}</td>
                     <td className="px-4 py-3 text-slate-400">
                       {log.reason === 'DRYING_MOISTURE_LOSS' && 'Fresh Transpiration Moisture Loss'}
                       {log.reason === 'STORAGE_INSPECTION' && 'Storage Scale Recalibration'}
                       {log.reason === 'HANDLING_DAMAGE' && 'Handling & Packaging Drop'}
+                      {log.reason === 'SPOILAGE_LOSS' && 'Spoilage Loss (Batch Write-Off)'}
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-rose-400">
                       -{formatCurrency(log.estimatedCostLoss)}
@@ -828,6 +889,11 @@ export const WarehouseStockView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <StockTileActionModal
+        tile={selectedStockTile}
+        onClose={() => setSelectedStockTile(null)}
+      />
     </div>
   );
 };

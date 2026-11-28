@@ -4,6 +4,7 @@ import {
   MoneyLocation,
   MoneyTransfer,
   ProfitPayout,
+  ShrinkageLog,
 } from '../types';
 
 export interface MoneyBalances {
@@ -53,7 +54,8 @@ export interface RetainedProfitSummary {
 export function calculateRetainedProfitSummary(
   buyerSales: Pick<BuyerSale, 'grossProfit'>[],
   cashTransactions: Pick<CashTransaction, 'type' | 'amount'>[],
-  profitPayouts: Pick<ProfitPayout, 'amount'>[]
+  profitPayouts: Pick<ProfitPayout, 'amount'>[],
+  shrinkageLogs: Pick<ShrinkageLog, 'reason' | 'estimatedCostLoss'>[] = []
 ): RetainedProfitSummary {
   const grossTradingProfit = buyerSales.reduce(
     (sum, sale) => sum + (Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0),
@@ -62,8 +64,11 @@ export function calculateRetainedProfitSummary(
   const operatingExpenses = cashTransactions
     .filter((tx) => tx.type === 'OPERATING_EXPENSE')
     .reduce((sum, tx) => sum + (Number.isFinite(tx.amount) ? tx.amount : 0), 0);
+  const spoilageLosses = shrinkageLogs
+    .filter((log) => log.reason === 'SPOILAGE_LOSS')
+    .reduce((sum, log) => sum + (Number.isFinite(log.estimatedCostLoss) ? log.estimatedCostLoss : 0), 0);
 
-  const totalEarnedNetProfit = Math.round(grossTradingProfit - operatingExpenses);
+  const totalEarnedNetProfit = Math.round(grossTradingProfit - operatingExpenses - spoilageLosses);
   const totalPaidOut = Math.round(
     profitPayouts.reduce(
       (sum, payout) => sum + (Number.isFinite(payout.amount) ? payout.amount : 0),
@@ -126,6 +131,7 @@ export function calculateWorkingCapitalBreakdown(input: {
   buyerSales: Pick<BuyerSale, 'date' | 'totalAmount' | 'grossProfit'>[];
   cashTransactions: Pick<CashTransaction, 'date' | 'type' | 'amount'>[];
   profitPayouts: Pick<ProfitPayout, 'amount'>[];
+  shrinkageLogs?: Pick<ShrinkageLog, 'date' | 'reason' | 'estimatedCostLoss'>[];
 }): WorkingCapitalBreakdown {
   const drawerCash = Math.max(0, input.drawerCash);
   const bankBalance = Math.max(0, input.bankBalance);
@@ -134,11 +140,12 @@ export function calculateWorkingCapitalBreakdown(input: {
   const inventoryValue = Math.max(0, input.inventoryValue);
   const uncollectedCredits = Math.max(0, input.uncollectedCredits);
   const totalFarmerPayables = Math.max(0, input.totalFarmerPayables);
+  const shrinkageLogs = input.shrinkageLogs || [];
 
   const totalWorkingCapital =
     Math.round((totalLiquidCash + inventoryValue + uncollectedCredits) * 100) / 100;
 
-  // Group sales & operating expenses by date
+  // Group sales, operating expenses, and spoilage write-offs by date
   const dayMap = new Map<
     string,
     { salesRevenue: number; grossProfit: number; operatingExpenses: number }
@@ -164,6 +171,17 @@ export function calculateWorkingCapitalBreakdown(input: {
     };
     entry.operatingExpenses += Number.isFinite(tx.amount) ? tx.amount : 0;
     dayMap.set(tx.date, entry);
+  }
+
+  for (const log of shrinkageLogs) {
+    if (log.reason !== 'SPOILAGE_LOSS') continue;
+    const entry = dayMap.get(log.date) || {
+      salesRevenue: 0,
+      grossProfit: 0,
+      operatingExpenses: 0,
+    };
+    entry.operatingExpenses += Number.isFinite(log.estimatedCostLoss) ? log.estimatedCostLoss : 0;
+    dayMap.set(log.date, entry);
   }
 
   const previousDaysBreakdown: PriorDayProfitEntry[] = [];
@@ -198,7 +216,8 @@ export function calculateWorkingCapitalBreakdown(input: {
   const retainedSummary = calculateRetainedProfitSummary(
     input.buyerSales,
     input.cashTransactions,
-    input.profitPayouts
+    input.profitPayouts,
+    shrinkageLogs
   );
 
   // Use retainedSummary.totalEarnedNetProfit so future-dated entries (if any) stay consistent,
@@ -336,6 +355,7 @@ export interface PayoutState {
   profitPayouts: ProfitPayout[];
   cashTransactions: CashTransaction[];
   buyerSales: Pick<BuyerSale, 'grossProfit'>[];
+  shrinkageLogs?: Pick<ShrinkageLog, 'reason' | 'estimatedCostLoss'>[];
 }
 
 export interface PayoutMutationResult {
@@ -392,7 +412,8 @@ export function applyCreatePayout(
   const summary = calculateRetainedProfitSummary(
     state.buyerSales,
     state.cashTransactions,
-    state.profitPayouts
+    state.profitPayouts,
+    state.shrinkageLogs || []
   );
 
   const error = validatePayoutRules(
@@ -479,7 +500,8 @@ export function applyUpdatePayout(
   const restoredSummary = calculateRetainedProfitSummary(
     state.buyerSales,
     txsWithoutOld,
-    payoutsWithoutOld
+    payoutsWithoutOld,
+    state.shrinkageLogs || []
   );
   const newAmount = Math.round(input.amount);
   const error = validatePayoutRules(

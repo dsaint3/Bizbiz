@@ -18,6 +18,7 @@ import {
   Info,
   ChevronDown,
 } from 'lucide-react';
+import { PriceHistoryView } from './PriceHistoryView';
 
 export const QuickGraphs: React.FC = () => {
   const {
@@ -44,6 +45,7 @@ export const QuickGraphs: React.FC = () => {
     );
   }, [dailyProfitsHistory, todayDate]);
 
+  const [activeSubTab, setActiveSubTab] = useState<'BUSINESS' | 'PRICES'>('BUSINESS');
   const [timeRange, setTimeRange] = useState<DateRangePreset>('ALL_TIME');
   const [customStartDate, setCustomStartDate] = useState<string>(() => earliestHistoryDate);
   const [customEndDate, setCustomEndDate] = useState<string>(() => todayDate);
@@ -133,6 +135,46 @@ export const QuickGraphs: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Segmented Sub-Tab Toggle: Business Graphs | Price History */}
+      <div
+        role="tablist"
+        aria-label="Graphs view mode"
+        className="grid grid-cols-2 gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-xl max-w-md"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'BUSINESS'}
+          data-testid="graphs-subtab-business"
+          onClick={() => setActiveSubTab('BUSINESS')}
+          className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+            activeSubTab === 'BUSINESS'
+              ? 'bg-emerald-500/15 border border-emerald-500/70 text-emerald-300 shadow-sm'
+              : 'border border-transparent text-slate-400 hover:text-white'
+          }`}
+        >
+          Business Graphs
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'PRICES'}
+          data-testid="graphs-subtab-prices"
+          onClick={() => setActiveSubTab('PRICES')}
+          className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+            activeSubTab === 'PRICES'
+              ? 'bg-emerald-500/15 border border-emerald-500/70 text-emerald-300 shadow-sm'
+              : 'border border-transparent text-slate-400 hover:text-white'
+          }`}
+        >
+          Price History
+        </button>
+      </div>
+
+      {activeSubTab === 'PRICES' ? (
+        <PriceHistoryView />
+      ) : (
+        <>
       {/* Top Header & Date Range Selector */}
       <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
         <div>
@@ -652,6 +694,8 @@ export const QuickGraphs: React.FC = () => {
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

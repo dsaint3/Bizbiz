@@ -55,7 +55,7 @@ export function calculateNetWeight(
   if (grossWeightKg <= 0 || bagsCount < 0) return 0;
   const totalTare = bagsCount * Math.max(0, tarePerBagKg);
   const net = grossWeightKg - totalTare;
-  return Math.max(0, Math.round(net * 100) / 100);
+  return Math.max(0, Math.round(net * 1000) / 1000);
 }
 
 /**
@@ -196,8 +196,8 @@ export function formatCurrency(amount: number, includeDecimals: boolean = false)
  * Formats weights in kilograms and standard 50kg bags
  */
 export function formatWeight(kg: number): string {
-  const rounded = Math.round(kg * 10) / 10;
-  return `${rounded.toLocaleString('en-LK')} kg`;
+  const rounded = Math.round(kg * 1000) / 1000;
+  return `${rounded.toLocaleString('en-LK', { maximumFractionDigits: 3 })} kg`;
 }
 
 export interface LotProfitBreakdown {
@@ -236,7 +236,7 @@ export function calculateLotSaleProfit(
   const avgProfitPerKg = totalWeightKg > 0 ? Math.round((grossProfit / totalWeightKg) * 100) / 100 : 0;
 
   return {
-    totalWeightKg: Math.round(totalWeightKg * 100) / 100,
+    totalWeightKg: Math.round(totalWeightKg * 1000) / 1000,
     totalRevenue,
     totalCost,
     weightedCostPerKg,
@@ -301,12 +301,64 @@ export function allocateFifoFromStockLots<T extends SimpleStockLot>(
       lotId: lot.id,
       lotLabel: `${lot.invoiceNo} · ${lot.farmerName}`,
       purchaseRatePerKg: lot.ratePerKg,
-      weightKg: Math.round(takeKg * 100) / 100,
+      weightKg: Math.round(takeKg * 1000) / 1000,
       bagsCount: Math.max(0, estBags),
     });
 
     bagsAllocated += Math.max(0, estBags);
-    remainingToAllocate = Math.round((remainingToAllocate - takeKg) * 100) / 100;
+    remainingToAllocate = Math.round((remainingToAllocate - takeKg) * 1000) / 1000;
+  }
+
+  return allocations;
+}
+
+/**
+ * Allocates requested weight strictly from the specified lot IDs in FIFO order (oldest first).
+ * Used when selling or writing off spoiled stock from a specific price batch tile.
+ */
+export function allocateFromSpecificLotIds<T extends SimpleStockLot>(
+  stockLots: T[],
+  lotIds: string[],
+  requestedWeightKg: number,
+  requestedBagsCount: number = 0
+): SimpleLotAllocation[] {
+  let remainingToAllocate = Math.max(0, requestedWeightKg);
+  if (remainingToAllocate <= 0 || lotIds.length === 0) return [];
+
+  const targetIdSet = new Set(lotIds);
+  const matchingLots = stockLots
+    .filter((l) => targetIdSet.has(l.id) && l.remainingWeightKg > 0)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const allocations: SimpleLotAllocation[] = [];
+  let bagsAllocated = 0;
+
+  for (let i = 0; i < matchingLots.length && remainingToAllocate > 0; i++) {
+    const lot = matchingLots[i];
+    const takeKg = Math.min(lot.remainingWeightKg, remainingToAllocate);
+    const ratio = requestedWeightKg > 0 ? takeKg / requestedWeightKg : 0;
+    const estBags =
+      requestedBagsCount > 0
+        ? Math.min(
+            lot.remainingBags,
+            i === matchingLots.length - 1 || takeKg >= lot.remainingWeightKg - 0.0005
+              ? Math.max(0, requestedBagsCount - bagsAllocated)
+              : Math.round(requestedBagsCount * ratio)
+          )
+        : takeKg >= lot.remainingWeightKg - 0.0005
+        ? lot.remainingBags
+        : 0;
+
+    allocations.push({
+      lotId: lot.id,
+      lotLabel: `${lot.invoiceNo} · ${lot.farmerName}`,
+      purchaseRatePerKg: lot.ratePerKg,
+      weightKg: Math.round(takeKg * 1000) / 1000,
+      bagsCount: Math.max(0, estBags),
+    });
+
+    bagsAllocated += Math.max(0, estBags);
+    remainingToAllocate = Math.round((remainingToAllocate - takeKg) * 1000) / 1000;
   }
 
   return allocations;
@@ -331,7 +383,7 @@ export function deductFromStockLots<T extends SimpleStockLot>(
   return stockLots.map((lot) => {
     const ded = dedMap.get(lot.id);
     if (!ded) return lot;
-    const nextWeight = Math.max(0, Math.round((lot.remainingWeightKg - ded.weightKg) * 100) / 100);
+    const nextWeight = Math.max(0, Math.round((lot.remainingWeightKg - ded.weightKg) * 1000) / 1000);
     const nextBags = nextWeight <= 0 ? 0 : Math.max(0, lot.remainingBags - ded.bagsCount);
     return {
       ...lot,
@@ -349,7 +401,7 @@ export function summarizeVarietyStockFromLots<
   L extends { varietyId: string; remainingWeightKg: number; remainingBags: number; ratePerKg: number }
 >(variety: T, stockLots: L[]): T {
   const lots = stockLots.filter((l) => l.varietyId === variety.id && l.remainingWeightKg > 0);
-  const netKgInStock = Math.round(lots.reduce((acc, l) => acc + l.remainingWeightKg, 0) * 100) / 100;
+  const netKgInStock = Math.round(lots.reduce((acc, l) => acc + l.remainingWeightKg, 0) * 1000) / 1000;
   const bagsInStock = lots.reduce((acc, l) => acc + l.remainingBags, 0);
   const totalValue = lots.reduce((acc, l) => acc + l.remainingWeightKg * l.ratePerKg, 0);
   const avgCostPerKg = netKgInStock > 0 ? Math.round((totalValue / netKgInStock) * 100) / 100 : variety.avgCostPerKg;

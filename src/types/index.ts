@@ -186,8 +186,10 @@ export interface ShrinkageLog {
   varietyId: string;
   varietyName: string;
   lostKg: number;
-  reason: 'DRYING_MOISTURE_LOSS' | 'STORAGE_INSPECTION' | 'HANDLING_DAMAGE';
+  reason: 'DRYING_MOISTURE_LOSS' | 'STORAGE_INSPECTION' | 'HANDLING_DAMAGE' | 'SPOILAGE_LOSS';
   estimatedCostLoss: number;
+  lotIds?: string[];
+  ratePerKg?: number;
   notes?: string;
 }
 
@@ -245,6 +247,18 @@ export interface ManualDailyProfitEntry {
   totalKg: number;
   grossManualProfit: number;
   netManualProfit: number;
+  updatedAt: string;
+}
+
+export interface ManualMarketRateEntry {
+  id: string;
+  date: string; // 'YYYY-MM-DD'
+  itemKey: string; // 'WANNI' | 'MICH' | 'OTHER:<lowercase>'
+  varietyId?: string;
+  itemName: string;
+  buyRatePerKg?: number;
+  sellRatePerKg?: number;
+  notes?: string;
   updatedAt: string;
 }
 

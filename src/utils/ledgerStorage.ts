@@ -10,6 +10,7 @@ import {
   ManualDailyProfitEntry,
   MoneyTransfer,
   ProfitPayout,
+  ManualMarketRateEntry,
 } from '../types';
 
 export const LEGACY_STORAGE_PREFIX = 'chilli_ledger_data_v6';
@@ -39,6 +40,7 @@ export interface PersistedLedgerSnapshot {
   shrinkageLogs: ShrinkageLog[];
   eodHistory: EodReconciliation[];
   buyerContacts: BuyerContact[];
+  manualMarketRates?: ManualMarketRateEntry[];
 }
 
 export interface StorageLike {
@@ -62,6 +64,7 @@ const LEGACY_KEYS = [
   'shrinkage',
   'eod',
   'buyerContacts',
+  'manualMarketRates',
 ] as const;
 
 export function createEmptyLedgerSnapshot(
@@ -87,6 +90,85 @@ export function createEmptyLedgerSnapshot(
     shrinkageLogs: [],
     eodHistory: [],
     buyerContacts: [],
+    manualMarketRates: [],
+  };
+}
+
+function normalizeVarietyEntry(raw: unknown, idx: number): ChiliVariety {
+  const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<ChiliVariety> & Record<string, unknown>;
+  const name =
+    typeof v.name === 'string' && v.name.trim()
+      ? v.name.trim()
+      : typeof v.localName === 'string' && v.localName.trim()
+      ? v.localName.trim()
+      : `Item ${idx + 1}`;
+  return {
+    ...v,
+    id: typeof v.id === 'string' && v.id ? v.id : `var-legacy-${idx}`,
+    name,
+    localName: typeof v.localName === 'string' && v.localName.trim() ? v.localName : name,
+    grade: typeof v.grade === 'string' && v.grade.trim() ? v.grade : 'Grade A (Fresh Green)',
+    bagsInStock: Number.isFinite(Number(v.bagsInStock)) ? Number(v.bagsInStock) : 0,
+    netKgInStock: Number.isFinite(Number(v.netKgInStock)) ? Number(v.netKgInStock) : 0,
+    avgCostPerKg: Number.isFinite(Number(v.avgCostPerKg)) ? Number(v.avgCostPerKg) : 0,
+    benchmarkMarketRate: Number.isFinite(Number(v.benchmarkMarketRate)) ? Number(v.benchmarkMarketRate) : 0,
+  };
+}
+
+function normalizeStockLotEntry(raw: unknown, idx: number): StockLot {
+  const lot = (raw && typeof raw === 'object' ? raw : {}) as Partial<StockLot> & Record<string, unknown>;
+  const resolvedRemainingWeight = Number.isFinite(Number(lot.remainingWeightKg))
+    ? Number(lot.remainingWeightKg)
+    : Number.isFinite(Number(lot.remainingKg))
+    ? Number(lot.remainingKg)
+    : Number.isFinite(Number(lot.netWeightKg))
+    ? Number(lot.netWeightKg)
+    : Number.isFinite(Number(lot.weightKg))
+    ? Number(lot.weightKg)
+    : Number.isFinite(Number(lot.initialWeightKg))
+    ? Number(lot.initialWeightKg)
+    : Number.isFinite(Number(lot.originalKg))
+    ? Number(lot.originalKg)
+    : 0;
+  const resolvedInitialWeight = Number.isFinite(Number(lot.initialWeightKg))
+    ? Number(lot.initialWeightKg)
+    : Number.isFinite(Number(lot.originalKg))
+    ? Number(lot.originalKg)
+    : resolvedRemainingWeight;
+  const resolvedRate = Number.isFinite(Number(lot.ratePerKg))
+    ? Number(lot.ratePerKg)
+    : Number.isFinite(Number(lot.purchaseRatePerKg))
+    ? Number(lot.purchaseRatePerKg)
+    : Number.isFinite(Number(lot.pricePerKg))
+    ? Number(lot.pricePerKg)
+    : 0;
+  const resolvedName =
+    typeof lot.varietyName === 'string' && lot.varietyName.trim()
+      ? lot.varietyName.trim()
+      : typeof lot.itemName === 'string' && lot.itemName.trim()
+      ? lot.itemName.trim()
+      : typeof lot.name === 'string' && lot.name.trim()
+      ? lot.name.trim()
+      : '';
+
+  return {
+    ...lot,
+    id: typeof lot.id === 'string' && lot.id ? lot.id : `lot-legacy-${idx}`,
+    invoiceNo: typeof lot.invoiceNo === 'string' ? lot.invoiceNo : '',
+    date:
+      typeof lot.date === 'string'
+        ? lot.date
+        : typeof lot.purchaseDate === 'string'
+        ? lot.purchaseDate
+        : '',
+    farmerName: typeof lot.farmerName === 'string' ? lot.farmerName : 'Supplier',
+    varietyId: typeof lot.varietyId === 'string' ? lot.varietyId : '',
+    varietyName: resolvedName,
+    ratePerKg: Math.max(0, resolvedRate),
+    initialBags: Number.isFinite(Number(lot.initialBags)) ? Math.max(0, Number(lot.initialBags)) : 0,
+    remainingBags: Number.isFinite(Number(lot.remainingBags)) ? Math.max(0, Number(lot.remainingBags)) : 0,
+    initialWeightKg: Math.max(0, resolvedInitialWeight),
+    remainingWeightKg: Math.max(0, resolvedRemainingWeight),
   };
 }
 
@@ -96,8 +178,8 @@ export function normalizeLedgerSnapshot(
   return {
     version: typeof raw.version === 'number' ? raw.version : LEDGER_SCHEMA_VERSION,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
-    varieties: Array.isArray(raw.varieties) ? raw.varieties : [],
-    stockLots: Array.isArray(raw.stockLots) ? raw.stockLots : [],
+    varieties: Array.isArray(raw.varieties) ? raw.varieties.map(normalizeVarietyEntry) : [],
+    stockLots: Array.isArray(raw.stockLots) ? raw.stockLots.map(normalizeStockLotEntry) : [],
     manualDailyProfits:
       raw.manualDailyProfits && typeof raw.manualDailyProfits === 'object'
         ? raw.manualDailyProfits
@@ -113,6 +195,7 @@ export function normalizeLedgerSnapshot(
     shrinkageLogs: Array.isArray(raw.shrinkageLogs) ? raw.shrinkageLogs : [],
     eodHistory: Array.isArray(raw.eodHistory) ? raw.eodHistory : [],
     buyerContacts: Array.isArray(raw.buyerContacts) ? raw.buyerContacts : [],
+    manualMarketRates: Array.isArray(raw.manualMarketRates) ? raw.manualMarketRates : [],
   };
 }
 
@@ -134,7 +217,8 @@ export function isValidLedgerSnapshot(data: unknown): data is PersistedLedgerSna
     candidate.manualDailyProfits !== null &&
     (candidate.walletBalance === undefined || typeof candidate.walletBalance === 'number') &&
     (candidate.moneyTransfers === undefined || Array.isArray(candidate.moneyTransfers)) &&
-    (candidate.profitPayouts === undefined || Array.isArray(candidate.profitPayouts))
+    (candidate.profitPayouts === undefined || Array.isArray(candidate.profitPayouts)) &&
+    (candidate.manualMarketRates === undefined || Array.isArray(candidate.manualMarketRates))
   );
 }
 
@@ -256,6 +340,7 @@ export function readSnapshotFromLocalStorage(
       shrinkageLogs: readKey('shrinkage', fallbackDefaults.shrinkageLogs),
       eodHistory: readKey('eod', fallbackDefaults.eodHistory),
       buyerContacts: readKey('buyerContacts', fallbackDefaults.buyerContacts),
+      manualMarketRates: readKey('manualMarketRates', fallbackDefaults.manualMarketRates ?? []),
     };
 
     return isValidLedgerSnapshot(assembled) ? normalizeLedgerSnapshot(assembled) : null;
@@ -287,6 +372,10 @@ export function writeSnapshotToLocalStorage(
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_shrinkage`, JSON.stringify(snapshot.shrinkageLogs));
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_eod`, JSON.stringify(snapshot.eodHistory));
     storage.setItem(`${LEGACY_STORAGE_PREFIX}_buyerContacts`, JSON.stringify(snapshot.buyerContacts));
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_manualMarketRates`,
+      JSON.stringify(snapshot.manualMarketRates ?? [])
+    );
     return true;
   } catch (err) {
     console.warn('localStorage quota/sync warning (IndexedDB remains active):', err);

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency } from '../utils/tradingMath';
 import { CashTransaction, MoneyLocation } from '../types';
-import { MONEY_LOCATION_LABELS } from '../utils/treasuryMath';
+import { EXPENSE_CATEGORIES, MONEY_LOCATION_LABELS } from '../utils/treasuryMath';
 import { MoneyLocationModal } from './MoneyLocationModal';
 import { DailyExpenseModal } from './DailyExpenseModal';
 import {
@@ -31,9 +31,11 @@ export const CashRegisterView: React.FC = () => {
     totalLiquidCash,
     cashTransactions,
     moneyTransfers,
+    recordCashExpense,
     deleteCashExpense,
     recordCapitalInjection,
     saveEodReconciliation,
+    todayDate,
   } = useChili();
 
   const [activeTab, setActiveTab] = useState<'ALL' | 'CASH_DRAWER' | 'BANK' | 'WALLET'>('ALL');
@@ -68,6 +70,14 @@ export const CashRegisterView: React.FC = () => {
   const [coins, setCoins] = useState<number | ''>('');
   const [eodNotes, setEodNotes] = useState('');
   const [eodResult, setEodResult] = useState<any | null>(null);
+
+  // Inline Quick Expense inside EOD Cash Count (preserves all denomination counts)
+  const [isEodInlineExpenseOpen, setIsEodInlineExpenseOpen] = useState(false);
+  const [eodExpCategory, setEodExpCategory] = useState<string>(EXPENSE_CATEGORIES[0]?.id || 'Food & Tea');
+  const [eodExpAmount, setEodExpAmount] = useState<string>('');
+  const [eodExpNote, setEodExpNote] = useState<string>('');
+  const [eodExpError, setEodExpError] = useState<string | null>(null);
+  const [eodExpFeedback, setEodExpFeedback] = useState<string | null>(null);
 
   const openLocationModal = (loc: MoneyLocation, mode: 'SEND' | 'FILL' = 'SEND') => {
     setOpenedLocationMode(mode);
@@ -170,6 +180,34 @@ export const CashRegisterView: React.FC = () => {
     setEodResult(res);
   };
 
+  const handleEodInlineExpenseSave = () => {
+    setEodExpError(null);
+    setEodExpFeedback(null);
+    const amt = Math.round(parseFloat(eodExpAmount) || 0);
+    if (amt <= 0) {
+      setEodExpError('Please enter an expense amount greater than zero.');
+      return;
+    }
+
+    const res = recordCashExpense(
+      eodExpCategory,
+      amt,
+      eodExpNote.trim() || `${eodExpCategory} (EOD Drawer Adjustment)`,
+      'CASH_DRAWER',
+      todayDate
+    );
+
+    if (!res.success) {
+      setEodExpError(res.message);
+      return;
+    }
+
+    setEodExpAmount('');
+    setEodExpNote('');
+    setIsEodInlineExpenseOpen(false);
+    setEodExpFeedback(`Logged ${formatCurrency(amt)} (${eodExpCategory}) from Drawer — variance updated.`);
+  };
+
   // Live EOD physical sum
   const currentPhysicalSum =
     (typeof d5000 === 'number' ? d5000 * 5000 : 0) +
@@ -218,6 +256,8 @@ export const CashRegisterView: React.FC = () => {
             onClick={() => {
               setIsEodOpen(true);
               setEodResult(null);
+              setEodExpError(null);
+              setEodExpFeedback(null);
             }}
             className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow"
           >
@@ -819,11 +859,157 @@ export const CashRegisterView: React.FC = () => {
               </div>
             ) : (
               <form onSubmit={handleEodSubmit} className="mt-4 space-y-4">
-                <div className="bg-slate-950 p-3 rounded-lg border border-slate-800 flex justify-between items-center text-xs">
-                  <span className="text-slate-400">Current Theoretical Drawer Cash:</span>
-                  <span className="text-base font-bold text-emerald-400 font-mono">
-                    {formatCurrency(drawerCash)}
-                  </span>
+                <div className="bg-slate-950 p-3 rounded-lg border border-slate-800 space-y-2.5">
+                  <div className="flex justify-between items-center text-xs gap-2">
+                    <span className="text-slate-400">Current Theoretical Drawer Cash:</span>
+                    <span
+                      data-testid="eod-theoretical-drawer"
+                      className="text-base font-bold text-emerald-400 font-mono tabular-nums"
+                    >
+                      {formatCurrency(drawerCash)}
+                    </span>
+                  </div>
+
+                  {/* Compact Inline + Add Expense Toggle & Drawer */}
+                  <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-400">
+                      Short because of a forgotten cash expense?
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="eod-inline-expense-toggle"
+                      onClick={() => {
+                        setIsEodInlineExpenseOpen((prev) => !prev);
+                        setEodExpError(null);
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border border-rose-500/40 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                      <PlusCircle className="w-3 h-3" />
+                      <span>{isEodInlineExpenseOpen ? 'Hide Expense' : 'Add Expense'}</span>
+                    </button>
+                  </div>
+
+                  {eodExpFeedback && (
+                    <div
+                      role="status"
+                      data-testid="eod-inline-expense-feedback"
+                      className="px-2.5 py-1.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-200 text-[11px] flex items-center justify-between gap-2"
+                    >
+                      <span>{eodExpFeedback}</span>
+                      <button
+                        type="button"
+                        onClick={() => setEodExpFeedback(null)}
+                        aria-label="Dismiss inline expense confirmation"
+                        className="text-emerald-300 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {isEodInlineExpenseOpen && (
+                    <div
+                      data-testid="eod-inline-expense-drawer"
+                      className="p-3 rounded-lg bg-slate-900 border border-rose-500/35 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-rose-300">
+                        <span>Log Forgotten Drawer Expense (Keeps Your Counts)</span>
+                        <span className="text-slate-400 font-mono">Date: {todayDate}</span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label htmlFor="eod-exp-category" className="block text-[10px] text-slate-400 mb-1">
+                            Category
+                          </label>
+                          <select
+                            id="eod-exp-category"
+                            value={eodExpCategory}
+                            onChange={(e) => setEodExpCategory(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white focus:outline-none focus:border-rose-400"
+                          >
+                            {EXPENSE_CATEGORIES.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label htmlFor="eod-exp-amount" className="block text-[10px] text-slate-400 mb-1">
+                            Amount (Rs.) *
+                          </label>
+                          <input
+                            id="eod-exp-amount"
+                            type="number"
+                            min="1"
+                            step="1"
+                            placeholder="e.g. 1500"
+                            value={eodExpAmount}
+                            onChange={(e) => {
+                              setEodExpAmount(e.target.value);
+                              setEodExpError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleEodInlineExpenseSave();
+                              }
+                            }}
+                            className="w-full px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white font-mono focus:outline-none focus:border-rose-400"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="eod-exp-note" className="block text-[10px] text-slate-400 mb-1">
+                          Short Note (Optional)
+                        </label>
+                        <input
+                          id="eod-exp-note"
+                          type="text"
+                          placeholder="e.g. Worker tea / transport"
+                          value={eodExpNote}
+                          onChange={(e) => setEodExpNote(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleEodInlineExpenseSave();
+                            }
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white focus:outline-none focus:border-rose-400"
+                        />
+                      </div>
+
+                      {eodExpError && (
+                        <div className="p-2 rounded bg-rose-950/70 border border-rose-800 text-[11px] text-rose-200">
+                          {eodExpError}
+                        </div>
+                      )}
+
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsEodInlineExpenseOpen(false);
+                            setEodExpError(null);
+                          }}
+                          className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="eod-inline-expense-submit"
+                          onClick={handleEodInlineExpenseSave}
+                          className="px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          Save Drawer Expense
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Currency note counts */}
@@ -917,11 +1103,19 @@ export const CashRegisterView: React.FC = () => {
                 <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-2">
                   <div className="flex justify-between items-center text-xs">
                     <span className="text-slate-400">Total Physical Cash Counted:</span>
-                    <span className="text-lg font-bold text-white font-mono">{formatCurrency(currentPhysicalSum)}</span>
+                    <span
+                      data-testid="eod-physical-sum"
+                      className="text-lg font-bold text-white font-mono tabular-nums"
+                    >
+                      {formatCurrency(currentPhysicalSum)}
+                    </span>
                   </div>
                   <div className="flex justify-between items-center text-xs">
                     <span className="text-slate-400">Difference (Variance):</span>
-                    <span className={`text-base font-bold font-mono ${currentDiff === 0 ? 'text-emerald-400' : currentDiff < 0 ? 'text-rose-400' : 'text-amber-400'}`}>
+                    <span
+                      data-testid="eod-variance"
+                      className={`text-base font-bold font-mono tabular-nums ${currentDiff === 0 ? 'text-emerald-400' : currentDiff < 0 ? 'text-rose-400' : 'text-amber-400'}`}
+                    >
                       {currentDiff === 0 ? 'Balanced (Rs. 0)' : currentDiff < 0 ? `Short by ${formatCurrency(Math.abs(currentDiff))}` : `Surplus of ${formatCurrency(currentDiff)}`}
                     </span>
                   </div>

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { BuyerSale, FarmerPurchase } from '../types';
 import { formatCurrency, formatWeight, getSalePaymentTotals } from '../utils/tradingMath';
+import { classifyStockItemKind } from '../utils/stockDisplay';
 import { EditEntryModal, EditableLedgerEntry } from './EditEntryModal';
 import {
   ClipboardList,
@@ -79,7 +80,10 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
         date: p.date,
         invoiceNo: p.invoiceNo,
         partyName: p.farmerName,
-        varietySummary: `${p.varietyName} Green Chilli`,
+        varietySummary:
+          classifyStockItemKind(p.varietyId, p.varietyName) === 'OTHER'
+            ? p.varietyName
+            : `${p.varietyName} Green Chilli`,
         varietyIds: [p.varietyId],
         description:
           p.notes ||
