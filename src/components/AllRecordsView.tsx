@@ -235,18 +235,13 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
-            <ClipboardList className="w-6 h-6 text-emerald-400" />
-            <span>All Purchase &amp; Sales Records</span>
-          </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Browse every purchase and sale entry on this device. Edit any record to recalculate stock, profit, and balances.
-          </p>
-        </div>
+        <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
+          <ClipboardList className="w-6 h-6 text-emerald-400" />
+          <span>All Purchase &amp; Sales Records</span>
+        </h1>
       </div>
 
       {/* Feedback Banner */}
@@ -271,8 +266,8 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
       )}
 
       {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <span className="text-xs text-slate-400">Total Ledger Entries</span>
           <div className="text-2xl font-bold text-white font-mono mt-1 tabular-nums">
             {allRecords.length} Records
@@ -282,23 +277,23 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
           </span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <span className="text-xs text-slate-400">Total Purchases Recorded</span>
           <div className="text-2xl font-bold text-rose-400 font-mono mt-1 tabular-nums">
             {formatCurrency(totalPurchaseAmount)}
           </div>
           <span className="text-[11px] text-slate-500 mt-1 block">
-            Across {farmerPurchases.length} farmer scale vouchers
+            {farmerPurchases.length} vouchers
           </span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <span className="text-xs text-slate-400">Total Sales Recorded</span>
           <div className="text-2xl font-bold text-emerald-400 font-mono mt-1 tabular-nums">
             {formatCurrency(totalSalesAmount)}
           </div>
           <span className="text-[11px] text-slate-500 mt-1 block">
-            Across {buyerSales.length} buyer wholesale invoices
+            {buyerSales.length} invoices
           </span>
         </div>
       </div>

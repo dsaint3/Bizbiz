@@ -141,9 +141,6 @@ export const ManualProfitCalculatorWindow: React.FC<ManualProfitCalculatorWindow
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-400">
-              Manually enter your profit per kg (Rs./kg) for {isToday ? 'today' : date} to calculate total daily profits.
-            </p>
           </div>
         </div>
 

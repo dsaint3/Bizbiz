@@ -31,7 +31,6 @@ const LOCATION_STYLES: Record<
     accentText: string;
     accentBg: string;
     border: string;
-    subtitle: string;
     Icon: React.ComponentType<{ className?: string }>;
   }
 > = {
@@ -39,21 +38,18 @@ const LOCATION_STYLES: Record<
     accentText: 'text-emerald-400',
     accentBg: 'bg-emerald-500/15',
     border: 'border-emerald-500/30',
-    subtitle: 'Physical currency drawer in store',
     Icon: Banknote,
   },
   BANK: {
     accentText: 'text-blue-400',
     accentBg: 'bg-blue-500/15',
     border: 'border-blue-500/30',
-    subtitle: 'Bank account & online transfers',
     Icon: Landmark,
   },
   WALLET: {
     accentText: 'text-violet-400',
     accentBg: 'bg-violet-500/15',
     border: 'border-violet-500/30',
-    subtitle: 'Cash-in-hand / personal business wallet',
     Icon: Wallet,
   },
 };
@@ -142,19 +138,16 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
       aria-modal="true"
       aria-labelledby="money-location-modal-title"
     >
-      <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-5 sm:p-6 text-slate-100 shadow-2xl my-6 space-y-5">
+      <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-4 sm:p-5 text-slate-100 shadow-2xl my-4 space-y-3.5">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
-          <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-lg ${locationMeta.accentBg} ${locationMeta.border} border flex items-center justify-center shrink-0`}>
-              <LocationIcon className={`w-5 h-5 ${locationMeta.accentText}`} />
+        <div className="flex items-center justify-between gap-3 pb-2.5 border-b border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className={`w-9 h-9 rounded-lg ${locationMeta.accentBg} ${locationMeta.border} border flex items-center justify-center shrink-0`}>
+              <LocationIcon className={`w-4 h-4 ${locationMeta.accentText}`} />
             </div>
-            <div>
-              <h3 id="money-location-modal-title" className="font-bold text-white text-base sm:text-lg">
-                {MONEY_LOCATION_LABELS[location]}
-              </h3>
-              <p className="text-xs text-slate-400">{locationMeta.subtitle}</p>
-            </div>
+            <h3 id="money-location-modal-title" className="font-bold text-white text-base sm:text-lg">
+              {MONEY_LOCATION_LABELS[location]}
+            </h3>
           </div>
           <button
             type="button"
@@ -167,7 +160,7 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
         </div>
 
         {/* Live Balance Card */}
-        <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex items-center justify-between gap-4">
+        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-4">
           <div>
             <span className="text-xs text-slate-400 block">Current Balance</span>
             <span
@@ -212,7 +205,7 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
         </div>
 
         {/* Send / Fill Transfer Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3">
           <div className="bg-slate-800/40 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-300 flex items-center justify-between gap-2">
             <span className="font-semibold text-white">
               {MONEY_LOCATION_LABELS[sourceLocation]}
@@ -229,8 +222,8 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
               className="block text-xs font-medium text-slate-300 mb-1"
             >
               {mode === 'SEND'
-                ? `Destination (Send from ${MONEY_LOCATION_LABELS[location]} to)`
-                : `Source (Fill ${MONEY_LOCATION_LABELS[location]} from)`}
+                ? `Destination (From ${MONEY_LOCATION_LABELS[location]})`
+                : `Source (Fill ${MONEY_LOCATION_LABELS[location]})`}
             </label>
             <select
               id="location-counterparty-select"
@@ -239,7 +232,7 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
                 setCounterparty(e.target.value as MoneyLocation);
                 setFeedback(null);
               }}
-              className="w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+              className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
             >
               {otherLocations.map((loc) => (
                 <option key={loc} value={loc}>
@@ -247,11 +240,6 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-slate-400 mt-1">
-              {mode === 'SEND'
-                ? `Available in ${MONEY_LOCATION_LABELS[location]}: ${formatCurrency(currentBalance)}`
-                : `Available in ${MONEY_LOCATION_LABELS[safeCounterparty]}: ${formatCurrency(counterpartyBalance)}`}
-            </p>
           </div>
 
           <div>

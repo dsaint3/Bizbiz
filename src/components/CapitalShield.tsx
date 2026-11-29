@@ -60,10 +60,10 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
   const priorProfitPositive = workingCapitalBreakdown.previousDaysNetProfit >= 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Capital Shield Hero Card */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 sm:p-6 shadow-xl relative overflow-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 shadow-xl relative overflow-hidden">
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
               <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
@@ -132,10 +132,6 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                 </span>
               )}
             </div>
-
-            <p className="mt-2 text-xs sm:text-sm text-slate-400 max-w-2xl leading-relaxed">
-              Every single rupee tracked across your cash register, physical warehouse stock (Wanni & MICH), and outstanding buyer credits. Click the amount above to inspect the full breakdown.
-            </p>
           </div>
         </div>
 
@@ -144,19 +140,14 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
           <div
             id="working-capital-breakdown"
             data-testid="working-capital-breakdown"
-            className="mt-5 p-4 sm:p-5 bg-slate-950/90 border border-slate-700/80 rounded-xl space-y-4"
+            className="mt-4 p-3.5 sm:p-4 bg-slate-950/90 border border-slate-700/80 rounded-xl space-y-3"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-800">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2.5 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
-                <div>
-                  <h2 className="text-sm font-bold text-white">
-                    What Makes Up {formatCurrency(workingCapitalBreakdown.totalWorkingCapital)}
-                  </h2>
-                  <p className="text-[11px] text-slate-400">
-                    Reconciled by where assets sit today and by base capital vs. retained daily profits
-                  </p>
-                </div>
+                <h2 className="text-sm font-bold text-white">
+                  What Makes Up {formatCurrency(workingCapitalBreakdown.totalWorkingCapital)}
+                </h2>
               </div>
               <button
                 type="button"
@@ -287,13 +278,8 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
 
                   {/* Base Working Capital */}
                   <div className="p-3 rounded-lg bg-slate-800/50 border border-slate-700/50 flex items-center justify-between">
-                    <div>
-                      <div className="text-xs font-bold text-slate-200">
-                        Base Working Capital
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        Starting &amp; injected capital excluding retained profit
-                      </div>
+                    <div className="text-xs font-bold text-slate-200">
+                      Base Working Capital
                     </div>
                     <span className="font-mono font-bold text-sm text-white tabular-nums">
                       {formatCurrency(workingCapitalBreakdown.baseWorkingCapital)}
@@ -412,11 +398,11 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
 
         {/* Farmer Payables Alert if any pending debts */}
         {totalFarmerPayables > 0 && (
-          <div className="mt-4 p-3 bg-amber-950/40 border border-amber-800/60 rounded-lg flex items-center justify-between text-xs text-amber-200">
+          <div className="mt-3 p-2.5 bg-amber-950/40 border border-amber-800/60 rounded-lg flex items-center justify-between text-xs text-amber-200">
             <div className="flex items-center gap-2">
               <Scale className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
-                <strong>Farmer Payables Owed: {formatCurrency(totalFarmerPayables)}</strong> — Deferred pay-later amounts owed to farmers.
+                <strong>Farmer Payables Owed: {formatCurrency(totalFarmerPayables)}</strong>
               </span>
             </div>
             <button
@@ -429,8 +415,8 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
         )}
 
         {/* 3-Pillar Visual Ratio Bar */}
-        <div className="mt-6 pt-5 border-t border-slate-800/80">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+        <div className="mt-4 pt-4 border-t border-slate-800/80">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs text-slate-400 mb-2">
             <span>Capital Distribution Ratio</span>
             <span className="font-mono tabular-nums">
               Cash: {cashShare.toFixed(1)}% · Stock: {stockShare.toFixed(1)}% · Credits: {creditShare.toFixed(1)}%
@@ -456,16 +442,16 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
         </div>
 
         {/* The 3 Core Pillars */}
-        <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
           {/* Pillar 1: Cash in Drawer & Bank */}
           <div
             onClick={onNavigateToRegister}
-            className="bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 rounded-lg p-4 cursor-pointer transition-colors group"
+            className="bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 rounded-lg p-3.5 cursor-pointer transition-colors group"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
                 <Wallet className="w-4 h-4" />
-                <span>Pillar 1: Cash Liquid</span>
+                <span>Cash</span>
               </div>
               <span className="text-xs text-slate-400 group-hover:text-white transition-colors">View Drawer →</span>
             </div>
@@ -482,12 +468,12 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
           {/* Pillar 2: Chilli Stock Valuation */}
           <div
             onClick={onNavigateToStock}
-            className="bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 rounded-lg p-4 cursor-pointer transition-colors group"
+            className="bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 rounded-lg p-3.5 cursor-pointer transition-colors group"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
                 <Warehouse className="w-4 h-4" />
-                <span>Pillar 2: Chilli Stock</span>
+                <span>Stock</span>
               </div>
               <span className="text-xs text-slate-400 group-hover:text-white transition-colors">View Stock →</span>
             </div>
@@ -503,12 +489,12 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
           {/* Pillar 3: Buyer Credit Receivables */}
           <div
             onClick={onNavigateToCredits}
-            className="bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 rounded-lg p-4 cursor-pointer transition-colors group"
+            className="bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 rounded-lg p-3.5 cursor-pointer transition-colors group"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold text-blue-400">
                 <Users className="w-4 h-4" />
-                <span>Pillar 3: Buyer Credits</span>
+                <span>Buyer Credits</span>
               </div>
               <span className="text-xs text-slate-400 group-hover:text-white transition-colors">View Credits →</span>
             </div>
@@ -527,19 +513,14 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
 
       {/* Capital Melting Watch Alert Banner */}
       {capitalMeltRisk > 0 && (
-        <div className="bg-rose-950/40 border border-rose-800/70 rounded-xl p-4 text-rose-200 flex items-start sm:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3">
+        <div className="bg-rose-950/40 border border-rose-800/70 rounded-xl p-3.5 text-rose-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
             <div className="p-2 bg-rose-900/60 rounded-lg shrink-0 text-rose-400">
               <ShieldAlert className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-sm font-bold text-white">
-                Capital Melting Warning: {formatCurrency(capitalMeltRisk)} Delayed in Buyer Credits
-              </h2>
-              <p className="text-xs text-rose-300 mt-0.5">
-                Chilli sales credit older than 3 days freezes working capital and delays buying fresh farmer harvests.
-              </p>
-            </div>
+            <h2 className="text-sm font-bold text-white">
+              Capital Melting Warning: {formatCurrency(capitalMeltRisk)} Delayed in Buyer Credits
+            </h2>
           </div>
           <button
             onClick={onNavigateToCredits}
@@ -551,8 +532,8 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
       )}
 
       {/* Today's Trading & Daily Profit Summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Today's Farmer Payouts</span>
             <ArrowDownRight className="w-4 h-4 text-rose-400" />
@@ -560,10 +541,9 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
           <div className="text-xl font-bold text-white font-mono tabular-nums">
             {formatCurrency(todayStats.farmerPayouts)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">Cash paid on the spot</div>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Today's Sales Revenue</span>
             <ArrowUpRight className="w-4 h-4 text-emerald-400" />
@@ -571,12 +551,11 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
           <div className="text-xl font-bold text-white font-mono tabular-nums">
             {formatCurrency(todayStats.salesGross)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">Total billing value</div>
         </div>
 
         <div
           onClick={onNavigateToProfits}
-          className="bg-slate-900 hover:bg-slate-850 border border-slate-800 rounded-xl p-4 cursor-pointer transition-colors group"
+          className="bg-slate-900 hover:bg-slate-850 border border-slate-800 rounded-xl p-3.5 cursor-pointer transition-colors group"
         >
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Today&apos;s Net Profit</span>
@@ -607,7 +586,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
           </div>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Today's Cash Collected</span>
             <Clock className="w-4 h-4 text-blue-400" />
@@ -615,17 +594,13 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
           <div className="text-xl font-bold text-blue-400 font-mono tabular-nums">
             {formatCurrency(todayStats.cashCollected)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">Collected from buyers</div>
         </div>
       </div>
 
       {/* Stock Warehouse Overview (Wanni and MICH) */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-base font-bold text-white">Current Chilli Warehouse Stock</h2>
-            <p className="text-xs text-slate-400">Available bags, weights, and purchase cost basis for Wanni & MICH</p>
-          </div>
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-base font-bold text-white">Current Chilli Warehouse Stock</h2>
           <button
             onClick={onNavigateToStock}
             className="text-xs text-red-400 hover:text-red-300 font-medium cursor-pointer"
@@ -634,7 +609,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {varieties
             .filter((v) => classifyStockItemKind(v.id, v.name) !== 'OTHER')
             .map((v) => {

@@ -160,17 +160,12 @@ export const PayoutView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <HandCoins className="w-6 h-6 text-amber-400" />
-            <h1 className="text-2xl font-bold text-white tracking-tight">Owner Profit Payouts</h1>
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Withdraw earned business profits for personal use. Working capital and operating expenses remain protected.
-          </p>
+        <div className="flex items-center gap-2">
+          <HandCoins className="w-6 h-6 text-amber-400" />
+          <h1 className="text-2xl font-bold text-white tracking-tight">Owner Profit Payouts</h1>
         </div>
 
         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-300 shrink-0">
@@ -180,8 +175,8 @@ export const PayoutView: React.FC = () => {
       </div>
 
       {/* Profit & Cash Guard Summary KPIs */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-slate-900 border border-emerald-500/30 rounded-xl p-4 shadow">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="bg-slate-900 border border-emerald-500/30 rounded-xl p-3.5 shadow">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span>Available Retained Profit</span>
             <TrendingUp className="w-4 h-4 text-emerald-400" />
@@ -194,14 +189,11 @@ export const PayoutView: React.FC = () => {
           >
             {formatCurrency(eligibleProfit)}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            Maximum eligible for withdrawal right now
-          </p>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 shadow">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Total Paid Out</span>
+            <span>Total Paid Out ({profitPayouts.length})</span>
             <HandCoins className="w-4 h-4 text-amber-400" />
           </div>
           <div
@@ -210,12 +202,9 @@ export const PayoutView: React.FC = () => {
           >
             {formatCurrency(totalPaidOut)}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            Across {profitPayouts.length} payout{profitPayouts.length === 1 ? '' : 's'} taken home
-          </p>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 shadow">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span>Total Earned Net Profit</span>
             <ShieldCheck className="w-4 h-4 text-blue-400" />
@@ -226,45 +215,37 @@ export const PayoutView: React.FC = () => {
           >
             {formatCurrency(totalEarnedNetProfit)}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            Historical trading profit (unaffected by payouts)
-          </p>
         </div>
       </div>
 
       {/* Location Cash Balances Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         {ALL_MONEY_LOCATIONS.map((loc) => (
           <div
             key={loc}
-            className="bg-slate-900/70 border border-slate-800 rounded-lg px-4 py-3 flex items-center justify-between"
+            className="bg-slate-900/70 border border-slate-800 rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2"
           >
-            <div>
-              <span className="text-[11px] text-slate-400 block">
-                {MONEY_LOCATION_LABELS[loc]} Cash Available
-              </span>
-              <span
-                data-testid={`payout-cash-${loc}`}
-                className="text-base font-bold font-mono text-white tabular-nums"
-              >
-                {formatCurrency(balances[loc])}
-              </span>
-            </div>
             {renderLocationBadge(loc)}
+            <span
+              data-testid={`payout-cash-${loc}`}
+              className="text-sm font-bold font-mono text-white tabular-nums"
+            >
+              {formatCurrency(balances[loc])}
+            </span>
           </div>
         ))}
       </div>
 
       {/* Main Content Split: Record Payout Form + Payout History */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Record New Payout Form */}
-        <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-5 shadow">
-          <h2 className="text-base font-bold text-white flex items-center gap-2 pb-3 border-b border-slate-800">
+        <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-4 shadow">
+          <h2 className="text-base font-bold text-white flex items-center gap-2 pb-2.5 border-b border-slate-800">
             <HandCoins className="w-4 h-4 text-amber-400" />
             <span>Record New Payout</span>
           </h2>
 
-          <form onSubmit={handleCreateSubmit} className="mt-4 space-y-4">
+          <form onSubmit={handleCreateSubmit} className="mt-3 space-y-3">
             <div>
               <label
                 htmlFor="payout-location-select"
@@ -279,7 +260,7 @@ export const PayoutView: React.FC = () => {
                   setLocation(e.target.value as MoneyLocation);
                   setFeedback(null);
                 }}
-                className="w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-amber-400 cursor-pointer"
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-amber-400 cursor-pointer"
               >
                 {ALL_MONEY_LOCATIONS.map((loc) => (
                   <option key={loc} value={loc}>
@@ -287,9 +268,6 @@ export const PayoutView: React.FC = () => {
                   </option>
                 ))}
               </select>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Selected location cash: <strong className="font-mono text-slate-200">{formatCurrency(balances[location])}</strong> · Eligible profit: <strong className="font-mono text-emerald-400">{formatCurrency(eligibleProfit)}</strong>
-              </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -383,21 +361,16 @@ export const PayoutView: React.FC = () => {
 
         {/* Complete Payout History */}
         <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow">
-          <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-white">Payout History</h2>
-              <p className="text-xs text-slate-400">
-                Complete log of profit withdrawals with instant edit and delete reversal
-              </p>
-            </div>
+          <div className="p-3.5 border-b border-slate-800 flex items-center justify-between">
+            <h2 className="text-base font-bold text-white">Payout History</h2>
             <span className="text-xs font-mono px-2.5 py-1 rounded bg-slate-800 text-amber-300 font-semibold whitespace-nowrap shrink-0">
               Total: {formatCurrency(totalPaidOut)}
             </span>
           </div>
 
           {profitPayouts.length === 0 ? (
-            <div className="p-8 text-center text-slate-500 text-sm">
-              No profit payouts recorded yet. Use the form on the left to record your first owner profit withdrawal.
+            <div className="p-6 text-center text-slate-500 text-sm">
+              No profit payouts recorded yet.
             </div>
           ) : (
             <>
@@ -511,8 +484,8 @@ export const PayoutView: React.FC = () => {
           aria-modal="true"
           aria-labelledby="edit-payout-modal-title"
         >
-          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-6 text-slate-100 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-4 sm:p-5 text-slate-100 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-800">
               <h3 id="edit-payout-modal-title" className="font-bold text-white text-base">
                 Edit Profit Payout
               </h3>
@@ -525,15 +498,7 @@ export const PayoutView: React.FC = () => {
               </button>
             </div>
 
-            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-slate-300">
-              Saving reverses the original{' '}
-              <strong className="text-amber-300 font-mono">
-                {formatCurrency(editingPayout.amount)}
-              </strong>{' '}
-              from <strong>{MONEY_LOCATION_LABELS[editingPayout.location]}</strong> back to cash and retained profit before applying the updated payout.
-            </div>
-
-            <form onSubmit={handleEditSubmit} className="space-y-4">
+            <form onSubmit={handleEditSubmit} className="space-y-3">
               <div>
                 <label
                   htmlFor="edit-payout-location"
@@ -658,8 +623,8 @@ export const PayoutView: React.FC = () => {
           aria-modal="true"
           aria-labelledby="delete-payout-modal-title"
         >
-          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-6 text-slate-100 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-4 sm:p-5 text-slate-100 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-800">
               <h3 id="delete-payout-modal-title" className="font-bold text-white text-base">
                 Delete Profit Payout?
               </h3>
@@ -673,20 +638,13 @@ export const PayoutView: React.FC = () => {
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              Are you sure you want to delete this{' '}
+              Delete{' '}
               <strong className="text-amber-400 font-mono">
                 {formatCurrency(deletingPayout.amount)}
               </strong>{' '}
               payout from{' '}
               <strong>{MONEY_LOCATION_LABELS[deletingPayout.location]}</strong> ({deletingPayout.date})?
             </p>
-
-            <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-lg p-3 text-xs text-emerald-200">
-              Deleting this payout will automatically restore{' '}
-              <strong className="font-mono">{formatCurrency(deletingPayout.amount)}</strong> back to{' '}
-              <strong>{MONEY_LOCATION_LABELS[deletingPayout.location]}</strong> and to{' '}
-              <strong>Available Retained Profit</strong>.
-            </div>
 
             <div className="flex gap-3 pt-1">
               <button

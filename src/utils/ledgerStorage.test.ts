@@ -15,6 +15,7 @@ import {
   LEDGER_SCHEMA_VERSION,
   parseBackupJson,
   buildBackupFilename,
+  buildEodBackupFilename,
 } from './ledgerStorage';
 
 function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
@@ -197,6 +198,7 @@ test('parseBackupJson validates exported JSON backup files and rejects invalid f
   assert.equal(parseBackupJson('{invalid json').success, false);
   assert.equal(parseBackupJson(JSON.stringify({ drawerCash: 100 })).success, false);
   assert.equal(buildBackupFilename('2026-10-28'), 'chilli_ledger_backup_2026-10-28.json');
+  assert.equal(buildEodBackupFilename('2026-11-28'), 'chilli-ledger-backup-2026-11-28.json');
 });
 
 test('createEmptyLedgerSnapshot zeroes all stock and balances while preserving variety definitions', () => {

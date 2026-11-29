@@ -560,3 +560,8 @@ export function buildBackupFilename(dateStr: string = new Date().toISOString().s
   return `chilli_ledger_backup_${dateStr}.json`;
 }
 
+export function buildEodBackupFilename(dateStr: string): string {
+  const cleanDate = (dateStr || new Date().toISOString().split('T')[0]).trim();
+  return `chilli-ledger-backup-${cleanDate}.json`;
+}
+

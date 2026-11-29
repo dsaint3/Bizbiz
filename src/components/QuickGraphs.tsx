@@ -176,16 +176,11 @@ export const QuickGraphs: React.FC = () => {
       ) : (
         <>
       {/* Top Header & Date Range Selector */}
-      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2">
-            <BarChart3 className="w-6 h-6 text-emerald-400" />
-            <span>Quick Trading Graphs &amp; Performance</span>
-          </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Visual analysis of daily trading profits, chilli volume split (Wanni vs MICH), and working capital security.
-          </p>
-        </div>
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2">
+          <BarChart3 className="w-6 h-6 text-emerald-400" />
+          <span>Quick Trading Graphs &amp; Performance</span>
+        </h1>
 
         <div className="flex flex-col items-stretch sm:items-end gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -302,17 +297,12 @@ export const QuickGraphs: React.FC = () => {
       </div>
 
       {/* GRAPH 1: Interactive Daily Profit & Revenue Trajectory */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-xl space-y-4">
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-xl space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-emerald-400" />
-              <span>Daily Profit &amp; Revenue Trajectory</span>
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Green bars represent Net Realized Profit; the cyan outline shows Total Sales Revenue for each day.
-            </p>
-          </div>
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <TrendingUp className="w-5 h-5 text-emerald-400" />
+            <span>Daily Profit &amp; Revenue Trajectory</span>
+          </h2>
 
           <div className="flex items-center gap-3 text-xs">
             <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
@@ -517,9 +507,9 @@ export const QuickGraphs: React.FC = () => {
       </div>
 
       {/* 2-COLUMN LAYOUT: Chilli Varieties Volume & Capital Safety */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Variety Volume Comparison (Wanni vs MICH) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-xl space-y-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-xl space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-white flex items-center gap-2">
               <Layers className="w-5 h-5 text-amber-400" />
@@ -533,10 +523,6 @@ export const QuickGraphs: React.FC = () => {
               <span>Stock CSV</span>
             </button>
           </div>
-
-          <p className="text-xs text-slate-400">
-            Compare trading volume and warehouse inventory between your two primary green chilli varieties.
-          </p>
 
           {/* Volume Bar Comparison */}
           <div className="space-y-4 pt-1">
@@ -581,26 +567,14 @@ export const QuickGraphs: React.FC = () => {
             </div>
           </div>
 
-          {/* Variety Summary Footnote */}
-          <div className="p-3 bg-slate-800/40 rounded-lg border border-slate-800 text-xs text-slate-400 flex items-start gap-2">
-            <Info className="w-4 h-4 shrink-0 mt-0.5 text-blue-400" />
-            <span>
-              Both varieties are tracked separately in inventory to prevent blending and ensure proper profit margin calculations on every single weigh-in.
-            </span>
-          </div>
         </div>
 
         {/* Working Capital Pillars & Credit Risk */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-xl space-y-4">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <ShieldAlert className="w-5 h-5 text-blue-400" />
-              <span>Working Capital Distribution & Credit Aging</span>
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Visual guard against capital melt: monitor where your business money is currently parked.
-            </p>
-          </div>
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-xl space-y-3">
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <ShieldAlert className="w-5 h-5 text-blue-400" />
+            <span>Working Capital Distribution &amp; Credit Aging</span>
+          </h2>
 
           {/* 3-Pillar Visual Bar */}
           <div className="space-y-2">

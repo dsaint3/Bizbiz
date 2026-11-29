@@ -119,18 +119,13 @@ export const BuyersDirectoryView: React.FC<BuyersDirectoryViewProps> = ({
   const totalKgTraded = buyersDirectory.reduce((acc, b) => acc + b.totalKgBought, 0);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
-            <Users className="w-6 h-6 text-emerald-400" />
-            <span>Buyers Directory & Contacts</span>
-          </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Track all {totalBuyersCount} registered chilli buyers, make direct phone calls, and check credit standings.
-          </p>
-        </div>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
+          <Users className="w-6 h-6 text-emerald-400" />
+          <span>Buyers Directory &amp; Contacts</span>
+        </h1>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
@@ -153,37 +148,34 @@ export const BuyersDirectoryView: React.FC<BuyersDirectoryViewProps> = ({
       </div>
 
       {/* Aggregate Stats Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Total Buyers:</span>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <span className="text-xs text-slate-400">Total Buyers</span>
           <div className="text-2xl font-bold text-white font-mono mt-1 tabular-nums">
             {totalBuyersCount} Buyers
           </div>
-          <span className="text-[11px] text-slate-500 mt-0.5 block">Active trade network</span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Buyers with Due Credit:</span>
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <span className="text-xs text-slate-400">Buyers with Due Credit</span>
           <div className="text-2xl font-bold text-amber-400 font-mono mt-1 tabular-nums">
             {buyersWithDebtCount} Buyers
           </div>
           <span className="text-[11px] text-slate-500 mt-0.5 block">Owe {formatCurrency(totalOutstandingCredit)}</span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Total Volume Sold:</span>
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <span className="text-xs text-slate-400">Total Volume Sold</span>
           <div className="text-2xl font-bold text-emerald-400 font-mono mt-1 tabular-nums">
             {formatWeight(totalKgTraded)}
           </div>
-          <span className="text-[11px] text-slate-500 mt-0.5 block">Across all orders</span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Debt-Free Buyers:</span>
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <span className="text-xs text-slate-400">Debt-Free Buyers</span>
           <div className="text-2xl font-bold text-blue-400 font-mono mt-1 tabular-nums">
             {totalBuyersCount - buyersWithDebtCount} Buyers
           </div>
-          <span className="text-[11px] text-slate-500 mt-0.5 block">Fully settled accounts</span>
         </div>
       </div>
 

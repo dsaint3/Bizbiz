@@ -129,18 +129,13 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Top Header & Summary */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Buyer Credits & Debt Recovery</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Track unpaid chili invoices, prevent capital freeze, and collect dues on time.
-          </p>
-        </div>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <h1 className="text-2xl font-bold text-white tracking-tight">Buyer Credits & Debt Recovery</h1>
 
         <div className="flex items-center gap-3">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 flex items-center gap-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-2 flex items-center gap-4">
             <div>
               <span className="text-xs text-slate-400">Total Outstanding Credits:</span>
               <div className="text-xl font-bold text-blue-400 font-mono tabular-nums">
@@ -161,8 +156,8 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
       </div>
 
       {/* Credit Risk Meter Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Due Today</span>
             <Clock className="w-4 h-4 text-amber-400" />
@@ -170,10 +165,9 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
           <div className="text-lg font-bold text-white font-mono tabular-nums">
             {formatCurrency(creditAging.dueToday)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Payment promised for today</div>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Within Normal Term (1-3d)</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
@@ -181,10 +175,9 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
           <div className="text-lg font-bold text-emerald-400 font-mono tabular-nums">
             {formatCurrency(creditAging.withinThreeDays)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Standard 1-3 day credit window</div>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Delayed (4-7 Days)</span>
             <AlertTriangle className="w-4 h-4 text-amber-400" />
@@ -192,10 +185,9 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
           <div className="text-lg font-bold text-amber-400 font-mono tabular-nums">
             {formatCurrency(creditAging.fourToSevenDays)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Follow up required</div>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Severe Overdue (&gt;7 Days)</span>
             <AlertTriangle className="w-4 h-4 text-rose-400" />
@@ -203,13 +195,12 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
           <div className="text-lg font-bold text-rose-400 font-mono tabular-nums">
             {formatCurrency(creditAging.severeOverdue)}
           </div>
-          <div className="text-[11px] text-rose-400/80 mt-0.5">High capital melting risk</div>
         </div>
       </div>
 
       {/* Filter Tabs & Search Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900 p-3 rounded-xl border border-slate-800">
-        <div className="flex items-center gap-1 p-1 bg-slate-800/80 rounded-lg text-xs font-medium">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-800/80 rounded-lg text-xs font-medium">
           <button
             onClick={() => setFilterTab('ALL')}
             className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
@@ -401,8 +392,8 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
       {/* Payment Recording Modal */}
       {selectedSaleForPayment && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-6 text-slate-100 shadow-2xl">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-4 sm:p-5 text-slate-100 shadow-2xl">
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-800">
               <div>
                 <h3 className="font-bold text-white text-base">Record Payment Collection</h3>
                 <p className="text-xs text-slate-400">{selectedSaleForPayment.buyerName} · {selectedSaleForPayment.invoiceNo}</p>
@@ -415,7 +406,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
               </button>
             </div>
 
-            <form onSubmit={handleRecordPaymentSubmit} className="mt-4 space-y-4">
+            <form onSubmit={handleRecordPaymentSubmit} className="mt-3 space-y-3">
               {paymentError && (
                 <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded text-rose-300 text-xs">
                   {paymentError}
@@ -440,46 +431,46 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                 <label className="block text-xs font-medium text-slate-300 mb-1">
                   Payment Destination *
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setPaymentMode('CASH')}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer text-left ${
+                    className={`py-2 px-2 rounded-lg text-[11px] sm:text-xs font-semibold border transition-all cursor-pointer text-left ${
                       paymentMode === 'CASH'
                         ? 'bg-emerald-600 border-emerald-500 text-white'
                         : 'bg-slate-800 border-slate-700 text-slate-300'
                     }`}
                   >
-                    <div>Drawer</div>
-                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentMode === 'CASH' ? 'text-emerald-100' : 'text-slate-400'}`}>
+                    <div className="truncate">Drawer</div>
+                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 whitespace-nowrap ${paymentMode === 'CASH' ? 'text-emerald-100' : 'text-slate-400'}`}>
                       {formatCurrency(drawerCash)}
                     </div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setPaymentMode('BANK_UPI')}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer text-left ${
+                    className={`py-2 px-2 rounded-lg text-[11px] sm:text-xs font-semibold border transition-all cursor-pointer text-left ${
                       paymentMode === 'BANK_UPI'
                         ? 'bg-blue-600 border-blue-500 text-white'
                         : 'bg-slate-800 border-slate-700 text-slate-300'
                     }`}
                   >
-                    <div>Bank Account</div>
-                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentMode === 'BANK_UPI' ? 'text-blue-100' : 'text-slate-400'}`}>
+                    <div className="truncate">Bank Account</div>
+                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 whitespace-nowrap ${paymentMode === 'BANK_UPI' ? 'text-blue-100' : 'text-slate-400'}`}>
                       {formatCurrency(bankBalance)}
                     </div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setPaymentMode('WALLET')}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all cursor-pointer text-left ${
+                    className={`py-2 px-2 rounded-lg text-[11px] sm:text-xs font-semibold border transition-all cursor-pointer text-left ${
                       paymentMode === 'WALLET'
                         ? 'bg-violet-600 border-violet-500 text-white'
                         : 'bg-slate-800 border-slate-700 text-slate-300'
                     }`}
                   >
-                    <div>Wallet</div>
-                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${paymentMode === 'WALLET' ? 'text-violet-100' : 'text-slate-400'}`}>
+                    <div className="truncate">Wallet</div>
+                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 whitespace-nowrap ${paymentMode === 'WALLET' ? 'text-violet-100' : 'text-slate-400'}`}>
                       {formatCurrency(walletBalance)}
                     </div>
                   </button>

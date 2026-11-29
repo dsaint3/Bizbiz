@@ -285,7 +285,7 @@ interface ChiliContextType {
 
   resetToDemoData: () => void;
   wipeAllLedgerData: () => Promise<void>;
-  exportDataJson: () => string;
+  exportDataJson: (overrides?: { eodHistory?: EodReconciliation[] }) => string;
   importDataJson: (json: string) => { success: boolean; message: string };
 }
 
@@ -2090,7 +2090,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setManualMarketRates(empty.manualMarketRates ?? []);
   };
 
-  const exportDataJson = () => {
+  const exportDataJson = (overrides?: { eodHistory?: EodReconciliation[] }) => {
     const dump = {
       version: LEDGER_SCHEMA_VERSION,
       exportTime: new Date().toISOString(),
@@ -2115,7 +2115,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       moneyTransfers,
       profitPayouts,
       shrinkageLogs,
-      eodHistory,
+      eodHistory: overrides?.eodHistory ?? eodHistory,
       buyerContacts,
       manualMarketRates,
     };

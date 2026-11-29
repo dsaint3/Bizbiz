@@ -133,52 +133,45 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-white tracking-tight">Audit & Business Analytics</h1>
-        <p className="text-xs text-slate-400 mt-1">
-          Long-term capital growth tracking, trading volume metrics, and data backup safety.
-        </p>
-      </div>
+      <h1 className="text-2xl font-bold text-white tracking-tight">Audit &amp; Business Analytics</h1>
 
       {/* Capital Performance Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Total Realized Margin:</span>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <span className="text-xs text-slate-400">Total Realized Margin</span>
           <div className="text-xl font-bold text-emerald-400 font-mono mt-1 tabular-nums">
             +{formatCurrency(totalRealizedProfit)}
           </div>
-          <span className="text-[11px] text-slate-500 mt-0.5 block">Net gross profit earned across all sales</span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Cumulative Volume Traded:</span>
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <span className="text-xs text-slate-400">Cumulative Volume Traded</span>
           <div className="text-xl font-bold text-white font-mono mt-1 tabular-nums">
             {formatWeight(totalSoldKg)}
           </div>
           <span className="text-[11px] text-slate-500 mt-0.5 block">Bought: {formatWeight(totalPurchasedKg)}</span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Moisture Shrinkage Loss:</span>
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <span className="text-xs text-slate-400">Moisture Shrinkage Loss</span>
           <div className="text-xl font-bold text-rose-400 font-mono mt-1 tabular-nums">
             -{formatCurrency(totalShrinkageLossValue)}
           </div>
-          <span className="text-[11px] text-slate-500 mt-0.5 block">{totalShrinkageLostKg} kg weight lost to drying</span>
+          <span className="text-[11px] text-slate-500 mt-0.5 block">{totalShrinkageLostKg} kg lost</span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Overdue Capital at Risk:</span>
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+          <span className="text-xs text-slate-400">Overdue Capital at Risk</span>
           <div className="text-xl font-bold text-amber-400 font-mono mt-1 tabular-nums">
             {formatCurrency(creditAging.fourToSevenDays + creditAging.severeOverdue)}
           </div>
-          <span className="text-[11px] text-slate-500 mt-0.5 block">Credits pending &gt;3 days</span>
         </div>
       </div>
 
       {/* Capital Allocation & Health Breakdown */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow">
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow">
         <h2 className="text-base font-bold text-white mb-3 flex items-center gap-2">
           <ShieldCheck className="w-5 h-5 text-emerald-400" />
           <span>Capital Allocation Breakdown</span>
@@ -273,30 +266,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       </div>
 
       {/* Data Export Hub: Spreadsheets & Reports */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
-              <span>Export Trading Data & Spreadsheets (CSV)</span>
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Download clean spreadsheet files (.csv) compatible with Microsoft Excel, Google Sheets, or Apple Numbers.
-            </p>
-          </div>
-        </div>
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow space-y-3">
+        <h2 className="text-base font-bold text-white flex items-center gap-2">
+          <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
+          <span>Export Trading Data &amp; Spreadsheets (CSV)</span>
+        </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {/* Export Daily Profits */}
-          <div className="p-4 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-3">
-            <div>
-              <div className="flex items-center gap-2 text-white font-semibold text-sm">
-                <TrendingUp className="w-4 h-4 text-emerald-400" />
-                <span>Daily Profits & Margins</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Full history of daily gross profit, store expenses, net margin, and Wanni vs MICH breakdown.
-              </p>
+          <div className="p-3.5 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-2.5">
+            <div className="flex items-center gap-2 text-white font-semibold text-sm">
+              <TrendingUp className="w-4 h-4 text-emerald-400" />
+              <span>Daily Profits &amp; Margins</span>
             </div>
             <button
               onClick={() => exportDailyProfitsCSV(dailyProfitsHistory)}
@@ -308,15 +289,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </div>
 
           {/* Export Buyer Sales */}
-          <div className="p-4 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-3">
-            <div>
-              <div className="flex items-center gap-2 text-white font-semibold text-sm">
-                <FileText className="w-4 h-4 text-blue-400" />
-                <span>Buyer Sales & Invoices</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Every outward invoice issued: bags, weights, selling rates, spot cash received, and remaining credit.
-              </p>
+          <div className="p-3.5 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-2.5">
+            <div className="flex items-center gap-2 text-white font-semibold text-sm">
+              <FileText className="w-4 h-4 text-blue-400" />
+              <span>Buyer Sales &amp; Invoices</span>
             </div>
             <button
               onClick={() => exportBuyerSalesCSV(buyerSales)}
@@ -328,15 +304,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </div>
 
           {/* Export Farmer Purchases */}
-          <div className="p-4 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-3">
-            <div>
-              <div className="flex items-center gap-2 text-white font-semibold text-sm">
-                <Scale className="w-4 h-4 text-amber-400" />
-                <span>Farmer Purchases & Pay-Later</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                All farmer weigh-in vouchers, scale weights, cash handed over, and pending pay-later debts.
-              </p>
+          <div className="p-3.5 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-2.5">
+            <div className="flex items-center gap-2 text-white font-semibold text-sm">
+              <Scale className="w-4 h-4 text-amber-400" />
+              <span>Farmer Purchases &amp; Pay-Later</span>
             </div>
             <button
               onClick={() => exportFarmerPurchasesCSV(farmerPurchases)}
@@ -348,15 +319,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </div>
 
           {/* Export Buyer Credits */}
-          <div className="p-4 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-3">
-            <div>
-              <div className="flex items-center gap-2 text-white font-semibold text-sm">
-                <Users className="w-4 h-4 text-rose-400" />
-                <span>Buyer Credits & Aging</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Active debts, due dates, payments collected so far, and overdue risk status (1-3d, 4-7d, &gt;7d).
-              </p>
+          <div className="p-3.5 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-2.5">
+            <div className="flex items-center gap-2 text-white font-semibold text-sm">
+              <Users className="w-4 h-4 text-rose-400" />
+              <span>Buyer Credits &amp; Aging</span>
             </div>
             <button
               onClick={() => exportBuyerCreditsCSV(buyerSales)}
@@ -368,15 +334,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </div>
 
           {/* Export Wholesale Buyers Directory */}
-          <div className="p-4 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-3">
-            <div>
-              <div className="flex items-center gap-2 text-white font-semibold text-sm">
-                <Users className="w-4 h-4 text-emerald-400" />
-                <span>Wholesale Buyers Directory</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Full buyer phonebook, towns, total bags/kg traded, lifetime revenue, and outstanding balance.
-              </p>
+          <div className="p-3.5 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-2.5">
+            <div className="flex items-center gap-2 text-white font-semibold text-sm">
+              <Users className="w-4 h-4 text-emerald-400" />
+              <span>Wholesale Buyers Directory</span>
             </div>
             <button
               onClick={() => exportBuyersDirectoryCSV(buyersDirectory)}
@@ -388,15 +349,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </div>
 
           {/* Export Cash Register */}
-          <div className="p-4 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-3">
-            <div>
-              <div className="flex items-center gap-2 text-white font-semibold text-sm">
-                <Wallet className="w-4 h-4 text-cyan-400" />
-                <span>Cash Register Ledger</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Complete chronological log of cash in, farmer cash out, expenses, and drawer reconciliations.
-              </p>
+          <div className="p-3.5 bg-slate-800/50 rounded-xl border border-slate-700/60 flex flex-col justify-between space-y-2.5">
+            <div className="flex items-center gap-2 text-white font-semibold text-sm">
+              <Wallet className="w-4 h-4 text-cyan-400" />
+              <span>Cash Register Ledger</span>
             </div>
             <button
               onClick={() => exportCashRegisterCSV(cashTransactions)}
@@ -410,13 +366,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       </div>
 
       {/* Backup, Portability, and Reset Options */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow space-y-4">
-        <div>
-          <h2 className="text-base font-bold text-white">Backup, Restore &amp; Settings (JSON)</h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            All your stock batches, ledger entries, and settings are auto-saved offline. Download a JSON backup to your phone&apos;s Downloads folder or restore anytime.
-          </p>
-        </div>
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow space-y-3">
+        <h2 className="text-base font-bold text-white">Backup, Restore &amp; Settings (JSON)</h2>
 
         {importStatus && (
           <div className={`p-3 rounded-lg text-xs font-semibold ${importStatus.startsWith('Error') ? 'bg-rose-950/60 text-rose-300 border border-rose-800' : 'bg-emerald-950/60 text-emerald-300 border border-emerald-800'}`}>
