@@ -5,16 +5,12 @@ import { formatCurrency, formatWeight } from '../utils/tradingMath';
 import { WhatsAppReminderModal } from './WhatsAppReminderModal';
 import { exportBuyerCreditsCSV } from '../utils/exportData';
 import {
-  Users,
   Search,
   AlertTriangle,
   Clock,
   CheckCircle2,
-  DollarSign,
   MessageSquare,
-  ChevronRight,
   X,
-  CreditCard,
   Download,
   FileText,
 } from 'lucide-react';
@@ -37,7 +33,6 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<'ALL' | 'DUE_TODAY' | 'OVERDUE' | 'PAID'>('ALL');
-  const [varietyFilter, setVarietyFilter] = useState<string>('ALL');
   const [selectedSaleForPayment, setSelectedSaleForPayment] = useState<BuyerSale | null>(null);
   const [selectedSaleForReminder, setSelectedSaleForReminder] = useState<BuyerSale | null>(null);
 
@@ -54,12 +49,6 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
       const totalPaid = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
       const remaining = sale.creditAmount - totalPaid;
       const isPaid = remaining <= 0;
-
-      // Variety filter
-      if (varietyFilter !== 'ALL') {
-        const matchesVariety = sale.varietyName.toLowerCase().includes(varietyFilter.toLowerCase());
-        if (!matchesVariety) return false;
-      }
 
       // Tab filter
       if (filterTab === 'PAID' && !isPaid) return false;
@@ -90,7 +79,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
 
       return true;
     });
-  }, [buyerSales, filterTab, varietyFilter, searchQuery, todayDate]);
+  }, [buyerSales, filterTab, searchQuery, todayDate]);
 
   const handleOpenPayment = (sale: BuyerSale) => {
     const totalPaid = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
@@ -198,195 +187,190 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
         </div>
       </div>
 
-      {/* Filter Tabs & Search Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900 p-3 rounded-xl border border-slate-800">
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-800/80 rounded-lg text-xs font-medium">
+      {/* Filter Tabs (1-Row) & Search Input */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-800">
+        <div
+          data-testid="credit-filter-tabs"
+          className="grid grid-cols-4 gap-1 p-1 bg-slate-800/80 rounded-lg text-[10px] sm:text-xs font-medium w-full sm:w-auto"
+        >
           <button
+            type="button"
             onClick={() => setFilterTab('ALL')}
-            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              filterTab === 'ALL' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+            className={`min-h-[38px] px-1 sm:px-3 py-1 rounded-md transition-colors cursor-pointer flex items-center justify-center text-center leading-tight ${
+              filterTab === 'ALL' ? 'bg-slate-700 text-white shadow-sm font-semibold' : 'text-slate-400 hover:text-white'
             }`}
           >
             Active Credits
           </button>
           <button
+            type="button"
             onClick={() => setFilterTab('DUE_TODAY')}
-            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              filterTab === 'DUE_TODAY' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+            className={`min-h-[38px] px-1 sm:px-3 py-1 rounded-md transition-colors cursor-pointer flex items-center justify-center text-center leading-tight ${
+              filterTab === 'DUE_TODAY' ? 'bg-slate-700 text-white shadow-sm font-semibold' : 'text-slate-400 hover:text-white'
             }`}
           >
             Due Today
           </button>
           <button
+            type="button"
             onClick={() => setFilterTab('OVERDUE')}
-            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              filterTab === 'OVERDUE' ? 'bg-rose-900/60 text-rose-300 shadow-sm' : 'text-slate-400 hover:text-white'
+            className={`min-h-[38px] px-1 sm:px-3 py-1 rounded-md transition-colors cursor-pointer flex items-center justify-center text-center leading-tight ${
+              filterTab === 'OVERDUE' ? 'bg-rose-900/60 text-rose-300 shadow-sm font-semibold' : 'text-slate-400 hover:text-white'
             }`}
           >
             Overdue
           </button>
           <button
+            type="button"
             onClick={() => setFilterTab('PAID')}
-            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              filterTab === 'PAID' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+            className={`min-h-[38px] px-1 sm:px-3 py-1 rounded-md transition-colors cursor-pointer flex items-center justify-center text-center leading-tight ${
+              filterTab === 'PAID' ? 'bg-slate-700 text-white shadow-sm font-semibold' : 'text-slate-400 hover:text-white'
             }`}
           >
             Fully Settled
           </button>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
-          <select
-            value={varietyFilter}
-            onChange={(e) => setVarietyFilter(e.target.value)}
-            className="min-h-[38px] bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none cursor-pointer"
-          >
-            <option value="ALL">All Chilli Varieties</option>
-            <option value="Wanni">Wanni Only</option>
-            <option value="MICH">MICH Only</option>
-          </select>
-
-          <div className="relative w-full sm:w-60">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              placeholder="Search buyer, phone, invoice..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full min-h-[38px] pl-9 pr-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500"
-            />
-          </div>
+        <div className="relative w-full sm:w-60">
+          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            placeholder="Search buyer, phone, invoice..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full min-h-[38px] pl-9 pr-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500"
+          />
         </div>
       </div>
 
-      {/* Ledger Table */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-slate-800/80 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
-              <tr>
-                <th className="px-4 py-3">Buyer & Invoice</th>
-                <th className="px-4 py-3">Variety / Item</th>
-                <th className="px-4 py-3">Quantity</th>
-                <th className="px-4 py-3 text-right">Total Sale</th>
-                <th className="px-4 py-3 text-right">Paid</th>
-                <th className="px-4 py-3 text-right">Balance Due</th>
-                <th className="px-4 py-3">Due Date & Aging</th>
-                <th className="px-4 py-3 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800">
-              {filteredSales.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-500 text-sm">
-                    No credit records found for the selected filter.
-                  </td>
-                </tr>
-              ) : (
-                filteredSales.map((sale) => {
-                  const totalPaid = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
-                  const remaining = sale.creditAmount - totalPaid;
-                  const isSettled = remaining <= 0;
+      {/* Full-Width Stacked Credit Cards */}
+      <div data-testid="credit-cards-list" className="space-y-2.5">
+        {filteredSales.length === 0 ? (
+          <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-8 text-center text-slate-500 text-sm">
+            No credit records found for the selected filter.
+          </div>
+        ) : (
+          filteredSales.map((sale) => {
+            const totalPaid = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
+            const remaining = sale.creditAmount - totalPaid;
+            const isSettled = remaining <= 0;
 
-                  // Aging math
-                  const dueTime = new Date(sale.dueDate).getTime();
-                  const nowTime = new Date(todayDate).getTime();
-                  const diffDays = Math.floor((nowTime - dueTime) / (24 * 60 * 60 * 1000));
+            const dueTime = new Date(sale.dueDate).getTime();
+            const nowTime = new Date(todayDate).getTime();
+            const diffDays = Math.floor((nowTime - dueTime) / (24 * 60 * 60 * 1000));
 
-                  let agingLabel = '';
-                  let agingClass = 'text-slate-400';
+            let agingLabel = '';
+            let agingBadgeClass = 'bg-slate-800 text-slate-300 border-slate-700';
 
-                  if (isSettled) {
-                    agingLabel = 'Fully Settled';
-                    agingClass = 'text-emerald-400 font-semibold';
-                  } else if (diffDays === 0) {
-                    agingLabel = 'Due Today';
-                    agingClass = 'text-amber-400 font-bold';
-                  } else if (diffDays < 0) {
-                    agingLabel = `Due in ${Math.abs(diffDays)}d`;
-                    agingClass = 'text-blue-400';
-                  } else {
-                    agingLabel = `${diffDays}d Overdue`;
-                    agingClass = diffDays > 7 ? 'text-rose-400 font-bold' : 'text-amber-400 font-semibold';
-                  }
+            if (isSettled) {
+              agingLabel = 'Fully Settled';
+              agingBadgeClass = 'bg-emerald-950/70 text-emerald-300 border-emerald-700/70';
+            } else if (diffDays === 0) {
+              agingLabel = 'Due Today';
+              agingBadgeClass = 'bg-amber-950/70 text-amber-300 border-amber-700/70';
+            } else if (diffDays < 0) {
+              agingLabel = `Due in ${Math.abs(diffDays)}d`;
+              agingBadgeClass = 'bg-blue-950/70 text-blue-300 border-blue-700/70';
+            } else {
+              agingLabel = `${diffDays}d Overdue`;
+              agingBadgeClass =
+                diffDays > 7
+                  ? 'bg-rose-950/70 text-rose-300 border-rose-700/70'
+                  : 'bg-amber-950/70 text-amber-300 border-amber-700/70';
+            }
 
-                  return (
-                    <tr key={sale.id} className="hover:bg-slate-800/40 transition-colors">
-                      <td className="px-4 py-3.5">
-                        <div className="font-semibold text-white text-sm">{sale.buyerName}</div>
-                        <div className="text-[11px] text-slate-400 font-mono">
-                          {sale.invoiceNo} · {sale.date}
-                        </div>
-                        {sale.buyerPhone && (
-                          <div className="text-[11px] text-slate-500">{sale.buyerPhone}</div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className="text-white font-medium">{sale.varietyName}</span>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono">
-                        <div>{sale.bagsCount} bags</div>
-                        <div className="text-slate-400 text-[11px]">{sale.netWeightKg} kg</div>
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-medium text-white">
-                        {formatCurrency(sale.totalAmount)}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-emerald-400">
-                        {formatCurrency(totalPaid)}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-bold text-sm">
-                        <span className={remaining > 0 ? 'text-rose-400' : 'text-slate-500'}>
-                          {formatCurrency(remaining)}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className={`text-xs ${agingClass}`}>{agingLabel}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">{sale.dueDate}</div>
-                      </td>
-                      <td className="px-4 py-3.5 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {onOpenReceipt && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenReceipt(sale)}
-                              title="View / Download Buyer Receipt"
-                              aria-label={`View receipt for ${sale.invoiceNo}`}
-                              className="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1"
-                            >
-                              <FileText className="w-3.5 h-3.5 text-emerald-400" />
-                              <span>Receipt</span>
-                            </button>
-                          )}
-                          {!isSettled && (
-                            <>
-                              <button
-                                onClick={() => handleOpenPayment(sale)}
-                                className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs font-semibold transition-colors cursor-pointer"
-                              >
-                                Receive Cash
-                              </button>
-                              <button
-                                onClick={() => setSelectedSaleForReminder(sale)}
-                                title="Draft WhatsApp Reminder"
-                                aria-label={`Draft WhatsApp reminder for ${sale.invoiceNo}`}
-                                className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded transition-colors cursor-pointer"
-                              >
-                                <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
-                              </button>
-                            </>
-                          )}
-                          {isSettled && (
-                            <span className="text-xs text-emerald-400 font-semibold ml-1">Paid ✓</span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+            return (
+              <div
+                key={sale.id}
+                data-testid="credit-ledger-card"
+                className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 shadow space-y-2.5"
+              >
+                {/* Top row: Bold Buyer Name + Invoice/Date on left; Bold Balance Due + status/aging badge on right */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm sm:text-base font-bold text-white leading-snug break-words">
+                      {sale.buyerName}
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                      {sale.invoiceNo} · {sale.date}
+                    </div>
+                    {sale.buyerPhone && sale.buyerPhone !== 'Not provided' && (
+                      <div className="text-[11px] text-slate-500 mt-0.5">{sale.buyerPhone}</div>
+                    )}
+                  </div>
+
+                  <div className="text-right shrink-0 space-y-1">
+                    <div
+                      className={`text-sm sm:text-base font-bold font-mono tabular-nums whitespace-nowrap ${
+                        remaining > 0 ? 'text-rose-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {formatCurrency(Math.max(0, remaining))}
+                    </div>
+                    <span
+                      className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded border whitespace-nowrap ${agingBadgeClass}`}
+                    >
+                      {agingLabel}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Bottom row: Item/Quantity & Paid vs Total summary on left; Record Payment + actions on right */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-medium text-slate-200">
+                      {sale.varietyName} · {formatWeight(sale.netWeightKg)}
+                      {sale.bagsCount > 0 ? (
+                        <span className="text-slate-400 font-normal"> · {sale.bagsCount} bags</span>
+                      ) : null}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400">
+                      Paid {formatCurrency(totalPaid)} / {formatCurrency(sale.totalAmount)} · Due{' '}
+                      {sale.dueDate}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 ml-auto">
+                    {onOpenReceipt && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenReceipt(sale)}
+                        title="View / Download Buyer Receipt"
+                        aria-label={`View receipt for ${sale.invoiceNo}`}
+                        className="min-h-[34px] px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Receipt</span>
+                      </button>
+                    )}
+                    {!isSettled ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPayment(sale)}
+                          className="min-h-[34px] px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          Record Payment
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSaleForReminder(sale)}
+                          title="Draft WhatsApp Reminder"
+                          aria-label={`Draft WhatsApp reminder for ${sale.invoiceNo}`}
+                          className="min-h-[34px] p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+                        </button>
+                      </>
+                    ) : (
+                      <span className="text-xs text-emerald-400 font-semibold px-1.5">Paid ✓</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
       </div>
 
       {/* Payment Recording Modal */}

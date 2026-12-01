@@ -5,6 +5,7 @@ import { formatCurrency, formatWeight } from '../utils/tradingMath';
 import { buildCropStockCards, CropStockCardGroup, StockTileItem } from '../utils/stockDisplay';
 import { exportWarehouseStockCSV, exportFarmerPurchasesCSV } from '../utils/exportData';
 import { StockTileActionModal } from './StockTileActionModal';
+import { EditEntryModal, EditableLedgerEntry } from './EditEntryModal';
 import {
   Droplets,
   X,
@@ -15,6 +16,7 @@ import {
   Search,
   ChevronDown,
   ChevronUp,
+  Pencil,
 } from 'lucide-react';
 
 export const WarehouseStockView: React.FC = () => {
@@ -23,7 +25,6 @@ export const WarehouseStockView: React.FC = () => {
     stockLots,
     shrinkageLogs,
     farmerPurchases,
-    cashTransactions,
     totalFarmerPayables,
     recordShrinkage,
     settleFarmerPayment,
@@ -58,6 +59,8 @@ export const WarehouseStockView: React.FC = () => {
   const [settleNotes, setSettleNotes] = useState('');
   const [settleError, setSettleError] = useState<string | null>(null);
   const [settleSuccess, setSettleSuccess] = useState<string | null>(null);
+  const [editingEntry, setEditingEntry] = useState<EditableLedgerEntry | null>(null);
+  const [editFeedback, setEditFeedback] = useState<string | null>(null);
 
   const selectedVariety = varieties.find((v) => v.id === selectedVarietyId);
 
@@ -407,111 +410,120 @@ export const WarehouseStockView: React.FC = () => {
           </div>
         </div>
 
+        {editFeedback && (
+          <div
+            role="status"
+            className="bg-emerald-950/60 border border-emerald-700/70 rounded-xl px-3.5 py-2.5 text-xs text-emerald-200 flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>{editFeedback}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditFeedback(null)}
+              aria-label="Dismiss update notification"
+              className="text-emerald-300 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {filteredPurchases.length === 0 ? (
           <div className="p-6 text-center text-slate-500 text-xs border border-dashed border-slate-800 rounded-lg">
             No farmer purchases found matching your search.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="bg-slate-800/60 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
-                <tr>
-                  <th className="px-4 py-2.5">Voucher & Date</th>
-                  <th className="px-4 py-2.5">Farmer & Village</th>
-                  <th className="px-4 py-2.5">Variety</th>
-                  <th className="px-4 py-2.5">Sacks & Net Kg</th>
-                  <th className="px-4 py-2.5">Rate / kg</th>
-                  <th className="px-4 py-2.5">Total Value</th>
-                  <th className="px-4 py-2.5">Cash Paid</th>
-                  <th className="px-4 py-2.5">Pay Later Balance</th>
-                  <th className="px-4 py-2.5 text-right">Payment Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800">
-                {filteredPurchases.map((p) => {
-                  const hasPayable = (p.unpaidPayableToFarmer || 0) > 0;
-                  return (
-                    <tr key={p.id} className="hover:bg-slate-800/30">
-                      <td className="px-4 py-3 font-mono">
-                        <div className="font-bold text-white">{p.invoiceNo}</div>
-                        <div className="text-[11px] text-slate-500">{p.date}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-white">{p.farmerName}</div>
-                        <div className="text-[11px] text-slate-400">{p.village || 'Local'} {p.phone ? `· ${p.phone}` : ''}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="font-semibold text-amber-400">{p.varietyName}</span>
-                      </td>
-                      <td className="px-4 py-3 font-mono">
-                        <div>{formatWeight(p.netWeightKg)}</div>
-                        <div className="text-[11px] text-slate-400">
-                          {p.bagsCount > 0 ? `${p.bagsCount} sacks` : 'Sacks not specified'}
+          <div data-testid="stock-purchases-card-list" className="space-y-2.5">
+            {filteredPurchases.map((p) => {
+              const unpaid = p.unpaidPayableToFarmer || 0;
+              const paid = p.netCashPaidToFarmer || 0;
+              const hasPayable = unpaid > 0;
+              const statusLabel = !hasPayable ? 'Paid' : paid > 0 ? 'Partial' : 'Pay Later';
+              const statusBadgeClass = !hasPayable
+                ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/70'
+                : 'bg-amber-950/70 text-amber-300 border-amber-700/70';
+
+              return (
+                <div
+                  key={p.id}
+                  data-testid="stock-purchase-card"
+                  className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 sm:p-3.5 space-y-2"
+                >
+                  {/* Top row: Bold Farmer Name + Item/Variety & Weight on left; Bold Total + Status badge on right */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-white leading-snug break-words">
+                        {p.farmerName}
+                      </div>
+                      <div className="text-xs font-semibold text-amber-300 mt-0.5">
+                        {p.varietyName} · {formatWeight(p.netWeightKg)}
+                        {p.bagsCount > 0 ? (
+                          <span className="text-slate-400 font-normal"> · {p.bagsCount} sacks</span>
+                        ) : null}
+                      </div>
+                      {(p.village || p.phone) && (
+                        <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                          {p.village || 'Local'}
+                          {p.phone ? ` · ${p.phone}` : ''}
                         </div>
-                      </td>
-                      <td className="px-4 py-3 font-mono">
-                        Rs. {p.ratePerKg.toLocaleString('en-LK')}/kg
-                      </td>
-                      <td className="px-4 py-3 font-mono font-bold text-white">
+                      )}
+                    </div>
+
+                    <div className="text-right shrink-0 space-y-1">
+                      <div className="text-sm sm:text-base font-bold font-mono text-white tabular-nums whitespace-nowrap">
                         {formatCurrency(p.totalGrossAmount)}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-emerald-400">
-                        <div>{formatCurrency(p.netCashPaidToFarmer)}</div>
-                        {p.netCashPaidToFarmer > 0 && (() => {
-                          const linkedPayouts = cashTransactions.filter(
-                            (tx) => tx.type === 'FARMER_PAYOUT' && tx.relatedEntityId === p.id
-                          );
-                          const channels = Array.from(
-                            new Set(
-                              linkedPayouts.map((tx) =>
-                                tx.paymentMode === 'WALLET'
-                                  ? 'Wallet'
-                                  : tx.paymentMode === 'BANK_UPI'
-                                  ? 'Bank'
-                                  : 'Drawer'
-                              )
-                            )
-                          );
-                          const channelLabel = channels.length > 0 ? channels.join(' · ') : 'Drawer';
-                          return (
-                            <div className="text-[10px] text-slate-400 font-sans font-normal">
-                              via {channelLabel}
-                            </div>
-                          );
-                        })()}
-                      </td>
-                      <td className="px-4 py-3 font-mono">
-                        {hasPayable ? (
-                          <div className="text-amber-400 font-bold">
-                            {formatCurrency(p.unpaidPayableToFarmer)}
-                            <div className="text-[10px] text-amber-300 font-sans font-normal">
-                              Due: {p.paymentDueDate}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-slate-500">Rs. 0</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {hasPayable ? (
-                          <button
-                            onClick={() => handleOpenSettleModal(p)}
-                            className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded text-xs font-semibold transition-colors cursor-pointer shadow-sm"
-                          >
-                            Settle Pay Later
-                          </button>
-                        ) : (
-                          <span className="text-emerald-400 font-semibold text-xs flex items-center justify-end gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Paid in Full</span>
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </div>
+                      <span
+                        className={`inline-block text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded border whitespace-nowrap ${statusBadgeClass}`}
+                      >
+                        {statusLabel}
+                      </span>
+                    </div>
+                  </div>
+
+                  {hasPayable && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono bg-amber-950/30 border border-amber-900/50 rounded-lg px-2.5 py-1.5">
+                      <span className="text-amber-300 font-semibold">
+                        Due: {formatCurrency(unpaid)}
+                      </span>
+                      <span className="text-slate-400">
+                        {paid > 0 ? `Paid ${formatCurrency(paid)} · ` : ''}Due {p.paymentDueDate}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Bottom row: Voucher/Date + Rate/kg on left; Settle Pay Later & Edit on right */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70">
+                    <div className="text-[11px] font-mono text-slate-400">
+                      {p.invoiceNo} · {p.date} · Rs. {p.ratePerKg.toLocaleString('en-LK')}/kg
+                    </div>
+
+                    <div className="flex items-center gap-1.5 ml-auto">
+                      {hasPayable && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSettleModal(p)}
+                          className="min-h-[34px] px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer shadow-sm"
+                        >
+                          Settle Pay Later
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setEditingEntry({ kind: 'PURCHASE', purchase: p })}
+                        aria-label={`Edit purchase ${p.invoiceNo}`}
+                        className="min-h-[34px] px-2.5 py-1 bg-slate-800 hover:bg-emerald-600/20 text-emerald-300 border border-emerald-700/60 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -557,38 +569,39 @@ export const WarehouseStockView: React.FC = () => {
             No shrinkage adjustments found matching this filter.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="bg-slate-800/60 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
-                <tr>
-                  <th className="px-4 py-2.5">Date</th>
-                  <th className="px-4 py-2.5">Chilli Variety</th>
-                  <th className="px-4 py-2.5">Weight Drop</th>
-                  <th className="px-4 py-2.5">Reason</th>
-                  <th className="px-4 py-2.5 text-right">Estimated Cost Impact</th>
-                  <th className="px-4 py-2.5">Notes</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800">
-                {filteredShrinkageLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-800/30">
-                    <td className="px-4 py-3 font-mono text-slate-400">{log.date}</td>
-                    <td className="px-4 py-3 font-semibold text-white">{log.varietyName}</td>
-                    <td className="px-4 py-3 font-mono text-amber-400 font-bold">-{formatWeight(log.lostKg)}</td>
-                    <td className="px-4 py-3 text-slate-400">
+          <div data-testid="shrinkage-card-list" className="space-y-2.5">
+            {filteredShrinkageLogs.map((log) => (
+              <div
+                key={log.id}
+                data-testid="shrinkage-log-card"
+                className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 sm:p-3.5 space-y-1.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-white">{log.varietyName}</div>
+                    <div className="text-xs text-slate-400">
                       {log.reason === 'DRYING_MOISTURE_LOSS' && 'Fresh Transpiration Moisture Loss'}
                       {log.reason === 'STORAGE_INSPECTION' && 'Storage Scale Recalibration'}
                       {log.reason === 'HANDLING_DAMAGE' && 'Handling & Packaging Drop'}
                       {log.reason === 'SPOILAGE_LOSS' && 'Spoilage Loss (Batch Write-Off)'}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-rose-400">
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 font-mono">
+                    <div className="text-sm font-bold text-amber-400 tabular-nums whitespace-nowrap">
+                      -{formatWeight(log.lostKg)}
+                    </div>
+                    <div className="text-xs text-rose-400 tabular-nums whitespace-nowrap">
                       -{formatCurrency(log.estimatedCostLoss)}
-                    </td>
-                    <td className="px-4 py-3 text-slate-400 italic">{log.notes || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70 text-[11px]">
+                  <span className="font-mono text-slate-400">{log.date}</span>
+                  <span className="text-slate-400 italic break-words">{log.notes || '—'}</span>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -877,6 +890,13 @@ export const WarehouseStockView: React.FC = () => {
       <StockTileActionModal
         tile={selectedStockTile}
         onClose={() => setSelectedStockTile(null)}
+      />
+
+      <EditEntryModal
+        isOpen={Boolean(editingEntry)}
+        entry={editingEntry}
+        onClose={() => setEditingEntry(null)}
+        onSaved={(msg) => setEditFeedback(msg)}
       />
     </div>
   );

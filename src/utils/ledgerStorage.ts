@@ -12,6 +12,7 @@ import {
   ProfitPayout,
   ManualMarketRateEntry,
 } from '../types';
+import { normalizeLegacyNamesInSnapshot } from './legacyNameCleanup';
 
 export const LEGACY_STORAGE_PREFIX = 'chilli_ledger_data_v6';
 export const UNIFIED_STORAGE_KEY = 'chilli_ledger_snapshot_v6';
@@ -175,7 +176,7 @@ function normalizeStockLotEntry(raw: unknown, idx: number): StockLot {
 export function normalizeLedgerSnapshot(
   raw: Partial<PersistedLedgerSnapshot>
 ): PersistedLedgerSnapshot {
-  return {
+  const normalized: PersistedLedgerSnapshot = {
     version: typeof raw.version === 'number' ? raw.version : LEDGER_SCHEMA_VERSION,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
     varieties: Array.isArray(raw.varieties) ? raw.varieties.map(normalizeVarietyEntry) : [],
@@ -197,6 +198,7 @@ export function normalizeLedgerSnapshot(
     buyerContacts: Array.isArray(raw.buyerContacts) ? raw.buyerContacts : [],
     manualMarketRates: Array.isArray(raw.manualMarketRates) ? raw.manualMarketRates : [],
   };
+  return normalizeLegacyNamesInSnapshot(normalized);
 }
 
 export function isValidLedgerSnapshot(data: unknown): data is PersistedLedgerSnapshot {
@@ -534,15 +536,18 @@ export function parseBackupJson(rawJson: string): ParsedBackupResult {
       return { success: false, message: 'Invalid backup file: missing chilli varieties data.' };
     }
 
-    const stockLotsCount = Array.isArray(parsed.stockLots) ? parsed.stockLots.length : 0;
-    const salesCount = Array.isArray(parsed.buyerSales) ? parsed.buyerSales.length : 0;
-    const purchasesCount = Array.isArray(parsed.farmerPurchases) ? parsed.farmerPurchases.length : 0;
-    const buyersCount = Array.isArray(parsed.buyerContacts) ? parsed.buyerContacts.length : 0;
+    const normalizedBackup = normalizeLegacyNamesInSnapshot(
+      normalizeLedgerSnapshot(parsed)
+    );
+    const stockLotsCount = normalizedBackup.stockLots.length;
+    const salesCount = normalizedBackup.buyerSales.length;
+    const purchasesCount = normalizedBackup.farmerPurchases.length;
+    const buyersCount = normalizedBackup.buyerContacts.length;
 
     return {
       success: true,
       message: `Backup restored: ${stockLotsCount} stock batches, ${salesCount} sales, ${purchasesCount} purchases, and ${buyersCount} buyers.`,
-      data: parsed,
+      data: normalizedBackup,
       summary: {
         stockLotsCount,
         salesCount,

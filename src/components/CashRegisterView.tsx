@@ -14,12 +14,9 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
-  Search,
   Landmark,
   Banknote,
   ArrowLeftRight,
-  ArrowUpRight,
-  ArrowDownLeft,
   Pencil,
   Trash2,
 } from 'lucide-react';
@@ -41,10 +38,7 @@ export const CashRegisterView: React.FC = () => {
     todayDate,
   } = useChili();
 
-  const [activeTab, setActiveTab] = useState<'ALL' | 'CASH_DRAWER' | 'BANK' | 'WALLET'>('ALL');
   const [logMode, setLogMode] = useState<'DAYBOOK' | 'TRANSFERS'>('DAYBOOK');
-  const [txTypeFilter, setTxTypeFilter] = useState<string>('ALL');
-  const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Opened Money Location modal (hosts Send & Fill actions inside each location)
   const [openedLocation, setOpenedLocation] = useState<MoneyLocation | null>(null);
@@ -88,67 +82,8 @@ export const CashRegisterView: React.FC = () => {
     setOpenedLocation(loc);
   };
 
-  // Filter Daybook transactions (Transfers match when fromLocation OR toLocation matches the selected channel)
-  const filteredTxs = cashTransactions.filter((tx) => {
-    if (activeTab === 'CASH_DRAWER') {
-      const matchesDrawer =
-        tx.type === 'TRANSFER'
-          ? tx.fromLocation === 'DRAWER' || tx.toLocation === 'DRAWER'
-          : tx.paymentMode === 'CASH_DRAWER';
-      if (!matchesDrawer) return false;
-    }
-    if (activeTab === 'BANK') {
-      const matchesBank =
-        tx.type === 'TRANSFER'
-          ? tx.fromLocation === 'BANK' || tx.toLocation === 'BANK'
-          : tx.paymentMode === 'BANK_UPI';
-      if (!matchesBank) return false;
-    }
-    if (activeTab === 'WALLET') {
-      const matchesWallet =
-        tx.type === 'TRANSFER'
-          ? tx.fromLocation === 'WALLET' || tx.toLocation === 'WALLET'
-          : tx.paymentMode === 'WALLET';
-      if (!matchesWallet) return false;
-    }
-
-    if (txTypeFilter !== 'ALL' && tx.type !== txTypeFilter) return false;
-
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const descMatch = tx.description ? tx.description.toLowerCase().includes(q) : false;
-      const catMatch = tx.category.toLowerCase().includes(q);
-      const dateMatch = tx.date.toLowerCase().includes(q);
-      return descMatch || catMatch || dateMatch;
-    }
-
-    return true;
-  });
-
-  const filteredTransfers = moneyTransfers.filter((trf) => {
-    if (activeTab === 'CASH_DRAWER' && trf.fromLocation !== 'DRAWER' && trf.toLocation !== 'DRAWER') {
-      return false;
-    }
-    if (activeTab === 'BANK' && trf.fromLocation !== 'BANK' && trf.toLocation !== 'BANK') {
-      return false;
-    }
-    if (activeTab === 'WALLET' && trf.fromLocation !== 'WALLET' && trf.toLocation !== 'WALLET') {
-      return false;
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const fromText = MONEY_LOCATION_LABELS[trf.fromLocation].toLowerCase();
-      const toText = MONEY_LOCATION_LABELS[trf.toLocation].toLowerCase();
-      const descText = trf.description?.toLowerCase() || '';
-      return (
-        fromText.includes(q) ||
-        toText.includes(q) ||
-        descText.includes(q) ||
-        trf.date.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  const filteredTxs = cashTransactions;
+  const filteredTransfers = moneyTransfers;
 
   const handleConfirmDeleteExpense = () => {
     if (!deletingExpense) return;
@@ -402,277 +337,178 @@ export const CashRegisterView: React.FC = () => {
 
       {/* Daybook & Transfer History Log */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow">
-        <div className="p-4 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Receipt className="w-4 h-4 text-emerald-400" />
+        <div className="p-3.5 sm:p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <Receipt className="w-4 h-4 text-emerald-400 shrink-0" />
             <h2 className="text-sm font-bold text-white">Daybook & Transfer Log</h2>
-            <div className="flex items-center gap-1 p-0.5 bg-slate-800 rounded-lg text-xs sm:ml-1">
-              <button
-                type="button"
-                onClick={() => setLogMode('DAYBOOK')}
-                className={`px-2.5 py-1 rounded transition-colors cursor-pointer ${
-                  logMode === 'DAYBOOK' ? 'bg-slate-700 text-white font-semibold' : 'text-slate-400'
-                }`}
-              >
-                All Cash Log
-              </button>
-              <button
-                type="button"
-                onClick={() => setLogMode('TRANSFERS')}
-                className={`px-2.5 py-1 rounded transition-colors cursor-pointer flex items-center gap-1 ${
-                  logMode === 'TRANSFERS' ? 'bg-slate-700 text-cyan-300 font-semibold' : 'text-slate-400'
-                }`}
-              >
-                <ArrowLeftRight className="w-3 h-3" />
-                <span>Transfers ({moneyTransfers.length})</span>
-              </button>
-            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Transaction Type Filter (shown in All Cash Log mode) */}
-            {logMode === 'DAYBOOK' && (
-              <select
-                value={txTypeFilter}
-                onChange={(e) => setTxTypeFilter(e.target.value)}
-                className="min-h-[38px] bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none cursor-pointer"
-              >
-                <option value="ALL">All Transaction Types</option>
-                <option value="TRANSFER">Location Transfers</option>
-                <option value="PROFIT_PAYOUT">Owner Profit Payouts</option>
-                <option value="FARMER_PAYOUT">Farmer Cash Payouts</option>
-                <option value="BUYER_CASH_SALE">Buyer Cash Sales</option>
-                <option value="CREDIT_COLLECTION">Credit Collections</option>
-                <option value="OPERATING_EXPENSE">Store Expenses</option>
-                <option value="CAPITAL_IN">Capital Injections</option>
-              </select>
-            )}
-
-            {/* Search Input */}
-            <div className="relative w-full sm:w-44">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-3" />
-              <input
-                type="text"
-                placeholder="Search memo, notes..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full min-h-[38px] pl-8 pr-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500"
-              />
-            </div>
-
-            {/* Channel Tabs */}
-            <div className="flex items-center gap-1 p-1 bg-slate-800 rounded-lg text-xs">
-              <button
-                onClick={() => setActiveTab('ALL')}
-                className={`px-2.5 py-1 rounded transition-colors cursor-pointer ${
-                  activeTab === 'ALL' ? 'bg-slate-700 text-white font-semibold' : 'text-slate-400'
-                }`}
-              >
-                All
-              </button>
-              <button
-                onClick={() => setActiveTab('CASH_DRAWER')}
-                className={`px-2.5 py-1 rounded transition-colors cursor-pointer ${
-                  activeTab === 'CASH_DRAWER' ? 'bg-slate-700 text-white font-semibold' : 'text-slate-400'
-                }`}
-              >
-                Drawer
-              </button>
-              <button
-                onClick={() => setActiveTab('BANK')}
-                className={`px-2.5 py-1 rounded transition-colors cursor-pointer ${
-                  activeTab === 'BANK' ? 'bg-slate-700 text-white font-semibold' : 'text-slate-400'
-                }`}
-              >
-                Bank
-              </button>
-              <button
-                onClick={() => setActiveTab('WALLET')}
-                className={`px-2.5 py-1 rounded transition-colors cursor-pointer ${
-                  activeTab === 'WALLET' ? 'bg-slate-700 text-white font-semibold' : 'text-slate-400'
-                }`}
-              >
-                Wallet
-              </button>
-            </div>
+          <div className="flex items-center gap-1 p-0.5 bg-slate-800 rounded-lg text-xs">
+            <button
+              type="button"
+              onClick={() => setLogMode('DAYBOOK')}
+              className={`px-2.5 py-1.5 rounded transition-colors cursor-pointer ${
+                logMode === 'DAYBOOK' ? 'bg-slate-700 text-white font-semibold' : 'text-slate-400'
+              }`}
+            >
+              All Cash Log
+            </button>
+            <button
+              type="button"
+              onClick={() => setLogMode('TRANSFERS')}
+              className={`px-2.5 py-1.5 rounded transition-colors cursor-pointer flex items-center gap-1 ${
+                logMode === 'TRANSFERS' ? 'bg-slate-700 text-cyan-300 font-semibold' : 'text-slate-400'
+              }`}
+            >
+              <ArrowLeftRight className="w-3 h-3" />
+              <span>Transfers ({moneyTransfers.length})</span>
+            </button>
           </div>
         </div>
 
         {logMode === 'TRANSFERS' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="bg-slate-800/60 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
-                <tr>
-                  <th className="px-4 py-3">Date & Time</th>
-                  <th className="px-4 py-3">From</th>
-                  <th className="px-4 py-3">To</th>
-                  <th className="px-4 py-3">Description</th>
-                  <th className="px-4 py-3 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800">
-                {filteredTransfers.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                      No transfers recorded yet. Click Drawer, Bank Account, or Wallet above to Send or Fill funds.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredTransfers.map((trf) => (
-                    <tr key={trf.id} className="hover:bg-slate-800/30">
-                      <td className="px-4 py-3 font-mono text-slate-400 whitespace-nowrap">
-                        <div className="text-white">{trf.time}</div>
-                        <div className="text-[10px] text-slate-500">{trf.date}</div>
-                      </td>
-                      <td className="px-4 py-3 font-semibold text-rose-300">
-                        <span className="inline-flex items-center gap-1">
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                          {MONEY_LOCATION_LABELS[trf.fromLocation]}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 font-semibold text-emerald-300">
-                        <span className="inline-flex items-center gap-1">
-                          <ArrowDownLeft className="w-3.5 h-3.5" />
-                          {MONEY_LOCATION_LABELS[trf.toLocation]}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-slate-300">
-                        {trf.description || (
-                          <span className="text-slate-500 italic">Internal cash transfer</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono font-bold text-cyan-300 whitespace-nowrap">
-                        {formatCurrency(trf.amount)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+          <div data-testid="transfers-card-list" className="p-3 sm:p-4 space-y-2.5">
+            {filteredTransfers.length === 0 ? (
+              <div className="py-8 px-4 text-center text-slate-500 text-xs border border-dashed border-slate-800 rounded-xl">
+                No transfers recorded yet. Click Drawer, Bank Account, or Wallet above to Send or Fill funds.
+              </div>
+            ) : (
+              filteredTransfers.map((trf) => (
+                <div
+                  key={trf.id}
+                  data-testid="transfer-log-card"
+                  className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 sm:p-3.5 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-cyan-950/60 text-cyan-300 border border-cyan-800/60">
+                      {MONEY_LOCATION_LABELS[trf.fromLocation]} → {MONEY_LOCATION_LABELS[trf.toLocation]}
+                    </span>
+                    <span className="text-sm sm:text-base font-bold font-mono text-cyan-300 tabular-nums whitespace-nowrap shrink-0">
+                      {formatCurrency(trf.amount)}
+                    </span>
+                  </div>
+
+                  <div className="text-xs text-slate-300 leading-relaxed break-words">
+                    {trf.description || (
+                      <span className="text-slate-500 italic">Internal cash transfer</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70">
+                    <span className="text-[11px] font-mono text-slate-400">
+                      {trf.time} · {trf.date}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="bg-slate-800/60 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
-                <tr>
-                  <th className="px-4 py-3">Time & Date</th>
-                  <th className="px-4 py-3">Transaction Type</th>
-                  <th className="px-4 py-3">Channel</th>
-                  <th className="px-4 py-3">Description</th>
-                  <th className="px-4 py-3 text-right">Inflow (+)</th>
-                  <th className="px-4 py-3 text-right">Outflow (-)</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800">
-                {filteredTxs.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                      No transactions recorded for this filter.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredTxs.map((tx) => {
-                    const isTransfer = tx.type === 'TRANSFER' && tx.fromLocation && tx.toLocation;
-                    const activeLoc: MoneyLocation | null =
-                      activeTab === 'CASH_DRAWER'
-                        ? 'DRAWER'
-                        : activeTab === 'BANK'
-                        ? 'BANK'
-                        : activeTab === 'WALLET'
-                        ? 'WALLET'
-                        : null;
+          <div data-testid="cash-log-card-list" className="p-3 sm:p-4 space-y-2.5">
+            {filteredTxs.length === 0 ? (
+              <div className="py-8 px-4 text-center text-slate-500 text-xs border border-dashed border-slate-800 rounded-xl">
+                No cash transactions recorded yet.
+              </div>
+            ) : (
+              filteredTxs.map((tx) => {
+                const isTransfer = tx.type === 'TRANSFER' && tx.fromLocation && tx.toLocation;
+                const isInflow =
+                  !isTransfer &&
+                  (tx.type === 'BUYER_CASH_SALE' ||
+                    tx.type === 'CREDIT_COLLECTION' ||
+                    tx.type === 'CAPITAL_IN');
 
-                    const isInflow = isTransfer
-                      ? activeLoc !== null && tx.toLocation === activeLoc
-                      : tx.type === 'BUYER_CASH_SALE' ||
-                        tx.type === 'CREDIT_COLLECTION' ||
-                        tx.type === 'CAPITAL_IN';
+                const channelLabel = isTransfer
+                  ? `${MONEY_LOCATION_LABELS[tx.fromLocation!]} → ${MONEY_LOCATION_LABELS[tx.toLocation!]}`
+                  : tx.paymentMode === 'CASH_DRAWER'
+                  ? 'Drawer'
+                  : tx.paymentMode === 'BANK_UPI'
+                  ? 'Bank'
+                  : 'Wallet';
 
-                    const isOutflow = isTransfer
-                      ? activeLoc !== null && tx.fromLocation === activeLoc
-                      : !isInflow;
+                const amountText = isTransfer
+                  ? formatCurrency(tx.amount)
+                  : isInflow
+                  ? `+${formatCurrency(tx.amount)}`
+                  : `-${formatCurrency(tx.amount)}`;
 
-                    const channelLabel = isTransfer
-                      ? `${MONEY_LOCATION_LABELS[tx.fromLocation!]} → ${MONEY_LOCATION_LABELS[tx.toLocation!]}`
-                      : tx.paymentMode === 'CASH_DRAWER'
-                      ? 'Drawer'
-                      : tx.paymentMode === 'BANK_UPI'
-                      ? 'Bank Account'
-                      : 'Wallet';
+                const amountClass = isTransfer
+                  ? 'text-cyan-300'
+                  : isInflow
+                  ? 'text-emerald-400'
+                  : 'text-rose-400';
 
-                    return (
-                      <tr key={tx.id} className="hover:bg-slate-800/30">
-                        <td className="px-4 py-3 font-mono text-slate-400 whitespace-nowrap">
-                          <div>{tx.time}</div>
-                          <div className="text-[10px] text-slate-500">{tx.date}</div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="font-semibold text-white">{tx.category}</span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`text-[11px] font-mono px-2 py-0.5 rounded whitespace-nowrap ${
-                              isTransfer
-                                ? 'bg-cyan-950/60 text-cyan-300 border border-cyan-800/60'
-                                : 'bg-slate-800 text-slate-300'
-                            }`}
+                return (
+                  <div
+                    key={tx.id}
+                    data-testid="cash-log-card"
+                    className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 sm:p-3.5 space-y-2"
+                  >
+                    {/* Top row: Bold Transaction Type + Channel badge on left; +Rs. / -Rs. on right */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+                        <span className="text-sm font-bold text-white leading-snug">
+                          {tx.category}
+                        </span>
+                        <span
+                          className={`text-[11px] font-mono px-2 py-0.5 rounded whitespace-nowrap ${
+                            isTransfer
+                              ? 'bg-cyan-950/60 text-cyan-300 border border-cyan-800/60'
+                              : 'bg-slate-800 text-slate-300 border border-slate-700/80'
+                          }`}
+                        >
+                          {channelLabel}
+                        </span>
+                      </div>
+
+                      <span
+                        className={`text-sm sm:text-base font-bold font-mono tabular-nums whitespace-nowrap shrink-0 ${amountClass}`}
+                      >
+                        {amountText}
+                      </span>
+                    </div>
+
+                    {/* Middle row: Full wrapped Description text */}
+                    {tx.description && (
+                      <div className="text-xs text-slate-300 leading-relaxed break-words">
+                        {tx.description}
+                      </div>
+                    )}
+
+                    {/* Bottom row: Time & Date on left; Edit/Delete icons on right for Operating Expenses */}
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70">
+                      <span className="text-[11px] font-mono text-slate-400">
+                        {tx.time} · {tx.date}
+                      </span>
+
+                      {tx.type === 'OPERATING_EXPENSE' && (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingExpense(tx);
+                              setIsExpenseOpen(true);
+                            }}
+                            aria-label={`Edit ${tx.category} expense`}
+                            className="p-1.5 text-slate-400 hover:text-white bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 rounded-lg cursor-pointer transition-colors"
                           >
-                            {channelLabel}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-slate-300">{tx.description}</td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">
-                          {isTransfer && activeLoc === null ? (
-                            <span className="text-cyan-300">{formatCurrency(tx.amount)}</span>
-                          ) : isInflow ? (
-                            `+${formatCurrency(tx.amount)}`
-                          ) : (
-                            '—'
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-rose-400 whitespace-nowrap">
-                          {isTransfer && activeLoc === null ? (
-                            <span className="text-slate-500 font-normal">Internal</span>
-                          ) : isOutflow ? (
-                            `-${formatCurrency(tx.amount)}`
-                          ) : (
-                            '—'
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
-                          {tx.type === 'OPERATING_EXPENSE' ? (
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingExpense(tx);
-                                  setIsExpenseOpen(true);
-                                }}
-                                aria-label={`Edit ${tx.category} expense`}
-                                className="p-1.5 text-slate-400 hover:text-white bg-slate-800/70 hover:bg-slate-700 rounded cursor-pointer"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeletingExpense(tx)}
-                                aria-label={`Delete ${tx.category} expense`}
-                                className="p-1.5 text-slate-400 hover:text-rose-400 bg-slate-800/70 hover:bg-rose-950/60 rounded cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-slate-600">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingExpense(tx)}
+                            aria-label={`Delete ${tx.category} expense`}
+                            className="p-1.5 text-slate-400 hover:text-rose-400 bg-slate-800/80 hover:bg-rose-950/60 border border-slate-700/80 rounded-lg cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         )}
       </div>
