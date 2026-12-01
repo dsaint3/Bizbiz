@@ -39,6 +39,7 @@ import {
   allocateFromSpecificLotIds,
   deductFromStockLots,
   summarizeVarietyStockFromLots,
+  calculateTotalInventoryValue,
   getLocalDateString,
   formatWeight,
 } from '../utils/tradingMath';
@@ -547,8 +548,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [buyerSales, cashTransactions, profitPayouts, shrinkageLogs]);
 
   const inventoryValue = useMemo(() => {
-    return varieties.reduce((acc, v) => acc + (v.netKgInStock * v.avgCostPerKg), 0);
-  }, [varieties]);
+    return calculateTotalInventoryValue(varieties, stockLots);
+  }, [varieties, stockLots]);
 
   const totalBagsInStock = useMemo(() => {
     return varieties.reduce((acc, v) => acc + v.bagsInStock, 0);
@@ -624,7 +625,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     buyerSales.forEach((s) => datesSet.add(s.date));
     cashTransactions.forEach((t) => datesSet.add(t.date));
     shrinkageLogs.forEach((l) => {
-      if (l.reason === 'SPOILAGE_LOSS') datesSet.add(l.date);
+      if (l.date) datesSet.add(l.date);
     });
     datesSet.add(todayDate);
 
@@ -636,8 +637,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         .filter((t) => t.date === date && t.type === 'OPERATING_EXPENSE')
         .reduce((acc, t) => acc + t.amount, 0);
       const dateSpoilageLosses = shrinkageLogs
-        .filter((l) => l.date === date && l.reason === 'SPOILAGE_LOSS')
-        .reduce((acc, l) => acc + l.estimatedCostLoss, 0);
+        .filter((l) => l.date === date)
+        .reduce((acc, l) => acc + (Number.isFinite(l.estimatedCostLoss) ? l.estimatedCostLoss : 0), 0);
 
       const salesRevenue = dateSales.reduce((acc, s) => acc + s.totalAmount, 0);
       const grossProfit = dateSales.reduce((acc, s) => acc + s.grossProfit, 0);
@@ -749,8 +750,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .reduce((acc, t) => acc + t.amount, 0);
 
     const spoilageLosses = shrinkageLogs
-      .filter((l) => l.date === todayDate && l.reason === 'SPOILAGE_LOSS')
-      .reduce((acc, l) => acc + l.estimatedCostLoss, 0);
+      .filter((l) => l.date === todayDate)
+      .reduce((acc, l) => acc + (Number.isFinite(l.estimatedCostLoss) ? l.estimatedCostLoss : 0), 0);
 
     const netProfit = realizedProfit - expenses - spoilageLosses;
 
@@ -1791,40 +1792,68 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   ) => {
     const variety = varieties.find((v) => v.id === varietyId);
     if (!variety) return { success: false, message: 'Chilli variety not found' };
-    if (lostKg <= 0) return { success: false, message: 'Weight lost must be greater than zero' };
-    if (lostKg > variety.netKgInStock) return { success: false, message: 'Loss cannot exceed stock weight' };
+    const cleanLostKg = Math.round(lostKg * 1000) / 1000;
+    if (!Number.isFinite(cleanLostKg) || cleanLostKg <= 0) {
+      return { success: false, message: 'Weight lost must be greater than zero' };
+    }
+    if (cleanLostKg > variety.netKgInStock + 0.0005) {
+      return { success: false, message: 'Loss cannot exceed stock weight' };
+    }
 
-    const estimatedCostLoss = Math.round(lostKg * variety.avgCostPerKg);
+    const clampedLostKg = Math.min(cleanLostKg, variety.netKgInStock);
     const currentDay = getLocalDateString();
     if (currentDay !== todayDate) setTodayDate(currentDay);
+
+    const shrinkageAllocs = allocateFifoFromStockLots(stockLots, variety.id, clampedLostKg, 0);
+    const estimatedCostLoss =
+      shrinkageAllocs.length > 0
+        ? Math.round(
+            shrinkageAllocs.reduce((sum, a) => sum + a.weightKg * a.purchaseRatePerKg, 0)
+          )
+        : Math.round(clampedLostKg * variety.avgCostPerKg);
 
     const newLog: ShrinkageLog = {
       id: `sh-${Date.now()}`,
       date: currentDay,
       varietyId: variety.id,
       varietyName: variety.name,
-      lostKg,
+      lostKg: clampedLostKg,
       reason,
       estimatedCostLoss,
-      notes,
+      lotIds: shrinkageAllocs.length > 0 ? shrinkageAllocs.map((a) => a.lotId) : undefined,
+      notes: notes?.trim() || undefined,
     };
 
     markActiveLedger();
-    const shrinkageAllocs = allocateFifoFromStockLots(stockLots, variety.id, lostKg, 0);
-    const updatedLots = deductFromStockLots(
-      stockLots,
-      shrinkageAllocs.map((a) => ({ lotId: a.lotId, weightKg: a.weightKg, bagsCount: 0 }))
-    );
-    setStockLots(updatedLots);
-    setVarieties((prev) =>
-      prev.map((v) => (v.id === variety.id ? summarizeVarietyStockFromLots(v, updatedLots) : v))
-    );
+    if (shrinkageAllocs.length > 0) {
+      const updatedLots = deductFromStockLots(
+        stockLots,
+        shrinkageAllocs.map((a) => ({ lotId: a.lotId, weightKg: a.weightKg, bagsCount: 0 }))
+      );
+      setStockLots(updatedLots);
+      setVarieties((prev) =>
+        prev.map((v) => (v.id === variety.id ? summarizeVarietyStockFromLots(v, updatedLots) : v))
+      );
+    } else {
+      const nextKg = Math.max(0, Math.round((variety.netKgInStock - clampedLostKg) * 1000) / 1000);
+      setVarieties((prev) =>
+        prev.map((v) =>
+          v.id === variety.id
+            ? {
+                ...v,
+                netKgInStock: nextKg,
+                bagsInStock: nextKg <= 0 ? 0 : v.bagsInStock,
+              }
+            : v
+        )
+      );
+    }
 
     setShrinkageLogs((prev) => [newLog, ...prev]);
 
     return {
       success: true,
-      message: `Adjusted ${lostKg} kg shrinkage for ${variety.name} (Estimated value: Rs. ${estimatedCostLoss.toLocaleString('en-LK')})`,
+      message: `Adjusted ${formatWeight(clampedLostKg)} shrinkage for ${variety.name} (Rs. ${estimatedCostLoss.toLocaleString('en-LK')} deducted from stock & net profit)`,
     };
   };
 

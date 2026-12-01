@@ -64,11 +64,14 @@ export function calculateRetainedProfitSummary(
   const operatingExpenses = cashTransactions
     .filter((tx) => tx.type === 'OPERATING_EXPENSE')
     .reduce((sum, tx) => sum + (Number.isFinite(tx.amount) ? tx.amount : 0), 0);
-  const spoilageLosses = shrinkageLogs
-    .filter((log) => log.reason === 'SPOILAGE_LOSS')
-    .reduce((sum, log) => sum + (Number.isFinite(log.estimatedCostLoss) ? log.estimatedCostLoss : 0), 0);
+  const shrinkageAndSpoilageLosses = shrinkageLogs.reduce(
+    (sum, log) => sum + (Number.isFinite(log.estimatedCostLoss) ? Math.max(0, log.estimatedCostLoss) : 0),
+    0
+  );
 
-  const totalEarnedNetProfit = Math.round(grossTradingProfit - operatingExpenses - spoilageLosses);
+  const totalEarnedNetProfit = Math.round(
+    grossTradingProfit - operatingExpenses - shrinkageAndSpoilageLosses
+  );
   const totalPaidOut = Math.round(
     profitPayouts.reduce(
       (sum, payout) => sum + (Number.isFinite(payout.amount) ? payout.amount : 0),
@@ -190,13 +193,12 @@ export function calculateWorkingCapitalBreakdown(input: {
   }
 
   for (const log of shrinkageLogs) {
-    if (log.reason !== 'SPOILAGE_LOSS') continue;
     const entry = dayMap.get(log.date) || {
       salesRevenue: 0,
       grossProfit: 0,
       operatingExpenses: 0,
     };
-    entry.operatingExpenses += Number.isFinite(log.estimatedCostLoss) ? log.estimatedCostLoss : 0;
+    entry.operatingExpenses += Number.isFinite(log.estimatedCostLoss) ? Math.max(0, log.estimatedCostLoss) : 0;
     dayMap.set(log.date, entry);
   }
 

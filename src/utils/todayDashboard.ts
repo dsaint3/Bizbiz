@@ -276,9 +276,7 @@ export function computeDayActivitySummary(
   const dayExpenses = (cashTransactions || []).filter(
     (t) => t?.date === dateStr && t.type === 'OPERATING_EXPENSE'
   );
-  const daySpoilage = (shrinkageLogs || []).filter(
-    (l) => l?.date === dateStr && l.reason === 'SPOILAGE_LOSS'
-  );
+  const daySpoilage = (shrinkageLogs || []).filter((l) => l?.date === dateStr);
 
   const boughtLines: DayBoughtLine[] = dayPurchases.map((p) => {
     const weightKg = roundWeight(Number(p.netWeightKg) || 0);

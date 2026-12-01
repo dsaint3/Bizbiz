@@ -341,6 +341,14 @@ export const TodayView: React.FC = () => {
           <div className="text-lg sm:text-xl font-bold font-mono text-rose-400 tabular-nums mt-0.5">
             {formatCurrency(daySummary.expensesTotal)}
           </div>
+          {daySummary.spoilageLosses > 0 && (
+            <div
+              data-testid="today-stock-loss-indicator"
+              className="text-[10px] sm:text-[11px] font-mono text-amber-400 tabular-nums mt-0.5 whitespace-nowrap"
+            >
+              Stock Loss: -{formatCurrency(daySummary.spoilageLosses)}
+            </div>
+          )}
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">

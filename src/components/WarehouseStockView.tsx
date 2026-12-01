@@ -829,8 +829,8 @@ export const WarehouseStockView: React.FC = () => {
                 <input
                   type="number"
                   inputMode="decimal"
-                  step="0.5"
-                  min="0.5"
+                  step="0.001"
+                  min="0.001"
                   required
                   placeholder="e.g. 25"
                   value={lostKg}

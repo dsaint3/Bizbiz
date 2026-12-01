@@ -415,6 +415,34 @@ export function summarizeVarietyStockFromLots<
 }
 
 /**
+ * Computes exact cost valuation of a variety's remaining stock from active purchase lots
+ * to prevent 2-decimal WAC rounding drift when deducting shrinkage, spoilage, or sales.
+ * Falls back to netKgInStock * avgCostPerKg only when no active lots exist.
+ */
+export function calculateVarietyStockValue<
+  T extends { id: string; netKgInStock: number; avgCostPerKg: number },
+  L extends { varietyId: string; remainingWeightKg: number; ratePerKg: number }
+>(variety: T, stockLots: L[]): number {
+  const activeLots = stockLots.filter((l) => l.varietyId === variety.id && l.remainingWeightKg > 0);
+  if (activeLots.length > 0) {
+    return activeLots.reduce((acc, l) => acc + l.remainingWeightKg * l.ratePerKg, 0);
+  }
+  return Math.max(0, variety.netKgInStock) * Math.max(0, variety.avgCostPerKg);
+}
+
+/**
+ * Computes total warehouse stock value across all varieties using exact lot cost when available.
+ */
+export function calculateTotalInventoryValue<
+  T extends { id: string; netKgInStock: number; avgCostPerKg: number },
+  L extends { varietyId: string; remainingWeightKg: number; ratePerKg: number }
+>(varieties: T[], stockLots: L[]): number {
+  return Math.round(
+    varieties.reduce((acc, v) => acc + calculateVarietyStockValue(v, stockLots), 0) * 100
+  ) / 100;
+}
+
+/**
  * Calculates daily total profits from manual profit-per-kilo entries.
  */
 export function calculateManualDailyProfit(

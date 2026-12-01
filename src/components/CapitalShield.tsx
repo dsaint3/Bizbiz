@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useChili } from '../context/ChiliContext';
-import { formatCurrency, formatWeight } from '../utils/tradingMath';
+import { formatCurrency, formatWeight, calculateVarietyStockValue } from '../utils/tradingMath';
 import { calculateDepositedBaseCapital } from '../utils/treasuryMath';
 import {
   ShieldAlert,
@@ -49,6 +49,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
     todayStats,
     todayDate,
     varieties,
+    stockLots,
     cashTransactions,
   } = useChili();
 
@@ -217,7 +218,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                     </div>
                     <div className="space-y-1 pt-1 text-[11px] text-slate-300 border-t border-slate-700/40">
                       {varieties.map((v) => {
-                        const val = Math.round(v.netKgInStock * v.avgCostPerKg);
+                        const val = Math.round(calculateVarietyStockValue(v, stockLots));
                         return (
                           <div key={v.id} className="flex items-center justify-between gap-2 min-w-0">
                             <span className="text-slate-400 truncate">
@@ -624,7 +625,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
           {varieties
             .filter((v) => classifyStockItemKind(v.id, v.name) !== 'OTHER')
             .map((v) => {
-            const stockVal = v.netKgInStock * v.avgCostPerKg;
+            const stockVal = calculateVarietyStockValue(v, stockLots);
 
             return (
               <div

@@ -236,6 +236,15 @@ test('computeDayActivitySummary aggregates bought, sold, expenses, spoilage, and
       reason: 'SPOILAGE_LOSS',
       estimatedCostLoss: 1000,
     },
+    {
+      id: 'sh-moisture-1',
+      date: '2026-11-30',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      lostKg: 1.5,
+      reason: 'DRYING_MOISTURE_LOSS',
+      estimatedCostLoss: 750,
+    },
   ];
 
   const summary = computeDayActivitySummary('2026-11-30', purchases, sales, txs, spoilage);
@@ -244,8 +253,9 @@ test('computeDayActivitySummary aggregates bought, sold, expenses, spoilage, and
   assert.equal(summary.soldKg, 70);
   assert.equal(summary.soldRevenue, 35500);
   assert.equal(summary.expensesTotal, 1500);
+  assert.equal(summary.spoilageLosses, 1750);
   assert.equal(summary.grossProfit, 6500);
-  assert.equal(summary.netProfit, 4000); // 6500 - 1500 - 1000
+  assert.equal(summary.netProfit, 3250); // 6500 - 1500 - (1000 + 750)
   assert.equal(summary.boughtLines.length, 1);
   assert.equal(summary.soldLines.length, 2);
   assert.equal(summary.soldLines[0].itemName, 'Wanni');

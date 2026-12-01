@@ -29,6 +29,7 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
     dailyProfitsHistory,
     buyerSales,
     cashTransactions,
+    shrinkageLogs,
     todayDate,
     manualDailyProfits,
     saveManualDailyProfit,
@@ -253,6 +254,22 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
               >
                 -{formatCurrency(selectedSummary.operatingExpenses)}
               </div>
+              {(() => {
+                const dayLoss = Math.round(
+                  shrinkageLogs
+                    .filter((l) => l.date === selectedSummary.date)
+                    .reduce((acc, l) => acc + (Number.isFinite(l.estimatedCostLoss) ? l.estimatedCostLoss : 0), 0)
+                );
+                if (dayLoss <= 0) return null;
+                return (
+                  <div
+                    data-testid="selected-day-stock-loss"
+                    className="text-[10px] sm:text-[11px] font-mono text-amber-400 tabular-nums mt-0.5 whitespace-nowrap"
+                  >
+                    Loss: -{formatCurrency(dayLoss)}
+                  </div>
+                );
+              })()}
             </div>
           </div>
 

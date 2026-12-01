@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useChili } from '../context/ChiliContext';
-import { formatCurrency, formatWeight } from '../utils/tradingMath';
+import { formatCurrency, formatWeight, calculateVarietyStockValue } from '../utils/tradingMath';
 import { buildBackupFilename } from '../utils/ledgerStorage';
 import {
   exportDailyProfitsCSV,
@@ -55,6 +55,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     dailyProfitsHistory,
     buyersDirectory,
     varieties,
+    stockLots,
     exportDataJson,
     importDataJson,
   } = useChili();
@@ -290,7 +291,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               {varieties.map((v) => (
                 <div key={v.id} className="flex justify-between gap-2 min-w-0">
                   <span className="truncate pr-2">{v.name}:</span>
-                  <span className="font-mono tabular-nums text-slate-200 shrink-0">{formatCurrency(v.netKgInStock * v.avgCostPerKg)}</span>
+                  <span className="font-mono tabular-nums text-slate-200 shrink-0">{formatCurrency(calculateVarietyStockValue(v, stockLots))}</span>
                 </div>
               ))}
             </div>

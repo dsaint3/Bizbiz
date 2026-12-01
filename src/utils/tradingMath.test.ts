@@ -13,6 +13,8 @@ import {
   allocateFromSpecificLotIds,
   deductFromStockLots,
   summarizeVarietyStockFromLots,
+  calculateVarietyStockValue,
+  calculateTotalInventoryValue,
   calculateManualDailyProfit,
   getSalePaymentTotals,
   calculateMultiPriceLotSale,
@@ -355,6 +357,53 @@ test('allocateFromSpecificLotIds deducts strictly from the selected price batch 
   assert.equal(afterDeduct[1].remainingWeightKg, 4.75);
 });
 
+test('calculateTotalInventoryValue deducts exact FIFO cost on moisture shrinkage without WAC rounding drift', () => {
+  const lots = [
+    {
+      id: 'lot-w1',
+      invoiceNo: 'FP-01',
+      date: '2026-10-25',
+      farmerName: 'Farmer A',
+      varietyId: 'var-wanni',
+      ratePerKg: 465,
+      remainingWeightKg: 1600,
+      remainingBags: 40,
+    },
+    {
+      id: 'lot-w2',
+      invoiceNo: 'FP-02',
+      date: '2026-10-28',
+      farmerName: 'Farmer B',
+      varietyId: 'var-wanni',
+      ratePerKg: 510,
+      remainingWeightKg: 1000,
+      remainingBags: 25,
+    },
+  ];
+  const baseVariety = {
+    id: 'var-wanni',
+    bagsInStock: 65,
+    netKgInStock: 2600,
+    avgCostPerKg: 482.31,
+  };
 
+  const vBefore = summarizeVarietyStockFromLots(baseVariety, lots);
+  const valBefore = calculateTotalInventoryValue([vBefore], lots);
+  assert.equal(valBefore, 1600 * 465 + 1000 * 510);
 
+  // Log 10 kg moisture loss -> FIFO takes 10 kg from lot-w1 @ Rs. 465/kg = Rs. 4,650
+  const allocs = allocateFifoFromStockLots(lots, 'var-wanni', 10, 0);
+  const costLoss = Math.round(allocs.reduce((s, a) => s + a.weightKg * a.purchaseRatePerKg, 0));
+  assert.equal(costLoss, 4650);
 
+  const afterLots = deductFromStockLots(
+    lots,
+    allocs.map((a) => ({ lotId: a.lotId, weightKg: a.weightKg, bagsCount: 0 }))
+  );
+  const vAfter = summarizeVarietyStockFromLots(vBefore, afterLots);
+  const valAfter = calculateTotalInventoryValue([vAfter], afterLots);
+
+  assert.equal(vAfter.netKgInStock, 2590);
+  assert.equal(valBefore - valAfter, 4650);
+  assert.equal(calculateVarietyStockValue(vAfter, afterLots), valAfter);
+});

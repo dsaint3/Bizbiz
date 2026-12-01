@@ -378,31 +378,48 @@ test('calculateWorkingCapitalBreakdown splits assets and reconciles previous day
   assert.equal(breakdown.baseWorkingCapital + breakdown.retainedProfitsInCapital, breakdown.totalWorkingCapital);
 });
 
-test('SPOILAGE_LOSS reduces retained net profit, today net profit, and working capital equally without creating a sale', () => {
+test('moisture loss, shrinkage, and spoilage all reduce retained net profit, payout limit, and working capital equally without touching Base Capital', () => {
   const sales = [{ date: '2026-11-27', totalAmount: 100000, grossProfit: 20000 }];
-  const txs: CashTransaction[] = [];
-  const spoilageLogs = [
-    { date: '2026-11-27', reason: 'SPOILAGE_LOSS' as const, estimatedCostLoss: 3500 },
-    { date: '2026-11-26', reason: 'DRYING_MOISTURE_LOSS' as const, estimatedCostLoss: 1200 },
+  const txs: CashTransaction[] = [
+    {
+      id: 'tx-cap-deposit',
+      date: '2026-11-25',
+      time: '08:00 AM',
+      type: 'CAPITAL_IN',
+      category: 'Capital Addition',
+      amount: 250000,
+      description: 'Owner capital deposit',
+      paymentMode: 'CASH_DRAWER',
+    },
   ];
+  const shrinkageLogs = [
+    { date: '2026-11-27', reason: 'SPOILAGE_LOSS' as const, estimatedCostLoss: 3500 },
+    { date: '2026-11-27', reason: 'DRYING_MOISTURE_LOSS' as const, estimatedCostLoss: 1200 },
+    { date: '2026-11-26', reason: 'STORAGE_INSPECTION' as const, estimatedCostLoss: 800 },
+    { date: '2026-11-26', reason: 'HANDLING_DAMAGE' as const, estimatedCostLoss: 500 },
+  ];
+  const totalShrinkageCost = 3500 + 1200 + 800 + 500; // 6,000
 
-  // Retained profit subtracts SPOILAGE_LOSS (3,500) -> 16,500 (existing DRYING_MOISTURE_LOSS untouched)
-  const retained = calculateRetainedProfitSummary(sales, txs, [], spoilageLogs);
-  assert.equal(retained.totalEarnedNetProfit, 16500);
-  assert.equal(retained.availableRetainedProfit, 16500);
+  // Retained profit subtracts ALL shrinkage & moisture losses (6,000) -> 14,000
+  const retained = calculateRetainedProfitSummary(sales, txs, [], shrinkageLogs);
+  assert.equal(retained.totalEarnedNetProfit, 14000);
+  assert.equal(retained.availableRetainedProfit, 14000);
 
-  // Payout exceeding net profit after spoilage loss is blocked
+  // Base Capital (total deposited via Capital Addition) is NEVER reduced by moisture loss / shrinkage
+  assert.equal(calculateDepositedBaseCapital(txs), 250000);
+
+  // Payout exceeding net profit after moisture/shrinkage loss is blocked
   const payoutBlocked = applyCreatePayout(
     {
       balances: { DRAWER: 100000, BANK: 100000, WALLET: 0 },
       profitPayouts: [],
       cashTransactions: txs,
       buyerSales: sales,
-      shrinkageLogs: spoilageLogs,
+      shrinkageLogs,
     },
     {
       location: 'DRAWER',
-      amount: 18000,
+      amount: 15000,
       date: '2026-11-27',
       time: '04:00 PM',
     }
@@ -410,7 +427,7 @@ test('SPOILAGE_LOSS reduces retained net profit, today net profit, and working c
   assert.equal(payoutBlocked.success, false);
 
   // Working capital breakdown reflects drop in both inventoryValue and retained profit so baseWorkingCapital stays invariant
-  const beforeSpoilage = calculateWorkingCapitalBreakdown({
+  const beforeLoss = calculateWorkingCapitalBreakdown({
     todayDate: '2026-11-27',
     drawerCash: 200000,
     bankBalance: 0,
@@ -423,23 +440,26 @@ test('SPOILAGE_LOSS reduces retained net profit, today net profit, and working c
     profitPayouts: [],
     shrinkageLogs: [],
   });
-  const afterSpoilage = calculateWorkingCapitalBreakdown({
+  const afterLoss = calculateWorkingCapitalBreakdown({
     todayDate: '2026-11-27',
     drawerCash: 200000,
     bankBalance: 0,
     walletBalance: 0,
-    inventoryValue: 50000 - 3500,
+    inventoryValue: 50000 - totalShrinkageCost,
     uncollectedCredits: 0,
     totalFarmerPayables: 0,
     buyerSales: sales,
     cashTransactions: txs,
     profitPayouts: [],
-    shrinkageLogs: spoilageLogs,
+    shrinkageLogs,
   });
 
-  assert.equal(afterSpoilage.totalWorkingCapital, beforeSpoilage.totalWorkingCapital - 3500);
-  assert.equal(afterSpoilage.todayNetProfit, 16500);
-  assert.equal(afterSpoilage.baseWorkingCapital, beforeSpoilage.baseWorkingCapital);
+  assert.equal(afterLoss.totalWorkingCapital, beforeLoss.totalWorkingCapital - totalShrinkageCost);
+  assert.equal(afterLoss.todayNetProfit, 20000 - (3500 + 1200)); // 15,300
+  assert.equal(afterLoss.previousDaysNetProfit, -(800 + 500)); // -1,300
+  assert.equal(afterLoss.retainedProfitsInCapital, 14000);
+  assert.equal(afterLoss.baseWorkingCapital, beforeLoss.baseWorkingCapital);
+  assert.equal(calculateDepositedBaseCapital(txs), 250000);
 });
 
 test('calculateDepositedBaseCapital sums only Capital Addition deposits and ignores Opening Cash, refunds, expenses, and payouts', () => {
