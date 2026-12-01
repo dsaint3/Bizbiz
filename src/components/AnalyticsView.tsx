@@ -25,6 +25,10 @@ import {
   Scale,
   Trash2,
 } from 'lucide-react';
+import { QuickGraphs } from './QuickGraphs';
+import { PriceHistoryView } from './PriceHistoryView';
+
+type ReportsSubTab = 'REPORTS' | 'GRAPHS' | 'PRICES';
 
 interface AnalyticsViewProps {
   onOpenResetModal: () => void;
@@ -56,6 +60,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   } = useChili();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeSubTab, setActiveSubTab] = useState<ReportsSubTab>('REPORTS');
   const [importText, setImportText] = useState('');
   const [showImport, setShowImport] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
@@ -134,6 +139,62 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* Segmented Toggle inside Reports: Reports | Business Graphs | Price History */}
+      <div
+        role="tablist"
+        aria-label="Reports view mode"
+        className="grid grid-cols-3 gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl max-w-xl"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'REPORTS'}
+          data-testid="reports-subtab-reports"
+          onClick={() => setActiveSubTab('REPORTS')}
+          className={`py-2 px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
+            activeSubTab === 'REPORTS'
+              ? 'bg-emerald-500/15 border border-emerald-500/70 text-emerald-300 shadow-sm'
+              : 'border border-transparent text-slate-400 hover:text-white'
+          }`}
+        >
+          Reports
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'GRAPHS'}
+          data-testid="reports-subtab-graphs"
+          onClick={() => setActiveSubTab('GRAPHS')}
+          className={`py-2 px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
+            activeSubTab === 'GRAPHS'
+              ? 'bg-emerald-500/15 border border-emerald-500/70 text-emerald-300 shadow-sm'
+              : 'border border-transparent text-slate-400 hover:text-white'
+          }`}
+        >
+          Business Graphs
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'PRICES'}
+          data-testid="reports-subtab-prices"
+          onClick={() => setActiveSubTab('PRICES')}
+          className={`py-2 px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
+            activeSubTab === 'PRICES'
+              ? 'bg-emerald-500/15 border border-emerald-500/70 text-emerald-300 shadow-sm'
+              : 'border border-transparent text-slate-400 hover:text-white'
+          }`}
+        >
+          Price History
+        </button>
+      </div>
+
+      {activeSubTab === 'GRAPHS' ? (
+        <QuickGraphs hideSubTabToggle />
+      ) : activeSubTab === 'PRICES' ? (
+        <PriceHistoryView />
+      ) : (
+        <>
       {/* Header */}
       <h1 className="text-2xl font-bold text-white tracking-tight">Audit &amp; Business Analytics</h1>
 
@@ -215,21 +276,21 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <Warehouse className="w-4 h-4" />
                 <span>Chili Stock</span>
               </span>
-              <span className="font-mono">
+              <span className="font-mono tabular-nums">
                 {totalWorkingCapital > 0
                   ? ((inventoryValue / totalWorkingCapital) * 100).toFixed(1)
                   : '0.0'}
                 %
               </span>
             </div>
-            <div className="text-lg font-bold text-white font-mono">
+            <div className="text-lg font-bold text-white font-mono tabular-nums">
               {formatCurrency(inventoryValue)}
             </div>
             <div className="text-slate-400 space-y-1 pt-1 border-t border-slate-700/40">
               {varieties.map((v) => (
-                <div key={v.id} className="flex justify-between">
+                <div key={v.id} className="flex justify-between gap-2 min-w-0">
                   <span className="truncate pr-2">{v.name}:</span>
-                  <span className="font-mono text-slate-200 shrink-0">{formatCurrency(v.netKgInStock * v.avgCostPerKg)}</span>
+                  <span className="font-mono tabular-nums text-slate-200 shrink-0">{formatCurrency(v.netKgInStock * v.avgCostPerKg)}</span>
                 </div>
               ))}
             </div>
@@ -241,24 +302,24 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <Users className="w-4 h-4" />
                 <span>Buyer Receivables</span>
               </span>
-              <span className="font-mono">
+              <span className="font-mono tabular-nums">
                 {totalWorkingCapital > 0
                   ? ((uncollectedCredits / totalWorkingCapital) * 100).toFixed(1)
                   : '0.0'}
                 %
               </span>
             </div>
-            <div className="text-lg font-bold text-white font-mono">
+            <div className="text-lg font-bold text-white font-mono tabular-nums">
               {formatCurrency(uncollectedCredits)}
             </div>
             <div className="text-slate-400 space-y-1 pt-1 border-t border-slate-700/40">
               <div className="flex justify-between">
                 <span>Within 3 Days:</span>
-                <span className="font-mono text-slate-200">{formatCurrency(creditAging.withinThreeDays)}</span>
+                <span className="font-mono tabular-nums text-slate-200">{formatCurrency(creditAging.withinThreeDays)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Delayed (&gt;3 Days):</span>
-                <span className="font-mono text-rose-400 font-semibold">{formatCurrency(creditAging.fourToSevenDays + creditAging.severeOverdue)}</span>
+                <span className="font-mono tabular-nums text-rose-400 font-semibold">{formatCurrency(creditAging.fourToSevenDays + creditAging.severeOverdue)}</span>
               </div>
             </div>
           </div>
@@ -432,7 +493,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           <button
             type="button"
             onClick={onOpenResetModal}
-            className="px-4 py-2.5 bg-rose-950/50 hover:bg-rose-900/70 text-rose-200 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer border border-rose-700/70 ml-auto"
+            className="w-full sm:w-auto sm:ml-auto justify-center px-4 py-2.5 bg-rose-950/50 hover:bg-rose-900/70 text-rose-200 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer border border-rose-700/70"
           >
             <Trash2 className="w-4 h-4 text-rose-400" />
             <span>Reset Data</span>
@@ -470,6 +531,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </form>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };

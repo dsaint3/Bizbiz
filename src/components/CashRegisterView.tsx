@@ -406,7 +406,7 @@ export const CashRegisterView: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <Receipt className="w-4 h-4 text-emerald-400" />
             <h2 className="text-sm font-bold text-white">Daybook & Transfer Log</h2>
-            <div className="flex items-center gap-1 p-0.5 bg-slate-800 rounded-lg text-xs ml-1">
+            <div className="flex items-center gap-1 p-0.5 bg-slate-800 rounded-lg text-xs sm:ml-1">
               <button
                 type="button"
                 onClick={() => setLogMode('DAYBOOK')}
@@ -435,7 +435,7 @@ export const CashRegisterView: React.FC = () => {
               <select
                 value={txTypeFilter}
                 onChange={(e) => setTxTypeFilter(e.target.value)}
-                className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none cursor-pointer"
+                className="min-h-[38px] bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none cursor-pointer"
               >
                 <option value="ALL">All Transaction Types</option>
                 <option value="TRANSFER">Location Transfers</option>
@@ -450,13 +450,13 @@ export const CashRegisterView: React.FC = () => {
 
             {/* Search Input */}
             <div className="relative w-full sm:w-44">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-3" />
               <input
                 type="text"
                 placeholder="Search memo, notes..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500"
+                className="w-full min-h-[38px] pl-8 pr-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500"
               />
             </div>
 
@@ -755,6 +755,7 @@ export const CashRegisterView: React.FC = () => {
                 <label className="block text-xs font-medium text-slate-300 mb-1">Amount to Add (Rs.) *</label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="1"
                   required
                   placeholder="e.g. 500000"
@@ -959,6 +960,7 @@ export const CashRegisterView: React.FC = () => {
                           <input
                             id="eod-exp-amount"
                             type="number"
+                            inputMode="decimal"
                             min="1"
                             step="1"
                             placeholder="e.g. 1500"
@@ -1034,6 +1036,7 @@ export const CashRegisterView: React.FC = () => {
                     <span className="text-xs font-semibold text-slate-200">Rs. 5,000 Notes</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="0"
                       placeholder="Count"
                       value={d5000}
@@ -1046,6 +1049,7 @@ export const CashRegisterView: React.FC = () => {
                     <span className="text-xs font-semibold text-slate-200">Rs. 1,000 Notes</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="0"
                       placeholder="Count"
                       value={d1000}
@@ -1058,6 +1062,7 @@ export const CashRegisterView: React.FC = () => {
                     <span className="text-xs font-semibold text-slate-200">Rs. 500 Notes</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="0"
                       placeholder="Count"
                       value={d500}
@@ -1070,6 +1075,7 @@ export const CashRegisterView: React.FC = () => {
                     <span className="text-xs font-semibold text-slate-200">Rs. 100 Notes</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="0"
                       placeholder="Count"
                       value={d100}
@@ -1082,6 +1088,7 @@ export const CashRegisterView: React.FC = () => {
                     <span className="text-xs font-semibold text-slate-200">Rs. 50 Notes</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="0"
                       placeholder="Count"
                       value={d50}
@@ -1094,6 +1101,7 @@ export const CashRegisterView: React.FC = () => {
                     <span className="text-xs font-semibold text-slate-200">Rs. 20 Notes</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="0"
                       placeholder="Count"
                       value={d20}
@@ -1106,6 +1114,7 @@ export const CashRegisterView: React.FC = () => {
                     <span className="text-xs font-semibold text-slate-200">Loose Coins (Total Rs.)</span>
                     <input
                       type="number"
+                      inputMode="decimal"
                       min="0"
                       placeholder="Total coins"
                       value={coins}

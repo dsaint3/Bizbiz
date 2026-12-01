@@ -259,7 +259,6 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-bold text-white">Make & Download Buyer Receipt</h2>
-              <p className="text-xs text-slate-400">Generate a custom wholesale invoice to download or send to buyers online</p>
             </div>
           </div>
           <button
@@ -400,7 +399,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
           {includeWanni && (
             <div className="p-3.5 bg-slate-800/40 border border-slate-700/60 rounded-xl space-y-2.5">
               <div className="flex justify-between items-center text-xs">
-                <span className="font-bold text-emerald-400">1. Wanni Fresh Green Chilli</span>
+                <span className="font-bold text-emerald-400">1. Wanni</span>
                 <span className="font-mono text-slate-300 font-bold">
                   Subtotal: Rs. {wanniTotal.toLocaleString('en-LK')}
                 </span>
@@ -410,6 +409,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <label className="block text-[11px] text-slate-400 mb-1">Bags</label>
                   <input
                     type="number"
+                    inputMode="numeric"
                     min="1"
                     placeholder="Bags"
                     value={wanniBags}
@@ -421,6 +421,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <label className="block text-[11px] text-slate-400 mb-1">Net Weight (kg) *</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     placeholder="Kg"
                     value={wanniWeight}
@@ -432,6 +433,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <label className="block text-[11px] text-slate-400 mb-1">Rate / kg (Rs.) *</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     placeholder="Rate"
                     value={wanniRate}
@@ -447,7 +449,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
           {includeMich && (
             <div className="p-3.5 bg-slate-800/40 border border-slate-700/60 rounded-xl space-y-2.5">
               <div className="flex justify-between items-center text-xs">
-                <span className="font-bold text-amber-400">2. MICH Hybrid Green Chilli</span>
+                <span className="font-bold text-amber-400">2. MICH</span>
                 <span className="font-mono text-slate-300 font-bold">
                   Subtotal: Rs. {michTotal.toLocaleString('en-LK')}
                 </span>
@@ -457,6 +459,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <label className="block text-[11px] text-slate-400 mb-1">Bags</label>
                   <input
                     type="number"
+                    inputMode="numeric"
                     min="1"
                     placeholder="Bags"
                     value={michBags}
@@ -468,6 +471,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <label className="block text-[11px] text-slate-400 mb-1">Net Weight (kg) *</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     placeholder="Kg"
                     value={michWeight}
@@ -479,6 +483,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <label className="block text-[11px] text-slate-400 mb-1">Rate / kg (Rs.) *</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     placeholder="Rate"
                     value={michRate}
@@ -539,6 +544,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     max={totalAmount}
                     value={cashPaidNow}

@@ -203,7 +203,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
         <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-800/80 rounded-lg text-xs font-medium">
           <button
             onClick={() => setFilterTab('ALL')}
-            className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               filterTab === 'ALL' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -211,7 +211,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
           </button>
           <button
             onClick={() => setFilterTab('DUE_TODAY')}
-            className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               filterTab === 'DUE_TODAY' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -219,7 +219,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
           </button>
           <button
             onClick={() => setFilterTab('OVERDUE')}
-            className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               filterTab === 'OVERDUE' ? 'bg-rose-900/60 text-rose-300 shadow-sm' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -227,7 +227,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
           </button>
           <button
             onClick={() => setFilterTab('PAID')}
-            className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               filterTab === 'PAID' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -235,15 +235,15 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
           </button>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
           <select
             value={varietyFilter}
             onChange={(e) => setVarietyFilter(e.target.value)}
-            className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none cursor-pointer"
+            className="min-h-[38px] bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none cursor-pointer"
           >
             <option value="ALL">All Chilli Varieties</option>
-            <option value="Wanni">Wanni Green Only</option>
-            <option value="MICH">MICH Green Only</option>
+            <option value="Wanni">Wanni Only</option>
+            <option value="MICH">MICH Only</option>
           </select>
 
           <div className="relative w-full sm:w-60">
@@ -253,7 +253,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
               placeholder="Search buyer, phone, invoice..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500"
+              className="w-full min-h-[38px] pl-9 pr-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500"
             />
           </div>
         </div>
@@ -266,7 +266,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
             <thead className="bg-slate-800/80 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
               <tr>
                 <th className="px-4 py-3">Buyer & Invoice</th>
-                <th className="px-4 py-3">Chili Variety</th>
+                <th className="px-4 py-3">Variety / Item</th>
                 <th className="px-4 py-3">Quantity</th>
                 <th className="px-4 py-3 text-right">Total Sale</th>
                 <th className="px-4 py-3 text-right">Paid</th>
@@ -419,6 +419,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                 </label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="1"
                   required
                   value={paymentAmount}

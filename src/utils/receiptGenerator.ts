@@ -30,7 +30,7 @@ export function generateReceiptWhatsAppText(sale: BuyerSale, businessName: strin
   text += `*ITEMS WEIGH-IN BREAKDOWN:*\n`;
 
   items.forEach((item, index) => {
-    text += `${index + 1}. *${item.varietyName} Green Chilli*\n`;
+    text += `${index + 1}. *${item.varietyName}*\n`;
     text += `   • ${item.bagsCount} Bags · ${formatWeight(item.netWeightKg)}\n`;
     text += `   • Rate: Rs. ${item.ratePerKg.toLocaleString('en-LK')}/kg\n`;
     text += `   • Subtotal: Rs. ${item.lineTotal.toLocaleString('en-LK')}\n`;
@@ -211,7 +211,7 @@ export function downloadReceiptPNG(
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`${item.varietyName} Green`, 42, y);
+    ctx.fillText(`${item.varietyName}`, 42, y);
 
     ctx.font = '12px monospace';
     ctx.textAlign = 'center';

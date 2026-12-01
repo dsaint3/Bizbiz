@@ -576,7 +576,7 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
               {/* Wanni */}
               <div className="bg-slate-800/30 border border-slate-700/50 rounded-lg p-4 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-white text-sm">Wanni Chilli</span>
+                  <span className="font-bold text-white text-sm">Wanni</span>
                   <span className="text-xs font-mono text-emerald-400 font-bold">
                     +{formatCurrency(selectedSummary.varietyBreakdown.wanniProfit)}
                   </span>
@@ -600,7 +600,7 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
               {/* MICH */}
               <div className="bg-slate-800/30 border border-slate-700/50 rounded-lg p-4 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-white text-sm">MICH Chilli</span>
+                  <span className="font-bold text-white text-sm">MICH</span>
                   <span className="text-xs font-mono text-emerald-400 font-bold">
                     +{formatCurrency(selectedSummary.varietyBreakdown.michProfit)}
                   </span>

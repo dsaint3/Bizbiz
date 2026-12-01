@@ -248,6 +248,7 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
               <input
                 id="daily-expense-amount"
                 type="number"
+                inputMode="decimal"
                 min="1"
                 step="1"
                 required

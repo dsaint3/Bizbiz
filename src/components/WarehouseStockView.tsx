@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { FarmerPurchase } from '../types';
 import { formatCurrency, formatWeight } from '../utils/tradingMath';
-import { buildStockTileGroups, StockTileItem } from '../utils/stockDisplay';
+import { buildCropStockCards, CropStockCardGroup, StockTileItem } from '../utils/stockDisplay';
 import { exportWarehouseStockCSV, exportFarmerPurchasesCSV } from '../utils/exportData';
 import { StockTileActionModal } from './StockTileActionModal';
 import {
@@ -13,6 +13,8 @@ import {
   Scale,
   Banknote,
   Search,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 export const WarehouseStockView: React.FC = () => {
@@ -37,6 +39,7 @@ export const WarehouseStockView: React.FC = () => {
   const [shrinkageVarietyFilter, setShrinkageVarietyFilter] = useState<string>('ALL');
   const [shrinkageSearch, setShrinkageSearch] = useState<string>('');
   const [selectedStockTile, setSelectedStockTile] = useState<StockTileItem | null>(null);
+  const [expandedCrops, setExpandedCrops] = useState<Record<string, boolean>>({});
 
   // Shrinkage modal
   const [isShrinkageModalOpen, setIsShrinkageModalOpen] = useState(false);
@@ -58,10 +61,14 @@ export const WarehouseStockView: React.FC = () => {
 
   const selectedVariety = varieties.find((v) => v.id === selectedVarietyId);
 
-  const { chilliTiles, otherTiles } = useMemo(
-    () => buildStockTileGroups(varieties, stockLots, todayDate),
+  const cropCards: CropStockCardGroup[] = useMemo(
+    () => buildCropStockCards(varieties, stockLots, todayDate),
     [varieties, stockLots, todayDate]
   );
+
+  const toggleCropBatches = (cropKey: string) => {
+    setExpandedCrops((prev) => ({ ...prev, [cropKey]: !prev[cropKey] }));
+  };
 
   const filteredShrinkageLogs = useMemo(() => {
     return shrinkageLogs.filter((log) => {
@@ -150,239 +157,219 @@ export const WarehouseStockView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Chilli Warehouse & Inventory</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Real-time stock valuation for Wanni & MICH chilli, farmer scale tickets, and pay-later settlements.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => exportWarehouseStockCSV(varieties, shrinkageLogs)}
-            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-            title="Download Stock & Shrinkage CSV"
-          >
-            <Download className="w-4 h-4 text-emerald-400" />
-            <span>Export Stock CSV</span>
-          </button>
-
-          <button
-            onClick={() => exportFarmerPurchasesCSV(farmerPurchases)}
-            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-            title="Download Farmer Purchases & Payables CSV"
-          >
-            <Download className="w-4 h-4 text-amber-400" />
-            <span>Export Purchases CSV</span>
-          </button>
-
-          <button
-            onClick={() => setIsShrinkageModalOpen(true)}
-            className="px-3.5 py-2 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Droplets className="w-4 h-4 text-amber-400" />
-            <span>Log Moisture Loss</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Warehouse Summary Totals */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Total Warehouse Valuation:</span>
-          <div className="text-2xl font-bold text-amber-400 font-mono mt-1 tabular-nums">
-            {formatCurrency(inventoryValue)}
-          </div>
-          <span className="text-[11px] text-slate-500 mt-1 block">Based on weighted purchase cost (WAC)</span>
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Total Bags in Storage:</span>
-          <div className="text-2xl font-bold text-white font-mono mt-1 tabular-nums">
-            {totalBagsInStock} Bags
-          </div>
-          <span className="text-[11px] text-slate-500 mt-1 block">Across warehouse storage stacks</span>
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Total Stock Weight:</span>
-          <div className="text-2xl font-bold text-white font-mono mt-1 tabular-nums">
-            {formatWeight(totalKgInStock)}
-          </div>
-          <span className="text-[11px] text-slate-500 mt-1 block">Total physical warehouse stock</span>
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <span className="text-xs text-slate-400">Farmer Payables Owed:</span>
-          <div className={`text-2xl font-bold font-mono mt-1 tabular-nums ${totalFarmerPayables > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
-            {formatCurrency(totalFarmerPayables)}
-          </div>
-          <span className="text-[11px] text-slate-500 mt-1 block">
-            {totalFarmerPayables > 0 ? 'Pending deferred payments to farmers' : 'All farmers 100% paid'}
-          </span>
-        </div>
-      </div>
-
-      {/* Top Row: Wanni & MICH Price Batch Tiles */}
+    <div className="space-y-4 sm:space-y-5">
+      {/* Top Section: One Card Per Crop (Wanni, MICH, and active produce items) */}
       <div
-        data-testid="chilli-stock-row"
-        className={`grid gap-3 ${
-          chilliTiles.length <= 2
-            ? 'grid-cols-2'
-            : chilliTiles.length === 3
-            ? 'grid-cols-2 md:grid-cols-3'
-            : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
-        }`}
+        data-testid="crop-stock-grid"
+        className="grid grid-cols-1 md:grid-cols-2 gap-3"
       >
-        {chilliTiles.map((tile: StockTileItem) => {
-          const badgeClasses =
-            tile.ageSeverity === 'red'
-              ? 'bg-rose-950/70 text-rose-300 border-rose-700/70'
-              : tile.ageSeverity === 'amber'
-              ? 'bg-amber-950/70 text-amber-300 border-amber-700/70'
-              : 'bg-slate-800 text-slate-300 border-slate-700';
+        {cropCards.map((card) => {
+          const isExpanded = Boolean(expandedCrops[card.cropKey]);
+          const batchCount = card.activeBatches.length;
 
-          const tileContent = (
-            <>
-              <div className="flex items-start justify-between gap-2 w-full">
-                <h3 className="text-sm sm:text-base font-bold text-white leading-tight truncate">
-                  {tile.itemName}
-                </h3>
+          return (
+            <div
+              key={card.cropKey}
+              data-testid="crop-stock-card"
+              data-crop-key={card.cropKey}
+              className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 sm:p-4 flex flex-col gap-3 min-w-0"
+            >
+              {/* Card Header: Crop Name (Left) + Bold Total Stock Weight in kg (Right) */}
+              <div className="flex items-center justify-between gap-3 min-w-0">
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-bold text-white leading-tight truncate">
+                    {card.itemName}
+                  </h2>
+                  {card.totalBags > 0 && (
+                    <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                      {card.totalBags} {card.totalBags === 1 ? 'bag' : 'bags'} · {formatCurrency(card.totalValue)}
+                    </span>
+                  )}
+                  {card.totalBags === 0 && card.totalWeightKg > 0 && (
+                    <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                      {formatCurrency(card.totalValue)}
+                    </span>
+                  )}
+                </div>
+
                 <span
-                  data-testid="stock-age-badge"
-                  className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border whitespace-nowrap shrink-0 ${badgeClasses}`}
+                  data-testid="crop-total-weight"
+                  className="text-lg sm:text-xl font-extrabold font-mono text-white tabular-nums whitespace-nowrap shrink-0"
                 >
-                  {tile.ageDays} {tile.ageDays === 1 ? 'day' : 'days'}
+                  {formatWeight(card.totalWeightKg)}
                 </span>
               </div>
 
-              <div className="space-y-2 pt-2 border-t border-slate-800/80 w-full">
-                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
-                  <span className="text-[11px] text-slate-400">Remaining Weight</span>
-                  <span className="text-sm sm:text-base font-bold text-white font-mono tabular-nums whitespace-nowrap">
-                    {formatWeight(tile.remainingWeightKg)}
-                  </span>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
-                  <span className="text-[11px] text-slate-400">Purchase Price</span>
-                  <span className="text-xs sm:text-sm font-semibold text-emerald-400 font-mono tabular-nums whitespace-nowrap">
-                    Rs. {tile.ratePerKg.toLocaleString('en-LK')}/kg
-                  </span>
-                </div>
-              </div>
-            </>
-          );
-
-          if (tile.isEmptyPlaceholder || tile.remainingWeightKg <= 0) {
-            return (
-              <div
-                key={tile.key}
-                data-testid="stock-tile"
-                data-item-kind={tile.kind}
-                data-age-severity={tile.ageSeverity}
-                className="bg-slate-900 border border-slate-800 rounded-xl p-3 sm:p-4 flex flex-col justify-between gap-2.5 sm:gap-3 opacity-75"
+              {/* Tap-to-Expand Price Batches Toggle */}
+              <button
+                type="button"
+                data-testid="crop-batches-toggle"
+                aria-expanded={isExpanded}
+                onClick={() => toggleCropBatches(card.cropKey)}
+                className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700/80 flex items-center justify-between gap-2 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
               >
-                {tileContent}
-              </div>
-            );
-          }
+                <span className="flex items-center gap-2">
+                  <span>Price Batches</span>
+                  <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-emerald-300 tabular-nums">
+                    {batchCount}
+                  </span>
+                </span>
+                {isExpanded ? (
+                  <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                )}
+              </button>
 
-          return (
-            <button
-              key={tile.key}
-              type="button"
-              onClick={() => setSelectedStockTile(tile)}
-              data-testid="stock-tile"
-              data-item-kind={tile.kind}
-              data-age-severity={tile.ageSeverity}
-              aria-label={`Sell or manage ${tile.itemName} at Rs. ${tile.ratePerKg} per kg (${formatWeight(tile.remainingWeightKg)} left)`}
-              className="bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/60 rounded-xl p-3 sm:p-4 flex flex-col justify-between gap-2.5 sm:gap-3 text-left transition-colors cursor-pointer"
-            >
-              {tileContent}
-            </button>
+              {/* Expandable Active Price Batches List */}
+              {isExpanded && (
+                <div
+                  data-testid="crop-batches-panel"
+                  className="space-y-2 pt-1 border-t border-slate-800/80"
+                >
+                  {batchCount === 0 ? (
+                    <div className="py-2.5 px-3 rounded-lg bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400 text-center">
+                      No active batches in stock
+                    </div>
+                  ) : (
+                    card.activeBatches.map((batch) => {
+                      const badgeClasses =
+                        batch.ageSeverity === 'red'
+                          ? 'bg-rose-950/70 text-rose-300 border-rose-700/70'
+                          : batch.ageSeverity === 'amber'
+                          ? 'bg-amber-950/70 text-amber-300 border-amber-700/70'
+                          : 'bg-slate-800 text-slate-300 border-slate-700';
+
+                      return (
+                        <button
+                          key={batch.key}
+                          type="button"
+                          data-testid="crop-batch-row"
+                          onClick={() => setSelectedStockTile(batch)}
+                          aria-label={`Manage ${batch.itemName} batch bought at Rs. ${batch.ratePerKg} per kg (${formatWeight(batch.remainingWeightKg)} left)`}
+                          className="w-full min-h-[44px] px-3 py-2.5 rounded-lg bg-slate-950/70 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/60 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs sm:text-sm font-bold font-mono text-emerald-400 tabular-nums whitespace-nowrap">
+                                Rs. {batch.ratePerKg.toLocaleString('en-LK')}/kg
+                              </span>
+                              <span
+                                data-testid="stock-age-badge"
+                                className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded border whitespace-nowrap ${badgeClasses}`}
+                              >
+                                {batch.ageDays} {batch.ageDays === 1 ? 'day' : 'days'}
+                              </span>
+                            </div>
+                            {batch.purchaseDate && (
+                              <div className="text-[11px] font-mono text-slate-400">
+                                {batch.purchaseDate}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <div className="text-sm font-bold font-mono text-white tabular-nums whitespace-nowrap">
+                              {formatWeight(batch.remainingWeightKg)}
+                            </div>
+                            {batch.remainingBags > 0 && (
+                              <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+                                {batch.remainingBags} {batch.remainingBags === 1 ? 'bag' : 'bags'}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
           );
         })}
       </div>
 
-      {/* Flat 2-Column Grid Below: All Other Bought Items (No Wrapper Box) */}
-      {otherTiles.length > 0 && (
-        <div
-          data-testid="other-stock-grid"
-          className="grid grid-cols-2 gap-3"
-        >
-          {otherTiles.map((tile: StockTileItem) => {
-            const badgeClasses =
-              tile.ageSeverity === 'red'
-                ? 'bg-rose-950/70 text-rose-300 border-rose-700/70'
-                : tile.ageSeverity === 'amber'
-                ? 'bg-amber-950/70 text-amber-300 border-amber-700/70'
-                : 'bg-slate-800 text-slate-300 border-slate-700';
-
-            return (
-              <button
-                key={tile.key}
-                type="button"
-                onClick={() => setSelectedStockTile(tile)}
-                data-testid="stock-tile"
-                data-item-kind={tile.kind}
-                data-age-severity={tile.ageSeverity}
-                aria-label={`Sell or manage ${tile.itemName} at Rs. ${tile.ratePerKg} per kg (${formatWeight(tile.remainingWeightKg)} left)`}
-                className="bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/60 rounded-xl p-3 sm:p-4 flex flex-col justify-between gap-2.5 sm:gap-3 text-left transition-colors cursor-pointer"
-              >
-                <div className="flex items-start justify-between gap-2 w-full">
-                  <h3 className="text-sm sm:text-base font-bold text-white leading-tight truncate">
-                    {tile.itemName}
-                  </h3>
-                  <span
-                    data-testid="stock-age-badge"
-                    className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border whitespace-nowrap shrink-0 ${badgeClasses}`}
-                  >
-                    {tile.ageDays} {tile.ageDays === 1 ? 'day' : 'days'}
-                  </span>
-                </div>
-
-                <div className="space-y-2 pt-2 border-t border-slate-800/80 w-full">
-                  <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
-                    <span className="text-[11px] text-slate-400">Remaining Weight</span>
-                    <span className="text-sm sm:text-base font-bold text-white font-mono tabular-nums whitespace-nowrap">
-                      {formatWeight(tile.remainingWeightKg)}
-                    </span>
-                  </div>
-                  <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
-                    <span className="text-[11px] text-slate-400">Purchase Price</span>
-                    <span className="text-xs sm:text-sm font-semibold text-emerald-400 font-mono tabular-nums whitespace-nowrap">
-                      Rs. {tile.ratePerKg.toLocaleString('en-LK')}/kg
-                    </span>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+      {/* Compact 2x2 Summary Grid */}
+      <div data-testid="stock-summary-grid" className="grid grid-cols-2 gap-2.5 sm:gap-3">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 sm:p-3.5 min-w-0">
+          <span className="text-[11px] sm:text-xs text-slate-400 block truncate">Warehouse Value</span>
+          <div className="text-lg sm:text-2xl font-bold text-amber-400 font-mono mt-0.5 tabular-nums truncate">
+            {formatCurrency(inventoryValue)}
+          </div>
         </div>
-      )}
+
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 sm:p-3.5 min-w-0">
+          <span className="text-[11px] sm:text-xs text-slate-400 block truncate">Total Weight</span>
+          <div className="text-lg sm:text-2xl font-bold text-white font-mono mt-0.5 tabular-nums truncate">
+            {formatWeight(totalKgInStock)}
+          </div>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 sm:p-3.5 min-w-0">
+          <span className="text-[11px] sm:text-xs text-slate-400 block truncate">Total Bags</span>
+          <div className="text-lg sm:text-2xl font-bold text-white font-mono mt-0.5 tabular-nums truncate">
+            {totalBagsInStock} Bags
+          </div>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 sm:p-3.5 min-w-0">
+          <span className="text-[11px] sm:text-xs text-slate-400 block truncate">Farmer Owed</span>
+          <div
+            className={`text-lg sm:text-2xl font-bold font-mono mt-0.5 tabular-nums truncate ${
+              totalFarmerPayables > 0 ? 'text-rose-400' : 'text-emerald-400'
+            }`}
+          >
+            {formatCurrency(totalFarmerPayables)}
+          </div>
+        </div>
+      </div>
+
+      {/* Single-Row Action Bar */}
+      <div data-testid="stock-actions-row" className="grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={() => setIsShrinkageModalOpen(true)}
+          className="min-h-[44px] px-2 sm:px-3 py-2 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer text-center leading-tight min-w-0"
+        >
+          <Droplets className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span>Log Moisture Loss</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => exportWarehouseStockCSV(varieties, shrinkageLogs)}
+          className="min-h-[44px] px-2 sm:px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer text-center leading-tight min-w-0"
+          title="Download Stock & Shrinkage CSV"
+        >
+          <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span>Export Stock</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => exportFarmerPurchasesCSV(farmerPurchases)}
+          className="min-h-[44px] px-2 sm:px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer text-center leading-tight min-w-0"
+          title="Download Farmer Purchases & Payables CSV"
+        >
+          <Download className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span>Export Purchases</span>
+        </button>
+      </div>
 
       {/* SECTION: Farmer Inward Purchases & Pay-Later Settlements */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow space-y-4">
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 shadow space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <Scale className="w-5 h-5 text-red-500" />
-              <span>Farmer Purchases & Pay-Later Ledger</span>
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Review all scale intake vouchers, spot cash paid, and settle pending pay-later debts to farmers.
-            </p>
-          </div>
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <Scale className="w-5 h-5 text-red-500 shrink-0" />
+            <span>Farmer Purchases & Pay-Later Ledger</span>
+          </h2>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
             {/* Filter buttons */}
-            <div className="bg-slate-800 p-1 rounded-lg flex text-xs">
+            <div className="bg-slate-800 p-1 rounded-lg flex flex-wrap gap-1 text-xs">
               <button
                 onClick={() => setPurchaseFilter('ALL')}
-                className={`px-3 py-1 rounded transition-colors cursor-pointer ${
+                className={`min-h-[34px] px-2.5 py-1 rounded transition-colors cursor-pointer ${
                   purchaseFilter === 'ALL' ? 'bg-slate-700 text-white font-bold' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -390,7 +377,7 @@ export const WarehouseStockView: React.FC = () => {
               </button>
               <button
                 onClick={() => setPurchaseFilter('UNPAID')}
-                className={`px-3 py-1 rounded transition-colors cursor-pointer ${
+                className={`min-h-[34px] px-2.5 py-1 rounded transition-colors cursor-pointer ${
                   purchaseFilter === 'UNPAID' ? 'bg-amber-900/60 text-amber-300 font-bold' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -398,7 +385,7 @@ export const WarehouseStockView: React.FC = () => {
               </button>
               <button
                 onClick={() => setPurchaseFilter('PAID')}
-                className={`px-3 py-1 rounded transition-colors cursor-pointer ${
+                className={`min-h-[34px] px-2.5 py-1 rounded transition-colors cursor-pointer ${
                   purchaseFilter === 'PAID' ? 'bg-emerald-950/60 text-emerald-300 font-bold' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -407,14 +394,14 @@ export const WarehouseStockView: React.FC = () => {
             </div>
 
             {/* Search */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
+            <div className="relative w-full sm:w-48">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-3" />
               <input
                 type="text"
                 placeholder="Search farmer, phone, village..."
                 value={purchaseSearch}
                 onChange={(e) => setPurchaseSearch(e.target.value)}
-                className="pl-8 pr-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500 w-48"
+                className="w-full min-h-[38px] pl-8 pr-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500"
               />
             </div>
           </div>
@@ -530,23 +517,18 @@ export const WarehouseStockView: React.FC = () => {
       </div>
 
       {/* Shrinkage Loss History & Moisture Guard */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow space-y-4">
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 shadow space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <Droplets className="w-5 h-5 text-amber-400" />
-              <span>Fresh Green Transpiration & Shrinkage History</span>
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Green chilli loses moisture weight while sitting in warehouse. Log drop tests to ensure cost accuracy.
-            </p>
-          </div>
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <Droplets className="w-5 h-5 text-amber-400 shrink-0" />
+            <span>Transpiration & Shrinkage History</span>
+          </h2>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
             <select
               value={shrinkageVarietyFilter}
               onChange={(e) => setShrinkageVarietyFilter(e.target.value)}
-              className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none"
+              className="min-h-[38px] bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none"
             >
               <option value="ALL">All Items</option>
               {Array.from(
@@ -565,7 +547,7 @@ export const WarehouseStockView: React.FC = () => {
               placeholder="Search notes or reason..."
               value={shrinkageSearch}
               onChange={(e) => setShrinkageSearch(e.target.value)}
-              className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none w-44"
+              className="min-h-[38px] bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none w-full sm:w-44"
             />
           </div>
         </div>
@@ -664,6 +646,7 @@ export const WarehouseStockView: React.FC = () => {
                 </label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="1"
                   max={settlingPurchase.unpaidPayableToFarmer}
                   required
@@ -832,6 +815,7 @@ export const WarehouseStockView: React.FC = () => {
                 </label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   step="0.5"
                   min="0.5"
                   required

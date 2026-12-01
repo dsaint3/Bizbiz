@@ -20,7 +20,11 @@ import {
 } from 'lucide-react';
 import { PriceHistoryView } from './PriceHistoryView';
 
-export const QuickGraphs: React.FC = () => {
+interface QuickGraphsProps {
+  hideSubTabToggle?: boolean;
+}
+
+export const QuickGraphs: React.FC<QuickGraphsProps> = ({ hideSubTabToggle = false }) => {
   const {
     dailyProfitsHistory,
     todayDate,
@@ -136,42 +140,44 @@ export const QuickGraphs: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Segmented Sub-Tab Toggle: Business Graphs | Price History */}
-      <div
-        role="tablist"
-        aria-label="Graphs view mode"
-        className="grid grid-cols-2 gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-xl max-w-md"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubTab === 'BUSINESS'}
-          data-testid="graphs-subtab-business"
-          onClick={() => setActiveSubTab('BUSINESS')}
-          className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
-            activeSubTab === 'BUSINESS'
-              ? 'bg-emerald-500/15 border border-emerald-500/70 text-emerald-300 shadow-sm'
-              : 'border border-transparent text-slate-400 hover:text-white'
-          }`}
+      {!hideSubTabToggle && (
+        <div
+          role="tablist"
+          aria-label="Graphs view mode"
+          className="grid grid-cols-2 gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-xl max-w-md"
         >
-          Business Graphs
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubTab === 'PRICES'}
-          data-testid="graphs-subtab-prices"
-          onClick={() => setActiveSubTab('PRICES')}
-          className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
-            activeSubTab === 'PRICES'
-              ? 'bg-emerald-500/15 border border-emerald-500/70 text-emerald-300 shadow-sm'
-              : 'border border-transparent text-slate-400 hover:text-white'
-          }`}
-        >
-          Price History
-        </button>
-      </div>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'BUSINESS'}
+            data-testid="graphs-subtab-business"
+            onClick={() => setActiveSubTab('BUSINESS')}
+            className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+              activeSubTab === 'BUSINESS'
+                ? 'bg-emerald-500/15 border border-emerald-500/70 text-emerald-300 shadow-sm'
+                : 'border border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            Business Graphs
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'PRICES'}
+            data-testid="graphs-subtab-prices"
+            onClick={() => setActiveSubTab('PRICES')}
+            className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+              activeSubTab === 'PRICES'
+                ? 'bg-emerald-500/15 border border-emerald-500/70 text-emerald-300 shadow-sm'
+                : 'border border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            Price History
+          </button>
+        </div>
+      )}
 
-      {activeSubTab === 'PRICES' ? (
+      {!hideSubTabToggle && activeSubTab === 'PRICES' ? (
         <PriceHistoryView />
       ) : (
         <>
@@ -529,7 +535,7 @@ export const QuickGraphs: React.FC = () => {
             {/* Wanni Progress */}
             <div className="space-y-1.5">
               <div className="flex justify-between text-xs">
-                <span className="font-semibold text-white">Wanni Green Chilli:</span>
+                <span className="font-semibold text-white">Wanni:</span>
                 <span className="font-mono text-slate-300">
                   {formatWeight(wanniSoldKg)} sold ({wanniSoldShare}%)
                 </span>
@@ -549,7 +555,7 @@ export const QuickGraphs: React.FC = () => {
             {/* MICH Progress */}
             <div className="space-y-1.5 pt-2">
               <div className="flex justify-between text-xs">
-                <span className="font-semibold text-white">MICH Hybrid Green Chilli:</span>
+                <span className="font-semibold text-white">MICH:</span>
                 <span className="font-mono text-slate-300">
                   {formatWeight(michSoldKg)} sold ({michSoldShare}%)
                 </span>

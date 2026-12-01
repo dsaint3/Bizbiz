@@ -187,7 +187,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, sal
                   {items.map((it, idx) => (
                     <tr key={idx} className="text-slate-800">
                       <td className="py-3 font-semibold text-slate-900">
-                        {it.varietyName} Green Chilli
+                        {it.varietyName}
                       </td>
                       <td className="py-3 text-center font-mono">
                         {it.bagsCount > 0 ? `${it.bagsCount} bags` : '—'}

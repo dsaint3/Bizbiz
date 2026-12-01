@@ -78,6 +78,10 @@ import {
   channelToLocation,
 } from '../utils/treasuryMath';
 import { normalizePriceItemIdentity } from '../utils/priceHistory';
+import {
+  allocateBuyBillAcrossItems,
+  computeBuyBillSummary,
+} from '../utils/transactionBill';
 
 interface ChiliContextType {
   varieties: ChiliVariety[];
@@ -149,6 +153,31 @@ interface ChiliContextType {
     paymentModeForCash?: 'CASH' | 'BANK_UPI' | 'WALLET';
     notes?: string;
   }) => { success: boolean; message: string; purchase?: FarmerPurchase };
+
+  addFarmerPurchaseBill: (data: {
+    farmerName: string;
+    phone: string;
+    village: string;
+    items: Array<{
+      varietyId?: string;
+      customItemName?: string;
+      bagsCount?: number;
+      grossWeightKg: number;
+      ratePerKg: number;
+    }>;
+    unloadingLaborFee: number;
+    weighScaleFee: number;
+    paymentType?: 'FULL_CASH' | 'PAY_LATER' | 'SPLIT';
+    cashPaidNow?: number;
+    paymentDueDate?: string;
+    paymentModeForCash?: 'CASH' | 'BANK_UPI' | 'WALLET';
+    notes?: string;
+  }) => {
+    success: boolean;
+    message: string;
+    purchases?: FarmerPurchase[];
+    billVoucherNo?: string;
+  };
 
   updateFarmerPurchase: (input: PurchaseEditInput) => { success: boolean; message: string };
 
@@ -282,6 +311,13 @@ interface ChiliContextType {
     sellRatePerKg?: number;
     notes?: string;
   }) => { success: boolean; message: string; entry?: ManualMarketRateEntry };
+
+  setDailyBuyingRate: (input: {
+    date: string;
+    varietyId?: string;
+    itemName: string;
+    buyRatePerKg: number | null;
+  }) => void;
 
   resetToDemoData: () => void;
   wipeAllLedgerData: () => Promise<void>;
@@ -1015,6 +1051,249 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setFarmerPurchases((prev) => [newPurchase, ...prev]);
 
     return { success: true, message: 'Farmer purchase recorded successfully', purchase: newPurchase };
+  };
+
+  // Action: Atomic Multi-Item Farmer Purchase Bill (Chilli + Any Produce Items Together)
+  const addFarmerPurchaseBill: ChiliContextType['addFarmerPurchaseBill'] = (data) => {
+    const validInputItems = (data.items || []).filter(
+      (it) => Number(it.grossWeightKg) > 0 || Number(it.ratePerKg) > 0 || (it.customItemName || '').trim()
+    );
+    if (validInputItems.length === 0) {
+      return { success: false, message: 'Please add at least one item with weight and price' };
+    }
+
+    const workingVarieties = [...varieties];
+    const resolvedItems: Array<{
+      rowId: string;
+      variety: ChiliVariety;
+      bagsCount: number;
+      weightKg: number;
+      ratePerKg: number;
+    }> = [];
+
+    for (let idx = 0; idx < validInputItems.length; idx++) {
+      const it = validInputItems[idx];
+      const trimmedCustom = it.customItemName?.trim();
+      let variety: ChiliVariety | undefined;
+
+      if (trimmedCustom) {
+        variety = workingVarieties.find(
+          (v) => v.name.trim().toLowerCase() === trimmedCustom.toLowerCase()
+        );
+        if (!variety) {
+          const slug = trimmedCustom
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '');
+          variety = {
+            id: `var-${slug || `${Date.now()}-${idx}`}`,
+            name: trimmedCustom,
+            localName: trimmedCustom,
+            grade: 'Commercial Green',
+            bagsInStock: 0,
+            netKgInStock: 0,
+            avgCostPerKg: Number(it.ratePerKg) || 0,
+            benchmarkMarketRate: 0,
+          };
+          workingVarieties.push(variety);
+        }
+      } else if (it.varietyId) {
+        variety = workingVarieties.find((v) => v.id === it.varietyId);
+      }
+
+      if (!variety) {
+        return { success: false, message: `Item #${idx + 1}: Please select or enter an item name` };
+      }
+      if (!(Number(it.grossWeightKg) > 0)) {
+        return { success: false, message: `${variety.name}: Weight (kg) must be greater than zero` };
+      }
+      if (!(Number(it.ratePerKg) > 0)) {
+        return { success: false, message: `${variety.name}: Price per kg must be greater than zero` };
+      }
+
+      resolvedItems.push({
+        rowId: `bill-${idx}`,
+        variety,
+        bagsCount: Math.max(0, Math.round(it.bagsCount || 0)),
+        weightKg: Number(it.grossWeightKg),
+        ratePerKg: Number(it.ratePerKg),
+      });
+    }
+
+    const hasChilli = resolvedItems.some(
+      (r) =>
+        r.variety.id === 'var-wanni' ||
+        r.variety.id === 'var-mich' ||
+        r.variety.name.toLowerCase() === 'wanni' ||
+        r.variety.name.toLowerCase() === 'mich'
+    );
+    const resolvedFarmerName = data.farmerName.trim() || (hasChilli ? '' : 'Market Supplier');
+    if (!resolvedFarmerName) {
+      return { success: false, message: 'Farmer name is required' };
+    }
+
+    const paymentType = data.paymentType || 'FULL_CASH';
+    const paymentMode = data.paymentModeForCash || 'CASH';
+
+    const billSummary = computeBuyBillSummary(
+      resolvedItems.map((r) => ({
+        rowId: r.rowId,
+        itemName: r.variety.name,
+        varietyId: r.variety.id,
+        weightKg: r.weightKg,
+        ratePerKg: r.ratePerKg,
+        bagsCount: r.bagsCount,
+      })),
+      data.unloadingLaborFee,
+      data.weighScaleFee,
+      paymentType,
+      data.cashPaidNow ?? 0
+    );
+
+    const actualCashPaid = billSummary.actualCashPaid;
+
+    if (actualCashPaid > 0) {
+      if (paymentMode === 'CASH' && actualCashPaid > drawerCash) {
+        return {
+          success: false,
+          message: `Insufficient cash in drawer! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${drawerCash.toLocaleString('en-LK')}. Choose 'Pay Later' or use another location.`,
+        };
+      }
+      if (paymentMode === 'BANK_UPI' && actualCashPaid > bankBalance) {
+        return {
+          success: false,
+          message: `Insufficient bank balance! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${bankBalance.toLocaleString('en-LK')}.`,
+        };
+      }
+      if (paymentMode === 'WALLET' && actualCashPaid > walletBalance) {
+        return {
+          success: false,
+          message: `Insufficient wallet balance! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${walletBalance.toLocaleString('en-LK')}.`,
+        };
+      }
+    }
+
+    const allocatedLines = allocateBuyBillAcrossItems(billSummary);
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+
+    const baseTs = Date.now();
+    const billCode = `FP-${nowDateObj.getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+    const timeLabel = nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+
+    const newPurchases: FarmerPurchase[] = [];
+    const newLots: StockLot[] = [];
+    const newTxs: CashTransaction[] = [];
+
+    allocatedLines.forEach((line, idx) => {
+      const matched = resolvedItems[idx];
+      const invoiceNo = allocatedLines.length > 1 ? `${billCode}-${idx + 1}` : billCode;
+      const paymentStatus =
+        line.unpaidPayableToFarmer === 0
+          ? 'PAID'
+          : line.netCashPaidToFarmer > 0
+          ? 'PARTIAL'
+          : 'PAY_LATER';
+
+      const purchaseId = `pur-${baseTs}-${idx}`;
+      const newPurchase: FarmerPurchase = {
+        id: purchaseId,
+        invoiceNo,
+        date: currentDay,
+        farmerName: resolvedFarmerName,
+        phone: data.phone.trim(),
+        village: data.village.trim(),
+        varietyId: matched.variety.id,
+        varietyName: matched.variety.name,
+        bagsCount: line.bagsCount || 0,
+        grossWeightKg: line.netWeightKg,
+        tarePerBagKg: 0,
+        netWeightKg: line.netWeightKg,
+        ratePerKg: line.ratePerKg,
+        totalGrossAmount: line.lineTotal,
+        unloadingLaborFee: line.unloadingLaborFee,
+        weighScaleFee: line.weighScaleFee,
+        netCashPaidToFarmer: line.netCashPaidToFarmer,
+        paymentStatus,
+        unpaidPayableToFarmer: line.unpaidPayableToFarmer,
+        paymentDueDate:
+          line.unpaidPayableToFarmer > 0 ? data.paymentDueDate || currentDay : currentDay,
+        paymentSettledDate: line.unpaidPayableToFarmer === 0 ? currentDay : undefined,
+        notes: data.notes?.trim() || undefined,
+      };
+      newPurchases.push(newPurchase);
+
+      newLots.push({
+        id: `lot-${baseTs}-${idx}`,
+        purchaseId,
+        invoiceNo,
+        date: currentDay,
+        time: timeLabel,
+        farmerName: resolvedFarmerName,
+        varietyId: matched.variety.id,
+        varietyName: matched.variety.name,
+        ratePerKg: line.ratePerKg,
+        initialBags: line.bagsCount || 0,
+        remainingBags: line.bagsCount || 0,
+        initialWeightKg: line.netWeightKg,
+        remainingWeightKg: line.netWeightKg,
+      });
+
+      if (line.netCashPaidToFarmer > 0) {
+        const sacksText = (line.bagsCount || 0) > 0 ? `${line.bagsCount} sacks / ` : '';
+        newTxs.push({
+          id: `tx-${baseTs}-${idx}`,
+          date: currentDay,
+          time: timeLabel,
+          type: 'FARMER_PAYOUT',
+          category: 'Farmer Cash Purchase',
+          amount: line.netCashPaidToFarmer,
+          description: `${
+            paymentType === 'SPLIT' ? 'Advance cash paid' : 'Spot cash paid'
+          } to ${resolvedFarmerName} (${sacksText}${line.netWeightKg} kg ${matched.variety.name})`,
+          paymentMode:
+            paymentMode === 'CASH'
+              ? 'CASH_DRAWER'
+              : paymentMode === 'BANK_UPI'
+              ? 'BANK_UPI'
+              : 'WALLET',
+          relatedEntityId: purchaseId,
+        });
+      }
+    });
+
+    const nextStockLots = [...newLots.reverse(), ...stockLots];
+    setStockLots(nextStockLots);
+    setVarieties(
+      workingVarieties.map((v) => summarizeVarietyStockFromLots(v, nextStockLots))
+    );
+
+    if (actualCashPaid > 0) {
+      if (paymentMode === 'CASH') {
+        setDrawerCash((prev) => Math.max(0, prev - actualCashPaid));
+      } else if (paymentMode === 'BANK_UPI') {
+        setBankBalance((prev) => Math.max(0, prev - actualCashPaid));
+      } else {
+        setWalletBalance((prev) => Math.max(0, prev - actualCashPaid));
+      }
+      if (newTxs.length > 0) {
+        setCashTransactions((prev) => [...newTxs.reverse(), ...prev]);
+      }
+    }
+
+    markActiveLedger();
+    setFarmerPurchases((prev) => [...newPurchases.slice().reverse(), ...prev]);
+
+    return {
+      success: true,
+      message:
+        newPurchases.length > 1
+          ? `Recorded ${newPurchases.length} items on voucher ${billCode}`
+          : 'Farmer purchase recorded successfully',
+      purchases: newPurchases,
+      billVoucherNo: billCode,
+    };
   };
 
   // Action: Edit existing Farmer Purchase and recalculate stock, cash, payables & profit
@@ -2046,6 +2325,53 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { success: true, message: `Saved ${displayName} market rate for ${cleanDate}.`, entry };
   };
 
+  const setDailyBuyingRate = (input: {
+    date: string;
+    varietyId?: string;
+    itemName: string;
+    buyRatePerKg: number | null;
+  }) => {
+    const cleanDate = (input.date || getLocalDateString()).trim();
+    const { itemKey, displayName } = normalizePriceItemIdentity(input.varietyId, input.itemName);
+    const cleanBuy =
+      typeof input.buyRatePerKg === 'number' &&
+      Number.isFinite(input.buyRatePerKg) &&
+      input.buyRatePerKg > 0
+        ? Math.round(input.buyRatePerKg * 100) / 100
+        : undefined;
+
+    markActiveLedger();
+    setManualMarketRates((prev) => {
+      const existing = prev.find((r) => r.date === cleanDate && r.itemKey === itemKey);
+      const rest = prev.filter((r) => !(r.date === cleanDate && r.itemKey === itemKey));
+
+      if (!cleanBuy) {
+        if (existing && typeof existing.sellRatePerKg === 'number' && existing.sellRatePerKg > 0) {
+          const updated: ManualMarketRateEntry = {
+            ...existing,
+            buyRatePerKg: undefined,
+            updatedAt: new Date().toISOString(),
+          };
+          return [updated, ...rest].sort((a, b) => b.date.localeCompare(a.date));
+        }
+        return rest;
+      }
+
+      const entry: ManualMarketRateEntry = {
+        id: existing?.id || `mkt-${itemKey}-${cleanDate}`,
+        date: cleanDate,
+        itemKey,
+        varietyId: input.varietyId ?? existing?.varietyId,
+        itemName: displayName,
+        buyRatePerKg: cleanBuy,
+        sellRatePerKg: existing?.sellRatePerKg,
+        notes: existing?.notes,
+        updatedAt: new Date().toISOString(),
+      };
+      return [entry, ...rest].sort((a, b) => b.date.localeCompare(a.date));
+    });
+  };
+
   const resetToDemoData = () => {
     markActiveLedger();
     setVarieties(INITIAL_VARIETIES);
@@ -2204,6 +2530,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         todayStats,
         addBuyerContact,
         addFarmerPurchase,
+        addFarmerPurchaseBill,
         updateFarmerPurchase,
         settleFarmerPayment,
         addBuyerSale,
@@ -2223,6 +2550,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteProfitPayout,
         saveEodReconciliation,
         saveManualMarketRate,
+        setDailyBuyingRate,
         resetToDemoData,
         wipeAllLedgerData,
         exportDataJson,

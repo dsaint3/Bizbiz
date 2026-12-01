@@ -80,10 +80,7 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
         date: p.date,
         invoiceNo: p.invoiceNo,
         partyName: p.farmerName,
-        varietySummary:
-          classifyStockItemKind(p.varietyId, p.varietyName) === 'OTHER'
-            ? p.varietyName
-            : `${p.varietyName} Green Chilli`,
+        varietySummary: p.varietyName,
         varietyIds: [p.varietyId],
         description:
           p.notes ||

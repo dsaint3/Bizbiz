@@ -167,6 +167,7 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
           <div className="flex items-center gap-2">
             <input
               type="number"
+              inputMode="decimal"
               step="1"
               min="1"
               aria-label={`${title} default selling rate per kg`}
@@ -316,6 +317,7 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
                               </label>
                               <input
                                 type="number"
+                                inputMode="decimal"
                                 min="0"
                                 max={lot.remainingWeightKg}
                                 step="0.5"
@@ -360,6 +362,7 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
                               <label className="block text-[10px] text-slate-400 mb-0.5">Sacks (Opt.)</label>
                               <input
                                 type="number"
+                                inputMode="numeric"
                                 min="0"
                                 placeholder="Opt."
                                 aria-label={`Sell sacks from ${lot.varietyName} batch ${lot.invoiceNo}${rows.length > 1 ? ` price tier ${rowIdx + 1}` : ''}`}
@@ -407,6 +410,7 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
                                 </span>
                                 <input
                                   type="number"
+                                  inputMode="decimal"
                                   step="1"
                                   min="1"
                                   placeholder={fallbackRate > 0 ? String(fallbackRate) : '0'}

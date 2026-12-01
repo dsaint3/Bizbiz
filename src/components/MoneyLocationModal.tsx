@@ -257,6 +257,7 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
             <input
               id="location-transfer-amount"
               type="number"
+              inputMode="decimal"
               min="1"
               step="1"
               required

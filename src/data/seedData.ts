@@ -55,7 +55,7 @@ export const INITIAL_VARIETIES: ChiliVariety[] = [
   {
     id: 'var-wanni',
     name: 'Wanni',
-    localName: 'Wanni Green Chilli',
+    localName: 'Wanni',
     grade: 'Grade A (Fresh Green)',
     bagsInStock: 110,
     netKgInStock: 4400,
@@ -66,7 +66,7 @@ export const INITIAL_VARIETIES: ChiliVariety[] = [
   {
     id: 'var-mich',
     name: 'MICH',
-    localName: 'MICH Hybrid Green',
+    localName: 'MICH',
     grade: 'Thin Spicy Green',
     bagsInStock: 90,
     netKgInStock: 3600,

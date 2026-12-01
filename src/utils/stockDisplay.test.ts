@@ -5,6 +5,7 @@ import {
   getStockAgeSeverity,
   classifyStockItemKind,
   buildStockTileGroups,
+  buildCropStockCards,
   getLastSellingPriceForItem,
   collectKnownOtherItemNames,
 } from './stockDisplay';
@@ -264,4 +265,110 @@ test('collectKnownOtherItemNames deduplicates non-Chilli item names case-insensi
   const names = collectKnownOtherItemNames(varieties, lots, purchases);
   assert.deepEqual(names, ['Beans', 'Mango', 'Tomato']);
 });
+
+test('buildCropStockCards collapses multiple purchase prices into one card per crop with summed totals and batch list', () => {
+  const lots: StockLot[] = [
+    {
+      id: 'w1',
+      invoiceNo: 'FP-1',
+      date: '2026-11-27',
+      farmerName: 'A',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 510,
+      initialBags: 1,
+      remainingBags: 1,
+      initialWeightKg: 5,
+      remainingWeightKg: 5,
+    },
+    {
+      id: 'w2',
+      invoiceNo: 'FP-2',
+      date: '2026-11-22', // 5 days -> amber
+      farmerName: 'B',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 475,
+      initialBags: 1,
+      remainingBags: 1,
+      initialWeightKg: 3,
+      remainingWeightKg: 3,
+    },
+    {
+      id: 'm1',
+      invoiceNo: 'FP-3',
+      date: '2026-11-27',
+      farmerName: 'C',
+      varietyId: 'var-mango',
+      varietyName: 'Mango',
+      ratePerKg: 240,
+      initialBags: 0,
+      remainingBags: 0,
+      initialWeightKg: 10,
+      remainingWeightKg: 10,
+    },
+    {
+      id: 'm2',
+      invoiceNo: 'FP-4',
+      date: '2026-11-16', // 11 days -> red
+      farmerName: 'D',
+      varietyId: 'var-mango',
+      varietyName: 'Mango',
+      ratePerKg: 210,
+      initialBags: 0,
+      remainingBags: 0,
+      initialWeightKg: 4.5,
+      remainingWeightKg: 4.5,
+    },
+    {
+      id: 'empty-lime',
+      invoiceNo: 'FP-5',
+      date: '2026-11-10',
+      farmerName: 'E',
+      varietyId: 'var-lime',
+      varietyName: 'Lime',
+      ratePerKg: 300,
+      initialBags: 0,
+      remainingBags: 0,
+      initialWeightKg: 20,
+      remainingWeightKg: 0,
+    },
+  ];
+
+  const cards = buildCropStockCards(BASE_VARIETIES, lots, '2026-11-27');
+  assert.deepEqual(
+    cards.map((c) => c.itemName),
+    ['Wanni', 'MICH', 'Mango']
+  );
+
+  // Wanni collapses 2 price batches into 1 card with summed 8 kg
+  assert.equal(cards[0].totalWeightKg, 8);
+  assert.equal(cards[0].totalBags, 2);
+  assert.equal(cards[0].totalValue, 5 * 510 + 3 * 475);
+  assert.equal(cards[0].activeBatches.length, 2);
+  assert.equal(cards[0].activeBatches[0].ratePerKg, 510);
+  assert.equal(cards[0].activeBatches[0].ageDays, 0);
+  assert.equal(cards[0].activeBatches[1].ratePerKg, 475);
+  assert.equal(cards[0].activeBatches[1].ageDays, 5);
+  assert.equal(cards[0].activeBatches[1].ageSeverity, 'amber');
+
+  // MICH has 0 stock -> still 1 card with empty batches
+  assert.equal(cards[1].totalWeightKg, 0);
+  assert.equal(cards[1].activeBatches.length, 0);
+
+  // Mango collapses 2 price batches into 1 card with summed 14.5 kg
+  assert.equal(cards[2].totalWeightKg, 14.5);
+  assert.equal(cards[2].activeBatches.length, 2);
+  assert.equal(cards[2].activeBatches[1].ageSeverity, 'red');
+});
+
+test('buildCropStockCards returns Wanni and MICH cards when warehouse is empty', () => {
+  const cards = buildCropStockCards(BASE_VARIETIES, [], '2026-11-27');
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].itemName, 'Wanni');
+  assert.equal(cards[0].totalWeightKg, 0);
+  assert.equal(cards[1].itemName, 'MICH');
+  assert.equal(cards[1].totalWeightKg, 0);
+});
+
 

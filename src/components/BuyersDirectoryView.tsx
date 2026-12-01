@@ -184,7 +184,7 @@ export const BuyersDirectoryView: React.FC<BuyersDirectoryViewProps> = ({
         <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-800 rounded-lg text-xs font-medium">
           <button
             onClick={() => setFilterTab('ALL')}
-            className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
               filterTab === 'ALL' ? 'bg-slate-700 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -192,7 +192,7 @@ export const BuyersDirectoryView: React.FC<BuyersDirectoryViewProps> = ({
           </button>
           <button
             onClick={() => setFilterTab('HAS_CREDIT')}
-            className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
               filterTab === 'HAS_CREDIT' ? 'bg-amber-900/60 text-amber-200 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -200,7 +200,7 @@ export const BuyersDirectoryView: React.FC<BuyersDirectoryViewProps> = ({
           </button>
           <button
             onClick={() => setFilterTab('SETTLED')}
-            className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
               filterTab === 'SETTLED' ? 'bg-emerald-950/60 text-emerald-300 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -208,12 +208,12 @@ export const BuyersDirectoryView: React.FC<BuyersDirectoryViewProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
           {/* Sort Selector */}
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as any)}
-            className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none cursor-pointer"
+            className="min-h-[38px] bg-slate-800 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-1.5 focus:outline-none cursor-pointer"
           >
             <option value="VOLUME">Highest Volume Traded</option>
             <option value="CREDIT">Highest Credit Due</option>
@@ -222,14 +222,14 @@ export const BuyersDirectoryView: React.FC<BuyersDirectoryViewProps> = ({
           </select>
 
           {/* Search Box */}
-          <div className="relative w-full sm:w-60">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
+          <div className="relative w-full md:w-56">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-3" />
             <input
               type="text"
               placeholder="Search buyer, phone, town..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500"
+              className="w-full min-h-[38px] pl-8 pr-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-slate-500"
             />
           </div>
         </div>
@@ -253,19 +253,19 @@ export const BuyersDirectoryView: React.FC<BuyersDirectoryViewProps> = ({
               >
                 {/* Buyer Header & Balance Badge */}
                 <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="font-bold text-white text-base leading-snug">{buyer.name}</h3>
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-white text-base leading-snug truncate">{buyer.name}</h3>
                       {buyer.town && (
-                        <div className="flex items-center gap-1 text-xs text-slate-400 mt-0.5">
+                        <div className="flex items-center gap-1 text-xs text-slate-400 mt-0.5 min-w-0">
                           <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                          <span>{buyer.town}</span>
+                          <span className="truncate">{buyer.town}</span>
                         </div>
                       )}
                     </div>
 
                     <span
-                      className={`text-xs px-2.5 py-1 rounded-full font-semibold shrink-0 font-mono ${
+                      className={`text-xs px-2.5 py-1 rounded-full font-semibold shrink-0 font-mono tabular-nums ${
                         hasDebt
                           ? 'bg-rose-950/70 border border-rose-800 text-rose-300'
                           : 'bg-emerald-950/70 border border-emerald-800 text-emerald-300'
@@ -276,10 +276,10 @@ export const BuyersDirectoryView: React.FC<BuyersDirectoryViewProps> = ({
                   </div>
 
                   {/* Phone Call Box */}
-                  <div className="bg-slate-800/80 rounded-lg p-2.5 border border-slate-700/60 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                  <div className="bg-slate-800/80 rounded-lg p-2.5 border border-slate-700/60 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span className="font-mono text-sm font-semibold text-white tracking-wide">
+                      <span className="font-mono text-sm font-semibold text-white tracking-wide truncate">
                         {buyer.phone}
                       </span>
                     </div>

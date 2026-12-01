@@ -897,6 +897,7 @@ export const PriceHistoryView: React.FC = () => {
                   <input
                     id="market-rate-buy"
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     step="0.01"
                     placeholder="e.g. 850"
@@ -916,6 +917,7 @@ export const PriceHistoryView: React.FC = () => {
                   <input
                     id="market-rate-sell"
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     step="0.01"
                     placeholder="e.g. 980"

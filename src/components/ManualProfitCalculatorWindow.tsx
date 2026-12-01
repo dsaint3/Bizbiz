@@ -31,7 +31,7 @@ export const ManualProfitCalculatorWindow: React.FC<ManualProfitCalculatorWindow
     if (defaultWanniKg > 0 || (defaultWanniKg === 0 && defaultMichKg === 0)) {
       rows.push({
         id: 'row-wanni',
-        label: 'Wanni Green Chilli',
+        label: 'Wanni',
         weightKg: defaultWanniKg,
         profitPerKg: 0,
       });
@@ -39,7 +39,7 @@ export const ManualProfitCalculatorWindow: React.FC<ManualProfitCalculatorWindow
     if (defaultMichKg > 0 || (defaultWanniKg === 0 && defaultMichKg === 0)) {
       rows.push({
         id: 'row-mich',
-        label: 'MICH Green Chilli',
+        label: 'MICH',
         weightKg: defaultMichKg,
         profitPerKg: 0,
       });
@@ -195,6 +195,7 @@ export const ManualProfitCalculatorWindow: React.FC<ManualProfitCalculatorWindow
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     step="0.5"
                     aria-label={`${row.label} weight in kg`}
@@ -221,6 +222,7 @@ export const ManualProfitCalculatorWindow: React.FC<ManualProfitCalculatorWindow
                     </span>
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="1"
                       aria-label={`${row.label} manual profit per kg`}
                       value={row.profitPerKg === 0 ? '' : row.profitPerKg}

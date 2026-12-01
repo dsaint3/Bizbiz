@@ -1,4 +1,4 @@
-import { BuyerSale, ChiliVariety, FarmerPurchase, StockLot } from '../types';
+import { BuyerSale, ChiliVariety, FarmerPurchase, ManualMarketRateEntry, StockLot } from '../types';
 import { getLocalDateString } from './tradingMath';
 
 export type StockAgeSeverity = 'neutral' | 'amber' | 'red';
@@ -290,6 +290,74 @@ export function buildStockTileGroups(
   };
 }
 
+export interface CropStockCardGroup {
+  cropKey: string;
+  itemName: string;
+  kind: StockItemKind;
+  totalWeightKg: number;
+  totalBags: number;
+  totalValue: number;
+  activeBatches: StockTileItem[];
+}
+
+/**
+ * Groups stock batches into exactly ONE card per crop (Wanni, MICH, and each active produce item),
+ * summing total remaining weight/bags/value while preserving every individual price batch inside `activeBatches`.
+ */
+export function buildCropStockCards(
+  varieties: ChiliVariety[],
+  stockLots: StockLot[],
+  referenceDateStr: string = getLocalDateString()
+): CropStockCardGroup[] {
+  const { chilliTiles, otherTiles } = buildStockTileGroups(varieties, stockLots, referenceDateStr);
+  const allTiles = [...chilliTiles, ...otherTiles];
+
+  const groupsMap = new Map<string, CropStockCardGroup>();
+
+  for (const tile of allTiles) {
+    const cropKey =
+      tile.kind === 'WANNI'
+        ? 'WANNI'
+        : tile.kind === 'MICH'
+        ? 'MICH'
+        : tile.itemName.trim().toLowerCase();
+
+    let group = groupsMap.get(cropKey);
+    if (!group) {
+      group = {
+        cropKey,
+        itemName: tile.kind === 'WANNI' ? 'Wanni' : tile.kind === 'MICH' ? 'MICH' : tile.itemName,
+        kind: tile.kind,
+        totalWeightKg: 0,
+        totalBags: 0,
+        totalValue: 0,
+        activeBatches: [],
+      };
+      groupsMap.set(cropKey, group);
+    }
+
+    if (!tile.isEmptyPlaceholder && tile.remainingWeightKg > 0) {
+      group.activeBatches.push(tile);
+      group.totalWeightKg =
+        Math.round((group.totalWeightKg + tile.remainingWeightKg) * 1000) / 1000;
+      group.totalBags += tile.remainingBags;
+      group.totalValue += Math.round(tile.remainingWeightKg * tile.ratePerKg);
+    }
+  }
+
+  const wanniGroup = groupsMap.get('WANNI');
+  const michGroup = groupsMap.get('MICH');
+  const otherGroups = Array.from(groupsMap.values())
+    .filter((g) => g.kind === 'OTHER')
+    .sort((a, b) => a.itemName.localeCompare(b.itemName));
+
+  const ordered: CropStockCardGroup[] = [];
+  if (wanniGroup) ordered.push(wanniGroup);
+  if (michGroup) ordered.push(michGroup);
+  ordered.push(...otherGroups);
+  return ordered;
+}
+
 /**
  * Looks up the most recent selling rate (Rs./kg) used for a given variety/item across saved sales.
  * Falls back to the variety benchmark rate if provided and > 0.
@@ -335,7 +403,8 @@ export function getLastSellingPriceForItem(
 export function collectKnownOtherItemNames(
   varieties: Pick<ChiliVariety, 'id' | 'name'>[],
   stockLots: Array<Pick<StockLot, 'varietyId' | 'varietyName'> & { itemName?: string }>,
-  farmerPurchases: Pick<FarmerPurchase, 'varietyId' | 'varietyName'>[]
+  farmerPurchases: Pick<FarmerPurchase, 'varietyId' | 'varietyName'>[],
+  manualMarketRates: Pick<ManualMarketRateEntry, 'varietyId' | 'itemName'>[] = []
 ): string[] {
   const canonicalMap = new Map<string, string>();
 
@@ -352,6 +421,7 @@ export function collectKnownOtherItemNames(
   for (const v of varieties) register(v?.id, v?.name);
   for (const l of stockLots) register(l?.varietyId, l?.varietyName || l?.itemName);
   for (const p of farmerPurchases) register(p?.varietyId, p?.varietyName);
+  for (const m of manualMarketRates) register(m?.varietyId, m?.itemName);
 
   return Array.from(canonicalMap.values()).sort((a, b) => a.localeCompare(b));
 }

@@ -208,12 +208,12 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                       {varieties.map((v) => {
                         const val = Math.round(v.netKgInStock * v.avgCostPerKg);
                         return (
-                          <div key={v.id} className="flex items-center justify-between">
-                            <span className="text-slate-400">
+                          <div key={v.id} className="flex items-center justify-between gap-2 min-w-0">
+                            <span className="text-slate-400 truncate">
                               {v.name} ({formatWeight(v.netKgInStock)} @ Rs.{' '}
                               {v.avgCostPerKg.toLocaleString('en-LK')}/kg)
                             </span>
-                            <span className="font-mono font-semibold text-white">
+                            <span className="font-mono font-semibold text-white shrink-0 tabular-nums">
                               {formatCurrency(val)}
                             </span>
                           </div>
@@ -398,8 +398,8 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
 
         {/* Farmer Payables Alert if any pending debts */}
         {totalFarmerPayables > 0 && (
-          <div className="mt-3 p-2.5 bg-amber-950/40 border border-amber-800/60 rounded-lg flex items-center justify-between text-xs text-amber-200">
-            <div className="flex items-center gap-2">
+          <div className="mt-3 p-2.5 bg-amber-950/40 border border-amber-800/60 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+            <div className="flex items-center gap-2 min-w-0">
               <Scale className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
                 <strong>Farmer Payables Owed: {formatCurrency(totalFarmerPayables)}</strong>
@@ -513,12 +513,12 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
 
       {/* Capital Melting Watch Alert Banner */}
       {capitalMeltRisk > 0 && (
-        <div className="bg-rose-950/40 border border-rose-800/70 rounded-xl p-3.5 text-rose-200 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="bg-rose-950/40 border border-rose-800/70 rounded-xl p-3.5 text-rose-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="p-2 bg-rose-900/60 rounded-lg shrink-0 text-rose-400">
               <ShieldAlert className="w-5 h-5" />
             </div>
-            <h2 className="text-sm font-bold text-white">
+            <h2 className="text-sm font-bold text-white min-w-0">
               Capital Melting Warning: {formatCurrency(capitalMeltRisk)} Delayed in Buyer Credits
             </h2>
           </div>
@@ -623,7 +623,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                 <div className="flex items-start justify-between">
                   <div>
                     <h3 className="font-semibold text-white text-base">{v.name}</h3>
-                    <p className="text-xs text-slate-400">{v.localName} · {v.grade}</p>
+                    <p className="text-xs text-slate-400">{v.grade}</p>
                   </div>
                   <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-700 text-slate-200">
                     {v.bagsInStock} Bags

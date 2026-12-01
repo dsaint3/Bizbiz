@@ -330,9 +330,6 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-bold text-white">{titleLabel}</h2>
-              <p className="text-xs text-slate-400">
-                Changes auto-recalculate stock, profits, credits, and balances immediately
-              </p>
             </div>
           </div>
           <button
@@ -423,7 +420,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                             : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:border-slate-600'
                         }`}
                       >
-                        <div className="font-bold">{v.name} Green Chilli</div>
+                        <div className="font-bold">{v.name}</div>
                         <div className="text-[11px] text-slate-400">{v.grade}</div>
                       </button>
                     );
@@ -439,6 +436,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="0.5"
                     min="0.5"
                     required
@@ -456,6 +454,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     required
                     value={purchaseRate}
@@ -472,6 +471,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
                     min="0"
                     placeholder="Optional"
                     value={purchaseBags}
@@ -491,6 +491,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     value={laborFee}
                     onChange={(e) =>
@@ -505,6 +506,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     value={scaleFee}
                     onChange={(e) =>
@@ -565,6 +567,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                       </label>
                       <input
                         type="number"
+                        inputMode="decimal"
                         min="0"
                         max={pNetPayable}
                         value={purchaseCashPaid}
@@ -764,6 +767,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                           </label>
                           <input
                             type="number"
+                            inputMode="decimal"
                             step="0.5"
                             min="0.5"
                             required
@@ -792,6 +796,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                           </label>
                           <input
                             type="number"
+                            inputMode="decimal"
                             min="1"
                             required
                             aria-label={`Line ${index + 1} rate per kg`}
@@ -820,6 +825,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                             </label>
                             <input
                               type="number"
+                              inputMode="numeric"
                               min="0"
                               placeholder="Opt."
                               aria-label={`Line ${index + 1} sacks optional`}
@@ -913,6 +919,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                       </label>
                       <input
                         type="number"
+                        inputMode="decimal"
                         min="0"
                         max={saleInvoiceTotal}
                         value={saleCashPaid}

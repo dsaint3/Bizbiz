@@ -490,6 +490,7 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                         <input
                           id="batch-sell-weight"
                           type="number"
+                          inputMode="decimal"
                           step={weightUnit === 'g' ? '1' : '0.001'}
                           min={weightUnit === 'g' ? '1' : '0.001'}
                           required
@@ -553,6 +554,7 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                       <input
                         id="batch-sell-price"
                         type="number"
+                        inputMode="decimal"
                         min="1"
                         step="1"
                         required
@@ -729,6 +731,7 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                               </label>
                               <input
                                 type="number"
+                                inputMode="decimal"
                                 min="0"
                                 max={totalToCollect}
                                 value={splitCashInput}
@@ -850,10 +853,6 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                 </form>
               ) : (
                 <form onSubmit={handleConfirmSpoilage} className="space-y-4">
-                  <div className="p-3 rounded-lg bg-rose-950/30 border border-rose-800/50 text-xs text-rose-200 leading-relaxed">
-                    Write off spoiled or damaged stock from this batch. This reduces your inventory
-                    value and Net Profit without recording a sale.
-                  </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
@@ -882,6 +881,7 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                       <input
                         id="batch-spoiled-weight"
                         type="number"
+                        inputMode="decimal"
                         step={spoiledUnit === 'g' ? '1' : '0.001'}
                         min={spoiledUnit === 'g' ? '1' : '0.001'}
                         required

@@ -8,7 +8,6 @@ import {
   BookOpen,
   DollarSign,
   Phone,
-  BarChart3,
   FileText,
   Settings,
   Download,
@@ -20,20 +19,21 @@ import {
   Trash2,
   ClipboardList,
   HandCoins,
+  CalendarDays,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useChili } from '../context/ChiliContext';
 import { buildBackupFilename } from '../utils/ledgerStorage';
 
 export type ActiveTab =
+  | 'today'
   | 'overview'
-  | 'records'
-  | 'graphs'
-  | 'profits'
-  | 'credits'
-  | 'buyers'
   | 'stock'
+  | 'records'
+  | 'credits'
   | 'register'
+  | 'buyers'
+  | 'profits'
   | 'payout'
   | 'analytics';
 
@@ -52,16 +52,16 @@ const NAV_TABS: Array<{
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
   // Row 1 (5 equal columns)
+  { id: 'today', label: 'Today', Icon: CalendarDays },
   { id: 'overview', label: 'Capital', Icon: TrendingUp },
   { id: 'stock', label: 'Stock', Icon: Package },
   { id: 'records', label: 'Records', Icon: ClipboardList },
   { id: 'credits', label: 'Credit', Icon: Users },
-  { id: 'register', label: 'Drawer', Icon: Wallet },
   // Row 2 (5 equal columns)
+  { id: 'register', label: 'Drawer', Icon: Wallet },
   { id: 'buyers', label: 'Buyers', Icon: Phone },
   { id: 'profits', label: 'Profits', Icon: DollarSign },
   { id: 'payout', label: 'Payout', Icon: HandCoins },
-  { id: 'graphs', label: 'Graphs', Icon: BarChart3 },
   { id: 'analytics', label: 'Reports', Icon: BookOpen },
 ];
 
@@ -163,7 +163,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onTabChange('overview')}
+              onClick={() => onTabChange('today')}
               className="text-left font-bold text-sm sm:text-base tracking-tight text-white hover:text-emerald-400 transition-colors whitespace-nowrap cursor-pointer"
             >
               Chilli Ledger

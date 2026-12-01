@@ -281,6 +281,7 @@ export const PayoutView: React.FC = () => {
                 <input
                   id="payout-amount-input"
                   type="number"
+                  inputMode="decimal"
                   min="1"
                   step="1"
                   required
@@ -539,6 +540,7 @@ export const PayoutView: React.FC = () => {
                 <input
                   id="edit-payout-amount"
                   type="number"
+                  inputMode="decimal"
                   min="1"
                   step="1"
                   required

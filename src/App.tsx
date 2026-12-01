@@ -7,9 +7,9 @@ import React, { useState } from 'react';
 import { ChiliProvider, useChili } from './context/ChiliContext';
 import { BuyerSale } from './types';
 import { Navbar, ActiveTab } from './components/Navbar';
+import { TodayView } from './components/TodayView';
 import { CapitalShield } from './components/CapitalShield';
 import { AllRecordsView } from './components/AllRecordsView';
-import { QuickGraphs } from './components/QuickGraphs';
 import { DailyProfitsView } from './components/DailyProfitsView';
 import { BuyerCreditsView } from './components/BuyerCreditsView';
 import { BuyersDirectoryView } from './components/BuyersDirectoryView';
@@ -29,7 +29,7 @@ import { BottomActionDock } from './components/BottomActionDock';
 
 function MainApp() {
   const { wipeAllLedgerData } = useChili();
-  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('today');
   const [isFarmerModalOpen, setIsFarmerModalOpen] = useState(false);
   const [isBuyerModalOpen, setIsBuyerModalOpen] = useState(false);
   const [isCustomReceiptOpen, setIsCustomReceiptOpen] = useState(false);
@@ -56,7 +56,7 @@ function MainApp() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-white">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-white overflow-x-hidden">
       {/* 3-Zone Top Navigation Contract */}
       <Navbar
         activeTab={activeTab}
@@ -68,7 +68,9 @@ function MainApp() {
       />
 
       {/* Main Content Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-28">
+      <main className="flex-1 min-w-0 max-w-7xl w-full max-w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-28 overflow-x-hidden">
+        {activeTab === 'today' && <TodayView />}
+
         {activeTab === 'overview' && (
           <CapitalShield
             onNavigateToCredits={() => setActiveTab('credits')}
@@ -81,8 +83,6 @@ function MainApp() {
         {activeTab === 'records' && (
           <AllRecordsView onOpenReceipt={(sale) => setReceiptSale(sale)} />
         )}
-
-        {activeTab === 'graphs' && <QuickGraphs />}
 
         {activeTab === 'profits' && (
           <DailyProfitsView onOpenReceipt={(sale) => setReceiptSale(sale)} />
