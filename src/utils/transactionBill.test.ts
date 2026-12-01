@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import {
   allocateBuyBillAcrossItems,
   buildSellCatalog,
+  buildSellPriceBatchGroups,
   computeBuyBillSummary,
   computeBuyLineTotal,
   computeSellBillSummary,
   getRemainingAvailableForLotOnLine,
+  groupResolvedSellLinesForSaleSubmission,
   groupSellLinesForSaleSubmission,
+  resolveSellCartSummary,
 } from './transactionBill';
 import { ChiliVariety, StockLot } from '../types';
 
@@ -213,4 +216,135 @@ test('getRemainingAvailableForLotOnLine, computeSellBillSummary, and groupSellLi
     0
   );
   assert.equal(overflowSummary.hasOverflow, true);
+});
+
+test('buildSellPriceBatchGroups combines same-buy-price lots and resolveSellCartSummary allows FIFO multi-batch selling across mixed prices', () => {
+  const varieties: ChiliVariety[] = [
+    {
+      id: 'var-wanni',
+      name: 'Wanni',
+      localName: 'Wanni',
+      grade: 'Grade A (Fresh Green)',
+      bagsInStock: 6,
+      netKgInStock: 243,
+      avgCostPerKg: 508.23,
+      benchmarkMarketRate: 650,
+    },
+  ];
+  const lots: StockLot[] = [
+    {
+      id: 'lot-w1',
+      invoiceNo: 'FP-101',
+      date: '2026-11-28',
+      farmerName: 'Bandara',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 500,
+      initialBags: 2,
+      remainingBags: 2,
+      initialWeightKg: 50,
+      remainingWeightKg: 50,
+    },
+    {
+      id: 'lot-w2',
+      invoiceNo: 'FP-102',
+      date: '2026-11-29',
+      farmerName: 'Silva',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 500,
+      initialBags: 2,
+      remainingBags: 2,
+      initialWeightKg: 93,
+      remainingWeightKg: 93,
+    },
+    {
+      id: 'lot-w3',
+      invoiceNo: 'FP-103',
+      date: '2026-11-30',
+      farmerName: 'Perera',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 520,
+      initialBags: 2,
+      remainingBags: 2,
+      initialWeightKg: 100,
+      remainingWeightKg: 100,
+    },
+  ];
+
+  const catalog = buildSellCatalog(varieties, lots, false);
+  const wanniGroups = buildSellPriceBatchGroups(catalog.items[0].activeLots);
+
+  // Two batches at Rs. 500/kg combine into 143 kg; Rs. 520/kg remains separate (100 kg)
+  assert.equal(wanniGroups.length, 2);
+  assert.equal(wanniGroups[0].ratePerKg, 500);
+  assert.equal(wanniGroups[0].totalWeightKg, 143);
+  assert.equal(wanniGroups[0].lots.length, 2);
+  assert.equal(wanniGroups[1].ratePerKg, 520);
+  assert.equal(wanniGroups[1].totalWeightKg, 100);
+
+  // Selling 200 kg while price group @ 500 (143 kg) is active spills FIFO into @ 520 without blocking
+  const spilloverSummary = resolveSellCartSummary(
+    [
+      {
+        rowId: 'r1',
+        varietyId: 'var-wanni',
+        selectionMode: 'PRICE_GROUP',
+        selectedBuyRate: 500,
+        weightKg: 200,
+        sellRatePerKg: 650,
+      },
+    ],
+    catalog.items,
+    'FULL_CASH',
+    0
+  );
+  assert.equal(spilloverSummary.hasOverflow, false);
+  assert.equal(spilloverSummary.lines[0].usedMultiBatchSpillover, true);
+  assert.equal(spilloverSummary.lines[0].availableCropKgOnLine, 243);
+  assert.equal(spilloverSummary.totalAmount, 130000);
+  // Cost: (50 * 500) + (93 * 500) + (57 * 520) = 25000 + 46500 + 29640 = 101140
+  assert.equal(spilloverSummary.totalCost, 101140);
+  assert.equal(spilloverSummary.totalProfit, 28860);
+  assert.equal(spilloverSummary.lines[0].lotAllocations.length, 3);
+
+  // "Sell All" 243 kg using ALL_FIFO consumes every lot cleanly
+  const sellAllSummary = resolveSellCartSummary(
+    [
+      {
+        rowId: 'r1',
+        varietyId: 'var-wanni',
+        selectionMode: 'ALL_FIFO',
+        weightKg: 243,
+        sellRatePerKg: 700,
+      },
+    ],
+    catalog.items,
+    'FULL_CASH',
+    0
+  );
+  assert.equal(sellAllSummary.hasOverflow, false);
+  assert.equal(sellAllSummary.totalBagsCount, 6);
+  const payload = groupResolvedSellLinesForSaleSubmission(sellAllSummary.lines);
+  assert.equal(payload.length, 1);
+  assert.equal(payload[0].netWeightKg, 243);
+  assert.equal(payload[0].lotAllocations?.length, 3);
+
+  // Exceeding total crop stock (244 > 243) triggers overflow
+  const tooMuchSummary = resolveSellCartSummary(
+    [
+      {
+        rowId: 'r1',
+        varietyId: 'var-wanni',
+        selectionMode: 'ALL_FIFO',
+        weightKg: 244,
+        sellRatePerKg: 700,
+      },
+    ],
+    catalog.items,
+    'FULL_CASH',
+    0
+  );
+  assert.equal(tooMuchSummary.hasOverflow, true);
 });

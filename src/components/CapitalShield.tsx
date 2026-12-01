@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency, formatWeight } from '../utils/tradingMath';
+import { calculateDepositedBaseCapital } from '../utils/treasuryMath';
 import {
   ShieldAlert,
   TrendingUp,
@@ -48,9 +49,12 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
     todayStats,
     todayDate,
     varieties,
+    cashTransactions,
   } = useChili();
 
   const [isCapitalExpanded, setIsCapitalExpanded] = useState(false);
+
+  const depositedBaseCapital = calculateDepositedBaseCapital(cashTransactions);
 
   // Percentage shares of working capital
   const cashShare = totalWorkingCapital > 0 ? (totalLiquidCash / totalWorkingCapital) * 100 : 0;
@@ -69,25 +73,32 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
               <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
               <span>Live Business Net Working Capital</span>
             </div>
+            <div className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-white tracking-tight font-mono tabular-nums whitespace-nowrap">
+              {formatCurrency(totalWorkingCapital)}
+            </div>
+            <div
+              data-testid="hero-base-capital"
+              className="mt-2 flex flex-wrap items-center gap-1.5 text-sm sm:text-base font-semibold text-slate-200"
+            >
+              <span className="text-slate-300">Base Capital:</span>
+              <span className="font-mono font-bold text-white tabular-nums">
+                {formatCurrency(depositedBaseCapital)}
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => setIsCapitalExpanded((prev) => !prev)}
               aria-expanded={isCapitalExpanded}
               aria-controls="working-capital-breakdown"
               data-testid="working-capital-toggle"
-              className="group flex flex-wrap items-center gap-3 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer"
+              className="mt-2.5 group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-emerald-300 whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer"
             >
-              <span className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-white tracking-tight font-mono tabular-nums whitespace-nowrap group-hover:text-emerald-300 transition-colors">
-                {formatCurrency(totalWorkingCapital)}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800/90 group-hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-emerald-300 whitespace-nowrap transition-colors">
-                <span>{isCapitalExpanded ? 'Hide Breakdown' : 'View Breakdown'}</span>
-                {isCapitalExpanded ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
-              </span>
+              <span>{isCapitalExpanded ? 'Hide Breakdown' : 'View Breakdown'}</span>
+              {isCapitalExpanded ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
             </button>
 
             {/* Previous Days' Profit Callout */}

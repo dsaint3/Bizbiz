@@ -516,3 +516,449 @@ export function groupSellLinesForSaleSubmission(
     lotAllocations: entry.hasLots ? Array.from(entry.lotMap.values()) : undefined,
   }));
 }
+
+export interface SellPriceBatchGroup {
+  ratePerKg: number;
+  totalWeightKg: number;
+  totalBags: number;
+  lots: StockLot[];
+  lotIds: string[];
+}
+
+/**
+ * Groups active stock lots of a crop that share the SAME buy price (ratePerKg)
+ * into a single combined batch option, sorted FIFO (oldest lot date first).
+ */
+export function buildSellPriceBatchGroups(activeLots: StockLot[]): SellPriceBatchGroup[] {
+  const validLots = activeLots
+    .filter((l) => l.remainingWeightKg > 0.0005)
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+
+  const groupMap = new Map<number, SellPriceBatchGroup>();
+  for (const lot of validLots) {
+    const rateKey = Math.round(lot.ratePerKg * 100) / 100;
+    const existing = groupMap.get(rateKey);
+    if (existing) {
+      existing.totalWeightKg = roundWeightKg(existing.totalWeightKg + lot.remainingWeightKg);
+      existing.totalBags += Math.max(0, lot.remainingBags || 0);
+      existing.lots.push(lot);
+      existing.lotIds.push(lot.id);
+    } else {
+      groupMap.set(rateKey, {
+        ratePerKg: rateKey,
+        totalWeightKg: roundWeightKg(lot.remainingWeightKg),
+        totalBags: Math.max(0, lot.remainingBags || 0),
+        lots: [lot],
+        lotIds: [lot.id],
+      });
+    }
+  }
+
+  return Array.from(groupMap.values()).sort((a, b) => {
+    const dateA = a.lots[0]?.date || '';
+    const dateB = b.lots[0]?.date || '';
+    return dateA.localeCompare(dateB) || a.ratePerKg - b.ratePerKg;
+  });
+}
+
+export type SellBatchSelectionMode = 'ALL_FIFO' | 'PRICE_GROUP' | 'LOT';
+
+export interface SellCartAllocationRowInput {
+  rowId: string;
+  varietyId: string;
+  selectionMode: SellBatchSelectionMode;
+  selectedBuyRate?: number;
+  selectedLotId?: string;
+  weightKg: number;
+  sellRatePerKg: number;
+}
+
+export interface ResolvedLotAllocation {
+  lotId: string;
+  weightKg: number;
+  bagsCount: number;
+  buyRatePerKg: number;
+}
+
+export interface ResolvedSellCartLine {
+  rowId: string;
+  varietyId: string;
+  selectionMode: SellBatchSelectionMode;
+  weightKg: number;
+  sellRatePerKg: number;
+  buyRatePerKg: number;
+  bagsCount: number;
+  lineTotal: number;
+  lineCost: number;
+  lineProfit: number;
+  availableCropKgOnLine: number;
+  availableSelectedKgOnLine: number;
+  usedMultiBatchSpillover: boolean;
+  isOverAllocated: boolean;
+  isMissingRate: boolean;
+  lotAllocations: ResolvedLotAllocation[];
+}
+
+export interface ResolvedSellCartSummary {
+  lines: ResolvedSellCartLine[];
+  totalWeightKg: number;
+  totalBagsCount: number;
+  totalAmount: number;
+  totalCost: number;
+  totalProfit: number;
+  marginPercent: number;
+  actualCashReceived: number;
+  creditAmount: number;
+  hasOverflow: boolean;
+  hasMissingRate: boolean;
+}
+
+/**
+ * Resolves multi-item Sell Stock cart lines with:
+ * - Combined same-buy-price groups & optional individual voucher targeting
+ * - Automatic FIFO spillover across mixed buy-price batches of the same crop (so selling up to total crop stock never blocks)
+ * - Exact weighted-average buy cost and per-lot deductions for addBuyerSale
+ */
+export function resolveSellCartSummary(
+  rows: SellCartAllocationRowInput[],
+  catalogItems: SellCatalogItem[],
+  paymentType: 'FULL_CASH' | 'SPLIT' | 'FULL_CREDIT' = 'FULL_CASH',
+  cashReceivedNow: number = 0
+): ResolvedSellCartSummary {
+  const catalogByVariety = new Map<string, SellCatalogItem>();
+  const lotPools = new Map<string, { lot: StockLot; remKg: number; remBags: number }>();
+
+  for (const item of catalogItems) {
+    catalogByVariety.set(item.variety.id, item);
+    for (const lot of item.activeLots) {
+      if (lot.remainingWeightKg > 0.0005) {
+        lotPools.set(lot.id, {
+          lot,
+          remKg: roundWeightKg(lot.remainingWeightKg),
+          remBags: Math.max(0, lot.remainingBags || 0),
+        });
+      }
+    }
+  }
+
+  // Fallback remaining pool for varieties without stockLots
+  const fallbackPool = new Map<string, number>();
+  for (const item of catalogItems) {
+    if (item.activeLots.length === 0 && item.totalAvailableKg > 0.0005) {
+      fallbackPool.set(item.variety.id, item.totalAvailableKg);
+    }
+  }
+
+  // Compute remaining crop kg available to each row (total crop minus other rows of same crop)
+  const cropUsedByRow = new Map<string, number>();
+  for (const r of rows) {
+    const wt = roundWeightKg(r.weightKg);
+    cropUsedByRow.set(r.varietyId, roundWeightKg((cropUsedByRow.get(r.varietyId) || 0) + wt));
+  }
+
+  // Process explicit LOT selections first, then PRICE_GROUP, then ALL_FIFO so specific batch choices aren't drained by FIFO rows
+  const modePriority = (mode: SellBatchSelectionMode): number =>
+    mode === 'LOT' ? 0 : mode === 'PRICE_GROUP' ? 1 : 2;
+  const orderedIndices = rows
+    .map((_, i) => i)
+    .sort((a, b) => modePriority(rows[a].selectionMode) - modePriority(rows[b].selectionMode) || a - b);
+
+  const resolvedByIndex = new Array<ResolvedSellCartLine>(rows.length);
+
+  const consumeFromPool = (
+    pool: { lot: StockLot; remKg: number; remBags: number },
+    neededKg: number,
+    allocations: ResolvedLotAllocation[]
+  ): number => {
+    if (neededKg <= 0.0005 || pool.remKg <= 0.0005) return neededKg;
+    const takeKg = roundWeightKg(Math.min(pool.remKg, neededKg));
+    if (takeKg <= 0) return neededKg;
+
+    let takeBags = 0;
+    if (pool.remBags > 0 && pool.remKg > 0) {
+      if (takeKg >= pool.remKg - 0.0005) {
+        takeBags = pool.remBags;
+      } else {
+        const avgKgPerBag = pool.remKg / pool.remBags;
+        takeBags = Math.min(pool.remBags, Math.max(0, Math.round(takeKg / avgKgPerBag)));
+      }
+    }
+
+    pool.remKg = roundWeightKg(Math.max(0, pool.remKg - takeKg));
+    pool.remBags = pool.remKg <= 0.0005 ? 0 : Math.max(0, pool.remBags - takeBags);
+
+    const existingAlloc = allocations.find((a) => a.lotId === pool.lot.id);
+    if (existingAlloc) {
+      existingAlloc.weightKg = roundWeightKg(existingAlloc.weightKg + takeKg);
+      existingAlloc.bagsCount += takeBags;
+    } else {
+      allocations.push({
+        lotId: pool.lot.id,
+        weightKg: takeKg,
+        bagsCount: takeBags,
+        buyRatePerKg: pool.lot.ratePerKg,
+      });
+    }
+
+    return roundWeightKg(Math.max(0, neededKg - takeKg));
+  };
+
+  for (const idx of orderedIndices) {
+    const row = rows[idx];
+    const catItem = catalogByVariety.get(row.varietyId);
+    const wt = roundWeightKg(row.weightKg);
+    const sellRate =
+      Number.isFinite(row.sellRatePerKg) && row.sellRatePerKg > 0 ? row.sellRatePerKg : 0;
+
+    const totalVarietyKg = catItem?.totalAvailableKg || 0;
+    const totalUsedForVariety = cropUsedByRow.get(row.varietyId) || 0;
+    const usedByOtherRows = Math.max(0, roundWeightKg(totalUsedForVariety - wt));
+    const availableCropKgOnLine = Math.max(0, roundWeightKg(totalVarietyKg - usedByOtherRows));
+
+    // FIFO-ordered active pools for this variety right now
+    const varietyPools = Array.from(lotPools.values())
+      .filter((p) => p.lot.varietyId === row.varietyId && p.remKg > 0.0005)
+      .sort(
+        (a, b) => a.lot.date.localeCompare(b.lot.date) || a.lot.id.localeCompare(b.lot.id)
+      );
+
+    // Determine availableSelectedKgOnLine BEFORE deducting this row
+    let availableSelectedKgOnLine = availableCropKgOnLine;
+    if (row.selectionMode === 'LOT' && row.selectedLotId) {
+      const targetPool = lotPools.get(row.selectedLotId);
+      availableSelectedKgOnLine = Math.min(
+        availableCropKgOnLine,
+        targetPool ? targetPool.remKg : 0
+      );
+    } else if (row.selectionMode === 'PRICE_GROUP' && row.selectedBuyRate !== undefined) {
+      const targetRate = Math.round(row.selectedBuyRate * 100) / 100;
+      const groupSum = roundWeightKg(
+        varietyPools
+          .filter((p) => Math.round(p.lot.ratePerKg * 100) / 100 === targetRate)
+          .reduce((acc, p) => acc + p.remKg, 0)
+      );
+      availableSelectedKgOnLine = Math.min(availableCropKgOnLine, groupSum);
+    }
+
+    const allocations: ResolvedLotAllocation[] = [];
+    let remainingToAllocate = wt;
+    let usedSpillover = false;
+
+    if (wt > 0) {
+      if (varietyPools.length > 0) {
+        // 1. Allocate from primary selection first
+        if (row.selectionMode === 'LOT' && row.selectedLotId) {
+          const targetPool = lotPools.get(row.selectedLotId);
+          if (targetPool && targetPool.lot.varietyId === row.varietyId) {
+            remainingToAllocate = consumeFromPool(targetPool, remainingToAllocate, allocations);
+          }
+        } else if (row.selectionMode === 'PRICE_GROUP' && row.selectedBuyRate !== undefined) {
+          const targetRate = Math.round(row.selectedBuyRate * 100) / 100;
+          for (const pool of varietyPools) {
+            if (remainingToAllocate <= 0.0005) break;
+            if (Math.round(pool.lot.ratePerKg * 100) / 100 === targetRate) {
+              remainingToAllocate = consumeFromPool(pool, remainingToAllocate, allocations);
+            }
+          }
+        }
+
+        // 2. FIFO across remaining lots of this crop (or spillover if weight > selected group/lot)
+        if (remainingToAllocate > 0.0005) {
+          if (row.selectionMode !== 'ALL_FIFO' && allocations.length > 0) {
+            usedSpillover = true;
+          }
+          for (const pool of varietyPools) {
+            if (remainingToAllocate <= 0.0005) break;
+            const before = remainingToAllocate;
+            remainingToAllocate = consumeFromPool(pool, remainingToAllocate, allocations);
+            if (
+              before > remainingToAllocate &&
+              row.selectionMode === 'LOT' &&
+              pool.lot.id !== row.selectedLotId
+            ) {
+              usedSpillover = true;
+            }
+            if (
+              before > remainingToAllocate &&
+              row.selectionMode === 'PRICE_GROUP' &&
+              row.selectedBuyRate !== undefined &&
+              Math.round(pool.lot.ratePerKg * 100) / 100 !==
+                Math.round(row.selectedBuyRate * 100) / 100
+            ) {
+              usedSpillover = true;
+            }
+          }
+        }
+      } else {
+        // Fallback if no StockLots exist
+        const fbRem = fallbackPool.get(row.varietyId) || 0;
+        const takeFb = Math.min(fbRem, remainingToAllocate);
+        fallbackPool.set(row.varietyId, roundWeightKg(fbRem - takeFb));
+        remainingToAllocate = roundWeightKg(remainingToAllocate - takeFb);
+      }
+    }
+
+    const isOverAllocated = wt > 0 && remainingToAllocate > 0.005;
+    const isMissingRate = wt > 0 && sellRate <= 0;
+
+    let buyRatePerKg = catItem?.variety.avgCostPerKg || 0;
+    let lineCost = 0;
+    let bagsCount = 0;
+
+    if (wt > 0 && allocations.length > 0) {
+      const allocatedWt = allocations.reduce((s, a) => s + a.weightKg, 0);
+      const rawAllocatedCost = allocations.reduce(
+        (s, a) => s + a.weightKg * a.buyRatePerKg,
+        0
+      );
+      const weightedRate = allocatedWt > 0 ? rawAllocatedCost / allocatedWt : buyRatePerKg;
+      buyRatePerKg = Math.round(weightedRate * 100) / 100;
+      // Include any overflow weight at weighted/avg rate for display consistency
+      lineCost = Math.round(rawAllocatedCost + remainingToAllocate * buyRatePerKg);
+      bagsCount = allocations.reduce((s, a) => s + a.bagsCount, 0);
+    } else {
+      if (row.selectionMode === 'LOT' && row.selectedLotId) {
+        buyRatePerKg = lotPools.get(row.selectedLotId)?.lot.ratePerKg ?? buyRatePerKg;
+      } else if (row.selectionMode === 'PRICE_GROUP' && row.selectedBuyRate !== undefined) {
+        buyRatePerKg = row.selectedBuyRate;
+      }
+      lineCost = Math.round(wt * buyRatePerKg);
+    }
+
+    const lineTotal = Math.round(wt * sellRate);
+    const lineProfit = lineTotal - lineCost;
+
+    resolvedByIndex[idx] = {
+      rowId: row.rowId,
+      varietyId: row.varietyId,
+      selectionMode: row.selectionMode,
+      weightKg: wt,
+      sellRatePerKg: sellRate,
+      buyRatePerKg,
+      bagsCount,
+      lineTotal,
+      lineCost,
+      lineProfit,
+      availableCropKgOnLine,
+      availableSelectedKgOnLine,
+      usedMultiBatchSpillover: usedSpillover,
+      isOverAllocated,
+      isMissingRate,
+      lotAllocations: allocations,
+    };
+  }
+
+  const hasOverflow = resolvedByIndex.some((l) => l.isOverAllocated);
+  const hasMissingRate = resolvedByIndex.some((l) => l.isMissingRate);
+  const totalWeightKg = roundWeightKg(
+    resolvedByIndex.reduce((acc, l) => acc + l.weightKg, 0)
+  );
+  const totalBagsCount = resolvedByIndex.reduce(
+    (acc, l) => acc + (l.weightKg > 0 ? l.bagsCount : 0),
+    0
+  );
+  const totalAmount = resolvedByIndex.reduce((acc, l) => acc + l.lineTotal, 0);
+  const totalCost = resolvedByIndex.reduce((acc, l) => acc + l.lineCost, 0);
+  const totalProfit = totalAmount - totalCost;
+  const marginPercent =
+    totalCost > 0 ? Math.round((totalProfit / totalCost) * 1000) / 10 : 0;
+
+  let actualCashReceived = 0;
+  let creditAmount = 0;
+  if (paymentType === 'FULL_CASH') {
+    actualCashReceived = totalAmount;
+    creditAmount = 0;
+  } else if (paymentType === 'FULL_CREDIT') {
+    actualCashReceived = 0;
+    creditAmount = totalAmount;
+  } else {
+    const cleanCash = Number.isFinite(cashReceivedNow) && cashReceivedNow > 0 ? cashReceivedNow : 0;
+    actualCashReceived = Math.min(totalAmount, Math.round(cleanCash));
+    creditAmount = Math.max(0, totalAmount - actualCashReceived);
+  }
+
+  return {
+    lines: resolvedByIndex,
+    totalWeightKg,
+    totalBagsCount,
+    totalAmount,
+    totalCost,
+    totalProfit,
+    marginPercent,
+    actualCashReceived,
+    creditAmount,
+    hasOverflow,
+    hasMissingRate,
+  };
+}
+
+/**
+ * Groups resolved multi-item Sell cart lines by (varietyId, sellRatePerKg) into addBuyerSale payload items,
+ * merging multi-lot FIFO lotAllocations cleanly.
+ */
+export function groupResolvedSellLinesForSaleSubmission(
+  lines: ResolvedSellCartLine[]
+): Array<{
+  varietyId: string;
+  bagsCount: number;
+  netWeightKg: number;
+  ratePerKg: number;
+  lotAllocations?: Array<{ lotId: string; weightKg: number; bagsCount: number }>;
+}> {
+  const grouped = new Map<
+    string,
+    {
+      varietyId: string;
+      bagsCount: number;
+      netWeightKg: number;
+      ratePerKg: number;
+      lotMap: Map<string, { lotId: string; weightKg: number; bagsCount: number }>;
+      hasLots: boolean;
+    }
+  >();
+
+  for (const line of lines) {
+    if (line.weightKg <= 0 || line.sellRatePerKg <= 0) continue;
+    const key = `${line.varietyId}|${line.sellRatePerKg}`;
+    let entry = grouped.get(key);
+    if (!entry) {
+      entry = {
+        varietyId: line.varietyId,
+        bagsCount: 0,
+        netWeightKg: 0,
+        ratePerKg: line.sellRatePerKg,
+        lotMap: new Map(),
+        hasLots: false,
+      };
+      grouped.set(key, entry);
+    }
+
+    entry.bagsCount += line.bagsCount || 0;
+    entry.netWeightKg = roundWeightKg(entry.netWeightKg + line.weightKg);
+
+    for (const alloc of line.lotAllocations) {
+      if (alloc.weightKg <= 0) continue;
+      entry.hasLots = true;
+      const existingLot = entry.lotMap.get(alloc.lotId);
+      if (existingLot) {
+        existingLot.weightKg = roundWeightKg(existingLot.weightKg + alloc.weightKg);
+        existingLot.bagsCount += alloc.bagsCount || 0;
+      } else {
+        entry.lotMap.set(alloc.lotId, {
+          lotId: alloc.lotId,
+          weightKg: alloc.weightKg,
+          bagsCount: alloc.bagsCount || 0,
+        });
+      }
+    }
+  }
+
+  return Array.from(grouped.values()).map((entry) => ({
+    varietyId: entry.varietyId,
+    bagsCount: entry.bagsCount,
+    netWeightKg: entry.netWeightKg,
+    ratePerKg: entry.ratePerKg,
+    lotAllocations: entry.hasLots ? Array.from(entry.lotMap.values()) : undefined,
+  }));
+}

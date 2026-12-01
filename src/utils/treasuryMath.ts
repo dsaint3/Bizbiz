@@ -84,6 +84,22 @@ export function calculateRetainedProfitSummary(
   };
 }
 
+/**
+ * Sums total capital deposited directly via the Drawer tab's "Deposit Capital" ("Capital Addition") entries.
+ */
+export function calculateDepositedBaseCapital(
+  cashTransactions: Pick<CashTransaction, 'type' | 'category' | 'amount'>[]
+): number {
+  return Math.round(
+    cashTransactions
+      .filter((tx) => tx.type === 'CAPITAL_IN' && tx.category === 'Capital Addition')
+      .reduce(
+        (sum, tx) => sum + (Number.isFinite(tx.amount) && tx.amount > 0 ? tx.amount : 0),
+        0
+      )
+  );
+}
+
 export interface PriorDayProfitEntry {
   date: string;
   salesRevenue: number;

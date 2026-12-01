@@ -10,10 +10,11 @@ import { classifyStockItemKind, getLastSellingPriceForItem } from '../utils/stoc
 import { formatLastPriceHint, getLatestItemPriceHint } from '../utils/priceHistory';
 import {
   buildSellCatalog,
-  computeSellBillSummary,
-  getRemainingAvailableForLotOnLine,
-  groupSellLinesForSaleSubmission,
+  buildSellPriceBatchGroups,
+  groupResolvedSellLinesForSaleSubmission,
+  resolveSellCartSummary,
   roundWeightKg,
+  SellBatchSelectionMode,
 } from '../utils/transactionBill';
 import { downloadReceiptPNG, sendReceiptViaWhatsApp } from '../utils/receiptGenerator';
 import {
@@ -44,7 +45,9 @@ interface BuyerSaleModalProps {
 interface SellCartRow {
   rowId: string;
   varietyId: string;
-  lotId: string;
+  selectionMode: SellBatchSelectionMode;
+  selectedBuyRate?: number;
+  selectedLotId?: string;
   weightInput: string;
   sellRateInput: string;
 }
@@ -109,7 +112,11 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     return last === '' ? '' : String(last);
   };
 
-  const makeRowForItem = (varietyId: string, preferredLotId?: string): SellCartRow => {
+  const makeRowForItem = (
+    varietyId: string,
+    preferredBuyRate?: number,
+    preferredLotId?: string
+  ): SellCartRow => {
     const entry =
       catalog.items.find((i) => i.variety.id === varietyId) ||
       activeCatalogItems[0] ||
@@ -118,19 +125,41 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
       return {
         rowId: `sell-row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         varietyId: '',
-        lotId: '',
+        selectionMode: 'ALL_FIFO',
         weightInput: '',
         sellRateInput: '',
       };
     }
-    const chosenLot =
-      (preferredLotId && entry.activeLots.find((l) => l.id === preferredLotId)) ||
-      entry.activeLots[0];
+
+    const priceGroups = buildSellPriceBatchGroups(entry.activeLots);
+    const chosenLot = preferredLotId
+      ? entry.activeLots.find((l) => l.id === preferredLotId)
+      : undefined;
+
+    let selectionMode: SellBatchSelectionMode = 'ALL_FIFO';
+    let selectedBuyRate: number | undefined;
+    let selectedLotId: string | undefined;
+
+    if (chosenLot) {
+      selectionMode = 'LOT';
+      selectedBuyRate = Math.round(chosenLot.ratePerKg * 100) / 100;
+      selectedLotId = chosenLot.id;
+    } else if (preferredBuyRate !== undefined) {
+      selectionMode = 'PRICE_GROUP';
+      selectedBuyRate = Math.round(preferredBuyRate * 100) / 100;
+    } else if (priceGroups.length === 1) {
+      selectionMode = 'PRICE_GROUP';
+      selectedBuyRate = priceGroups[0].ratePerKg;
+    } else {
+      selectionMode = 'ALL_FIFO';
+    }
 
     return {
       rowId: `sell-row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       varietyId: entry.variety.id,
-      lotId: chosenLot?.id || '',
+      selectionMode,
+      selectedBuyRate,
+      selectedLotId,
       weightInput: '',
       sellRateInput: getSuggestedSellRate(
         entry.variety.id,
@@ -167,42 +196,25 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
 
   if (!isOpen) return null;
 
-  const billSummary = computeSellBillSummary(
+  const billSummary = resolveSellCartSummary(
     sellRows.map((row) => {
       const catItem = catalog.items.find((i) => i.variety.id === row.varietyId);
-      const lot =
-        catItem?.activeLots.find((l) => l.id === row.lotId) ||
-        catItem?.activeLots[0] ||
-        null;
       const wt = parseFloat(row.weightInput);
       const cleanWt = Number.isFinite(wt) && wt > 0 ? roundWeightKg(wt) : 0;
       const rate = parseFloat(row.sellRateInput);
       const cleanRate = Number.isFinite(rate) && rate > 0 ? rate : 0;
 
-      const maxLotWeightKg = lot
-        ? lot.remainingWeightKg
-        : catItem?.totalAvailableKg || 0;
-      const buyRatePerKg = lot
-        ? lot.ratePerKg
-        : catItem?.variety.avgCostPerKg || 0;
-
-      let bagsCount = 0;
-      if (lot && lot.remainingBags > 0 && cleanWt > 0 && lot.remainingWeightKg > 0) {
-        const avgKgPerBag = lot.remainingWeightKg / lot.remainingBags;
-        bagsCount = Math.min(lot.remainingBags, Math.max(1, Math.round(cleanWt / avgKgPerBag)));
-      }
-
       return {
         rowId: row.rowId,
         varietyId: catItem?.variety.id || row.varietyId,
-        lotId: lot?.id || '',
+        selectionMode: row.selectionMode,
+        selectedBuyRate: row.selectedBuyRate,
+        selectedLotId: row.selectedLotId,
         weightKg: cleanWt,
         sellRatePerKg: cleanRate,
-        buyRatePerKg,
-        bagsCount,
-        maxLotWeightKg,
       };
     }),
+    catalog.items,
     paymentType,
     typeof cashReceivedNow === 'number' ? cashReceivedNow : 0
   );
@@ -226,7 +238,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
   const handleChangeRowVariety = (rowId: string, nextVarietyId: string) => {
     const entry = catalog.items.find((i) => i.variety.id === nextVarietyId);
     if (!entry) return;
-    const firstLot = entry.activeLots[0];
+    const priceGroups = buildSellPriceBatchGroups(entry.activeLots);
     const suggestedRate = getSuggestedSellRate(
       entry.variety.id,
       entry.displayName,
@@ -234,7 +246,9 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     );
     updateRow(rowId, {
       varietyId: entry.variety.id,
-      lotId: firstLot?.id || '',
+      selectionMode: priceGroups.length === 1 ? 'PRICE_GROUP' : 'ALL_FIFO',
+      selectedBuyRate: priceGroups.length === 1 ? priceGroups[0].ratePerKg : undefined,
+      selectedLotId: undefined,
       weightInput: '',
       sellRateInput: suggestedRate,
     });
@@ -243,29 +257,34 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
   const handleAddRow = () => {
     if (activeCatalogItems.length === 0) return;
 
-    // Prefer next unused item or next unused batch on existing item
-    const usedLotIds = new Set(sellRows.map((r) => r.lotId).filter(Boolean));
     let targetVarietyId = activeCatalogItems[0].variety.id;
-    let targetLotId: string | undefined;
+    let targetBuyRate: number | undefined;
 
     const unusedItem = activeCatalogItems.find(
       (item) => !sellRows.some((r) => r.varietyId === item.variety.id)
     );
     if (unusedItem) {
       targetVarietyId = unusedItem.variety.id;
-      targetLotId = unusedItem.activeLots[0]?.id;
     } else {
       for (const item of activeCatalogItems) {
-        const unusedLot = item.activeLots.find((l) => !usedLotIds.has(l.id));
-        if (unusedLot) {
+        const groups = buildSellPriceBatchGroups(item.activeLots);
+        const unusedGroup = groups.find(
+          (g) =>
+            !sellRows.some(
+              (r) =>
+                r.varietyId === item.variety.id &&
+                r.selectedBuyRate === g.ratePerKg
+            )
+        );
+        if (unusedGroup) {
           targetVarietyId = item.variety.id;
-          targetLotId = unusedLot.id;
+          targetBuyRate = unusedGroup.ratePerKg;
           break;
         }
       }
     }
 
-    setSellRows((prev) => [...prev, makeRowForItem(targetVarietyId, targetLotId)]);
+    setSellRows((prev) => [...prev, makeRowForItem(targetVarietyId, targetBuyRate)]);
     setError(null);
   };
 
@@ -317,11 +336,11 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     }
 
     if (billSummary.hasOverflow) {
-      setError('Entered weight exceeds available remaining batch weight');
+      setError('Entered weight exceeds available stock');
       return;
     }
 
-    const saleItems = groupSellLinesForSaleSubmission(billSummary.lines);
+    const saleItems = groupResolvedSellLinesForSaleSubmission(billSummary.lines);
     if (saleItems.length === 0) {
       setError('Please enter weight and selling price');
       return;
@@ -616,20 +635,33 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                       activeCatalogItems[0];
                     const activeLots = catItem?.activeLots || [];
                     const emptyLots = showEmptyBatches ? catItem?.emptyLots || [] : [];
-                    const selectedLot =
-                      activeLots.find((l) => l.id === row.lotId) || activeLots[0] || null;
+                    const priceGroups = buildSellPriceBatchGroups(activeLots);
 
                     const computedLine = billSummary.lines[idx];
-                    const remainingForLine = selectedLot
-                      ? getRemainingAvailableForLotOnLine(
-                          selectedLot.remainingWeightKg,
-                          selectedLot.id,
-                          billSummary.lines,
-                          row.rowId
-                        )
-                      : catItem
-                      ? Math.max(0, catItem.totalAvailableKg)
-                      : 0;
+                    const availableCropKg =
+                      computedLine?.availableCropKgOnLine ??
+                      (catItem ? Math.max(0, catItem.totalAvailableKg) : 0);
+                    const availableSelectedKg =
+                      computedLine?.availableSelectedKgOnLine ?? availableCropKg;
+
+                    const selectedGroup =
+                      row.selectionMode !== 'ALL_FIFO' && row.selectedBuyRate !== undefined
+                        ? priceGroups.find(
+                            (g) => Math.abs(g.ratePerKg - row.selectedBuyRate!) < 0.01
+                          )
+                        : undefined;
+
+                    const weightedCropAvgBuyRate =
+                      catItem && catItem.totalAvailableKg > 0 && activeLots.length > 0
+                        ? Math.round(
+                            (activeLots.reduce(
+                              (sum, l) => sum + l.remainingWeightKg * l.ratePerKg,
+                              0
+                            ) /
+                              activeLots.reduce((sum, l) => sum + l.remainingWeightKg, 0)) *
+                              100
+                          ) / 100
+                        : catItem?.variety.avgCostPerKg || 0;
 
                     const priceHint = catItem
                       ? formatLastPriceHint(
@@ -689,24 +721,85 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                           )}
                         </div>
 
-                        {/* Distinct Batch Cards (Bought @ Rs. X/kg, Remaining kg + bags, Date & ID) */}
-                        {(activeLots.length > 0 || emptyLots.length > 0) && (
+                        {/* Grouped Buy-Price Batch Cards + Optional Individual Voucher Selector */}
+                        {(priceGroups.length > 0 || emptyLots.length > 0) && (
                           <div className="space-y-1.5">
-                            <span className="block text-[11px] font-semibold text-slate-400">
-                              Purchase Batch
-                            </span>
+                            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-400">
+                              <span>Purchase Batch</span>
+                              {catItem && priceGroups.length > 1 && (
+                                <span className="font-mono text-slate-300 tabular-nums">
+                                  Total: {formatWeight(catItem.totalAvailableKg)}
+                                </span>
+                              )}
+                            </div>
+
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {activeLots.map((lot) => {
-                                const isSelected = selectedLot?.id === lot.id;
-                                const isToday = lot.date === todayDate;
+                              {priceGroups.length > 1 && catItem && (
+                                <button
+                                  type="button"
+                                  data-testid={`sell-batch-all-fifo-${idx}`}
+                                  onClick={() =>
+                                    updateRow(row.rowId, {
+                                      selectionMode: 'ALL_FIFO',
+                                      selectedBuyRate: undefined,
+                                      selectedLotId: undefined,
+                                    })
+                                  }
+                                  className={`sm:col-span-2 px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                                    row.selectionMode === 'ALL_FIFO'
+                                      ? 'bg-emerald-950/60 border-emerald-400 ring-1 ring-emerald-400/40'
+                                      : 'bg-slate-900 border-slate-700 hover:border-slate-500'
+                                  }`}
+                                >
+                                  <div>
+                                    <div
+                                      className={`text-xs sm:text-sm font-bold ${
+                                        row.selectionMode === 'ALL_FIFO'
+                                          ? 'text-emerald-300'
+                                          : 'text-slate-200'
+                                      }`}
+                                    >
+                                      All Batches (FIFO)
+                                    </div>
+                                    <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+                                      Avg @ Rs. {weightedCropAvgBuyRate.toLocaleString('en-LK')}/kg · {priceGroups.length} buy prices
+                                    </div>
+                                  </div>
+                                  <div className="text-right shrink-0">
+                                    <div className="text-sm font-mono font-bold text-white tabular-nums">
+                                      {formatWeight(catItem.totalAvailableKg)}
+                                    </div>
+                                    {catItem.totalAvailableBags > 0 && (
+                                      <div className="text-[11px] font-mono text-slate-300 tabular-nums">
+                                        {catItem.totalAvailableBags} bags
+                                      </div>
+                                    )}
+                                  </div>
+                                </button>
+                              )}
+
+                              {priceGroups.map((group) => {
+                                const isGroupSelected =
+                                  (row.selectionMode === 'PRICE_GROUP' || row.selectionMode === 'LOT') &&
+                                  row.selectedBuyRate !== undefined &&
+                                  Math.abs(row.selectedBuyRate - group.ratePerKg) < 0.01;
+                                const singleLot = group.lots.length === 1 ? group.lots[0] : null;
+                                const isToday = singleLot?.date === todayDate;
+
                                 return (
                                   <button
-                                    key={lot.id}
+                                    key={`pg-${group.ratePerKg}`}
                                     type="button"
-                                    data-testid={`sell-batch-card-${lot.id}`}
-                                    onClick={() => updateRow(row.rowId, { lotId: lot.id })}
+                                    data-testid={`sell-batch-group-${idx}-${group.ratePerKg}`}
+                                    onClick={() =>
+                                      updateRow(row.rowId, {
+                                        selectionMode: 'PRICE_GROUP',
+                                        selectedBuyRate: group.ratePerKg,
+                                        selectedLotId: undefined,
+                                      })
+                                    }
                                     className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                                      isSelected
+                                      isGroupSelected
                                         ? 'bg-emerald-950/60 border-emerald-400 ring-1 ring-emerald-400/40'
                                         : 'bg-slate-900 border-slate-700 hover:border-slate-500'
                                     }`}
@@ -714,23 +807,26 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                                     <div className="flex items-center justify-between gap-2">
                                       <span
                                         className={`text-sm font-mono font-extrabold tabular-nums ${
-                                          isSelected ? 'text-emerald-300' : 'text-amber-300'
+                                          isGroupSelected ? 'text-emerald-300' : 'text-amber-300'
                                         }`}
                                       >
-                                        Bought @ Rs. {lot.ratePerKg.toLocaleString('en-LK')}/kg
+                                        Bought @ Rs. {group.ratePerKg.toLocaleString('en-LK')}/kg
                                       </span>
                                       <span className="text-sm font-mono font-bold text-white tabular-nums shrink-0">
-                                        {formatWeight(lot.remainingWeightKg)}
+                                        {formatWeight(group.totalWeightKg)}
                                       </span>
                                     </div>
                                     <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400 mt-1">
                                       <span className="truncate">
-                                        {isToday ? 'Today' : lot.date} · {lot.invoiceNo}
-                                        {lot.farmerName ? ` · ${lot.farmerName}` : ''}
+                                        {singleLot
+                                          ? `${isToday ? 'Today' : singleLot.date} · ${singleLot.invoiceNo}${
+                                              singleLot.farmerName ? ` · ${singleLot.farmerName}` : ''
+                                            }`
+                                          : `${group.lots.length} batches combined`}
                                       </span>
-                                      {lot.remainingBags > 0 && (
+                                      {group.totalBags > 0 && (
                                         <span className="shrink-0 text-slate-300">
-                                          {lot.remainingBags} bags
+                                          {group.totalBags} bags
                                         </span>
                                       )}
                                     </div>
@@ -756,13 +852,62 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                                 </div>
                               ))}
                             </div>
+
+                            {/* Individual Voucher Sub-Selector when a multi-batch price group is active */}
+                            {selectedGroup && selectedGroup.lots.length > 1 && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                <button
+                                  type="button"
+                                  data-testid={`sell-group-combined-${idx}`}
+                                  onClick={() =>
+                                    updateRow(row.rowId, {
+                                      selectionMode: 'PRICE_GROUP',
+                                      selectedBuyRate: selectedGroup.ratePerKg,
+                                      selectedLotId: undefined,
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-md text-[11px] font-mono border cursor-pointer transition-colors ${
+                                    row.selectionMode === 'PRICE_GROUP'
+                                      ? 'bg-emerald-900/70 border-emerald-500 text-emerald-200 font-bold'
+                                      : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                  }`}
+                                >
+                                  Combined ({formatWeight(selectedGroup.totalWeightKg)})
+                                </button>
+                                {selectedGroup.lots.map((lot) => {
+                                  const isLotSelected =
+                                    row.selectionMode === 'LOT' && row.selectedLotId === lot.id;
+                                  return (
+                                    <button
+                                      key={lot.id}
+                                      type="button"
+                                      data-testid={`sell-batch-card-${lot.id}`}
+                                      onClick={() =>
+                                        updateRow(row.rowId, {
+                                          selectionMode: 'LOT',
+                                          selectedBuyRate: selectedGroup.ratePerKg,
+                                          selectedLotId: lot.id,
+                                        })
+                                      }
+                                      className={`px-2 py-1 rounded-md text-[11px] font-mono border cursor-pointer transition-colors ${
+                                        isLotSelected
+                                          ? 'bg-emerald-900/70 border-emerald-500 text-emerald-200 font-bold'
+                                          : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                      }`}
+                                    >
+                                      {lot.invoiceNo} ({formatWeight(lot.remainingWeightKg)})
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                         )}
 
-                        {/* Quick Retail Weight Chips + "All" Button */}
+                        {/* Quick Retail Weight Chips + Batch / "Sell All" Button */}
                         <div className="flex flex-wrap items-center gap-1.5">
                           {RETAIL_WEIGHT_CHIPS.map((chip) => {
-                            const exceeds = chip.kg > remainingForLine + 0.0005;
+                            const exceeds = chip.kg > availableCropKg + 0.0005;
                             const isActive =
                               computedLine && Math.abs(computedLine.weightKg - chip.kg) < 0.0005;
                             return (
@@ -787,21 +932,52 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                             );
                           })}
 
-                          <button
-                            type="button"
-                            disabled={remainingForLine <= 0}
-                            data-testid={`sell-row-all-${idx}`}
-                            onClick={() =>
-                              updateRow(row.rowId, { weightInput: String(remainingForLine) })
-                            }
-                            className={`ml-auto px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors ${
-                              remainingForLine <= 0
-                                ? 'bg-slate-900 border-slate-800 text-slate-600 cursor-not-allowed'
-                                : 'bg-emerald-950/80 hover:bg-emerald-900 border-emerald-500/70 text-emerald-300 cursor-pointer'
-                            }`}
-                          >
-                            All ({formatWeight(remainingForLine)})
-                          </button>
+                          <div className="ml-auto flex items-center gap-1.5">
+                            {row.selectionMode !== 'ALL_FIFO' &&
+                              availableSelectedKg > 0 &&
+                              availableSelectedKg < availableCropKg - 0.005 && (
+                                <button
+                                  type="button"
+                                  data-testid={`sell-row-batch-${idx}`}
+                                  onClick={() =>
+                                    updateRow(row.rowId, {
+                                      weightInput: String(availableSelectedKg),
+                                    })
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-200 cursor-pointer transition-colors"
+                                >
+                                  Batch ({formatWeight(availableSelectedKg)})
+                                </button>
+                              )}
+
+                            <button
+                              type="button"
+                              disabled={availableCropKg <= 0}
+                              data-testid={`sell-row-all-${idx}`}
+                              onClick={() => {
+                                const needsFifo =
+                                  row.selectionMode !== 'ALL_FIFO' &&
+                                  availableCropKg > availableSelectedKg + 0.0005;
+                                updateRow(row.rowId, {
+                                  weightInput: String(availableCropKg),
+                                  ...(needsFifo
+                                    ? {
+                                        selectionMode: 'ALL_FIFO',
+                                        selectedBuyRate: undefined,
+                                        selectedLotId: undefined,
+                                      }
+                                    : {}),
+                                });
+                              }}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors ${
+                                availableCropKg <= 0
+                                  ? 'bg-slate-900 border-slate-800 text-slate-600 cursor-not-allowed'
+                                  : 'bg-emerald-950/80 hover:bg-emerald-900 border-emerald-500/70 text-emerald-300 cursor-pointer'
+                              }`}
+                            >
+                              Sell All ({formatWeight(availableCropKg)})
+                            </button>
+                          </div>
                         </div>
 
                         {/* Calculator Row: Weight (kg) × Unit Price (Rs./kg) = Rs. Line Total */}
@@ -876,13 +1052,15 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                           <div className="text-xs text-rose-400 flex items-center gap-1.5">
                             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                             <span>
-                              Exceeds batch limit ({formatWeight(selectedLot?.remainingWeightKg || remainingForLine)} available).
+                              Exceeds total available stock ({formatWeight(availableCropKg)} available).
                             </span>
                           </div>
                         ) : computedLine && computedLine.weightKg > 0 && computedLine.sellRatePerKg > 0 ? (
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono pt-1 border-t border-slate-800/70">
                             <span className="text-slate-400 tabular-nums">
-                              Buy @ Rs. {computedLine.buyRatePerKg.toLocaleString('en-LK')}/kg
+                              {computedLine.usedMultiBatchSpillover || computedLine.lotAllocations.length > 1
+                                ? `FIFO Avg Buy @ Rs. ${computedLine.buyRatePerKg.toLocaleString('en-LK')}/kg (${computedLine.lotAllocations.length} batches)`
+                                : `Buy @ Rs. ${computedLine.buyRatePerKg.toLocaleString('en-LK')}/kg`}
                             </span>
                             <span
                               className={`font-bold tabular-nums ${

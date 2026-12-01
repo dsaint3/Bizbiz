@@ -56,7 +56,7 @@ function MainApp() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-white overflow-x-hidden">
+    <div className="min-h-dvh flex-1 bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-white overflow-x-hidden">
       {/* 3-Zone Top Navigation Contract */}
       <Navbar
         activeTab={activeTab}
@@ -68,7 +68,7 @@ function MainApp() {
       />
 
       {/* Main Content Workspace */}
-      <main className="flex-1 min-w-0 max-w-7xl w-full max-w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-28 overflow-x-hidden">
+      <main className="flex-1 min-w-0 max-w-7xl w-full max-w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 overflow-x-hidden">
         {activeTab === 'today' && <TodayView />}
 
         {activeTab === 'overview' && (

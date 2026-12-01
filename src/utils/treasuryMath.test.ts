@@ -10,6 +10,7 @@ import {
   applyUpdateExpense,
   applyDeleteExpense,
   calculateWorkingCapitalBreakdown,
+  calculateDepositedBaseCapital,
 } from './treasuryMath';
 import { CashTransaction, MoneyTransfer, ProfitPayout } from '../types';
 
@@ -439,6 +440,74 @@ test('SPOILAGE_LOSS reduces retained net profit, today net profit, and working c
   assert.equal(afterSpoilage.totalWorkingCapital, beforeSpoilage.totalWorkingCapital - 3500);
   assert.equal(afterSpoilage.todayNetProfit, 16500);
   assert.equal(afterSpoilage.baseWorkingCapital, beforeSpoilage.baseWorkingCapital);
+});
+
+test('calculateDepositedBaseCapital sums only Capital Addition deposits and ignores Opening Cash, refunds, expenses, and payouts', () => {
+  const txs: CashTransaction[] = [
+    {
+      id: 'tx-open',
+      date: '2026-10-28',
+      time: '08:00 AM',
+      type: 'CAPITAL_IN',
+      category: 'Opening Cash',
+      amount: 350000,
+      description: 'Opening cash seed',
+      paymentMode: 'CASH_DRAWER',
+    },
+    {
+      id: 'tx-cap-1',
+      date: '2026-10-29',
+      time: '09:00 AM',
+      type: 'CAPITAL_IN',
+      category: 'Capital Addition',
+      amount: 150000,
+      description: 'Bank capital deposit',
+      paymentMode: 'BANK_UPI',
+    },
+    {
+      id: 'tx-cap-2',
+      date: '2026-10-30',
+      time: '10:30 AM',
+      type: 'CAPITAL_IN',
+      category: 'Capital Addition',
+      amount: 82826,
+      description: 'Drawer capital top-up',
+      paymentMode: 'CASH_DRAWER',
+    },
+    {
+      id: 'tx-refund',
+      date: '2026-10-30',
+      time: '11:00 AM',
+      type: 'CAPITAL_IN',
+      category: 'Purchase Edit Refund',
+      amount: 25000,
+      description: 'Edited farmer purchase',
+      paymentMode: 'CASH_DRAWER',
+    },
+    {
+      id: 'tx-exp',
+      date: '2026-10-30',
+      time: '01:00 PM',
+      type: 'OPERATING_EXPENSE',
+      category: 'Transport',
+      amount: 5000,
+      description: 'Transport',
+      paymentMode: 'CASH_DRAWER',
+    },
+    {
+      id: 'tx-pay',
+      date: '2026-10-30',
+      time: '05:00 PM',
+      type: 'PROFIT_PAYOUT',
+      category: 'Owner Profit Payout',
+      amount: 20000,
+      description: 'Payout',
+      paymentMode: 'DRAWER' as unknown as CashTransaction['paymentMode'],
+    },
+  ];
+
+  assert.equal(calculateDepositedBaseCapital(txs), 232826);
+  assert.equal(calculateDepositedBaseCapital([]), 0);
 });
 
 
