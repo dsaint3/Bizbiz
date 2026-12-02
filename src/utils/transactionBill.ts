@@ -93,7 +93,7 @@ export function roundWeightKg(val: number): number {
 
 export function computeBuyLineTotal(weightKg: number, ratePerKg: number): number {
   const wt = roundWeightKg(weightKg);
-  const rate = Number.isFinite(ratePerKg) && ratePerKg > 0 ? ratePerKg : 0;
+  const rate = Number.isFinite(ratePerKg) && ratePerKg >= 0 ? ratePerKg : 0;
   return Math.round(wt * rate);
 }
 
@@ -109,7 +109,7 @@ export function computeBuyBillSummary(
 ): BuyBillSummary {
   const lines: BuyBillLineComputed[] = items.map((item) => {
     const netWeightKg = roundWeightKg(item.weightKg);
-    const rate = Number.isFinite(item.ratePerKg) && item.ratePerKg > 0 ? item.ratePerKg : 0;
+    const rate = Number.isFinite(item.ratePerKg) && item.ratePerKg >= 0 ? item.ratePerKg : 0;
     const lineTotal = Math.round(netWeightKg * rate);
     return {
       ...item,
@@ -165,7 +165,7 @@ export function computeBuyBillSummary(
 export function allocateBuyBillAcrossItems(
   summary: BuyBillSummary
 ): AllocatedBuyBillLine[] {
-  const validLines = summary.lines.filter((l) => l.netWeightKg > 0 && l.ratePerKg > 0);
+  const validLines = summary.lines.filter((l) => l.netWeightKg > 0 && l.ratePerKg >= 0);
   if (validLines.length === 0) return [];
 
   const totalGross = validLines.reduce((acc, l) => acc + l.lineTotal, 0);

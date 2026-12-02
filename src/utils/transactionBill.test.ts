@@ -348,3 +348,104 @@ test('buildSellPriceBatchGroups combines same-buy-price lots and resolveSellCart
   );
   assert.equal(tooMuchSummary.hasOverflow, true);
 });
+
+test('Buy Stock accepts Rs. 0/kg buying rate, produces Rs. 0 cash outflow, and mixed bills allocate paid lines properly', () => {
+  assert.equal(computeBuyLineTotal(25, 0), 0);
+
+  // Single-item Rs. 0/kg purchase
+  const zeroSummary = computeBuyBillSummary(
+    [{ rowId: 'r-zero', itemName: 'Mango', varietyId: 'var-mango', weightKg: 25, ratePerKg: 0, bagsCount: 0 }],
+    0,
+    0,
+    'FULL_CASH',
+    0
+  );
+  assert.equal(zeroSummary.totalWeightKg, 25);
+  assert.equal(zeroSummary.subtotalGross, 0);
+  assert.equal(zeroSummary.netTotalPayable, 0);
+  assert.equal(zeroSummary.actualCashPaid, 0);
+  assert.equal(zeroSummary.unpaidPayable, 0);
+
+  const zeroAllocated = allocateBuyBillAcrossItems(zeroSummary);
+  assert.equal(zeroAllocated.length, 1);
+  assert.equal(zeroAllocated[0].ratePerKg, 0);
+  assert.equal(zeroAllocated[0].netWeightKg, 25);
+  assert.equal(zeroAllocated[0].lineTotal, 0);
+  assert.equal(zeroAllocated[0].netCashPaidToFarmer, 0);
+  assert.equal(zeroAllocated[0].unpaidPayableToFarmer, 0);
+
+  // Mixed-rate multi-item bill: paid item + Rs. 0/kg item (fees & cash stay on paid line)
+  const mixedSummary = computeBuyBillSummary(
+    [
+      { rowId: 'r1', itemName: 'Wanni', varietyId: 'var-wanni', weightKg: 10, ratePerKg: 500, bagsCount: 0 },
+      { rowId: 'r2', itemName: 'Mango', varietyId: 'var-mango', weightKg: 15, ratePerKg: 0, bagsCount: 0 },
+    ],
+    200,
+    100,
+    'FULL_CASH',
+    0
+  );
+  assert.equal(mixedSummary.subtotalGross, 5000);
+  assert.equal(mixedSummary.netTotalPayable, 4700);
+  assert.equal(mixedSummary.actualCashPaid, 4700);
+
+  const mixedAllocated = allocateBuyBillAcrossItems(mixedSummary);
+  assert.equal(mixedAllocated.length, 2);
+  assert.equal(mixedAllocated[0].netCashPaidToFarmer, 4700);
+  assert.equal(mixedAllocated[0].unloadingLaborFee + mixedAllocated[0].weighScaleFee, 300);
+  assert.equal(mixedAllocated[1].ratePerKg, 0);
+  assert.equal(mixedAllocated[1].netWeightKg, 15);
+  assert.equal(mixedAllocated[1].netCashPaidToFarmer, 0);
+  assert.equal(mixedAllocated[1].unpaidPayableToFarmer, 0);
+
+  // Selling from a Bought @ Rs. 0/kg stock batch yields full revenue as profit
+  const zeroCostVarieties: ChiliVariety[] = [
+    {
+      id: 'var-mango',
+      name: 'Mango',
+      localName: 'Mango',
+      grade: 'Commercial Green',
+      bagsInStock: 0,
+      netKgInStock: 25,
+      avgCostPerKg: 0,
+      benchmarkMarketRate: 0,
+    },
+  ];
+  const zeroCostLots: StockLot[] = [
+    {
+      id: 'lot-mango-zero',
+      invoiceNo: 'FP-200',
+      date: '2026-12-02',
+      farmerName: 'Market Supplier',
+      varietyId: 'var-mango',
+      varietyName: 'Mango',
+      ratePerKg: 0,
+      initialBags: 0,
+      remainingBags: 0,
+      initialWeightKg: 25,
+      remainingWeightKg: 25,
+    },
+  ];
+  const catalog = buildSellCatalog(zeroCostVarieties, zeroCostLots, false);
+  const saleSummary = resolveSellCartSummary(
+    [
+      {
+        rowId: 's1',
+        varietyId: 'var-mango',
+        selectionMode: 'PRICE_GROUP',
+        selectedBuyRate: 0,
+        weightKg: 10,
+        sellRatePerKg: 300,
+      },
+    ],
+    catalog.items,
+    'FULL_CASH',
+    0
+  );
+  assert.equal(saleSummary.hasOverflow, false);
+  assert.equal(saleSummary.totalAmount, 3000);
+  assert.equal(saleSummary.totalCost, 0);
+  assert.equal(saleSummary.totalProfit, 3000);
+  assert.equal(saleSummary.lines[0].buyRatePerKg, 0);
+});
+

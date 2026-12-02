@@ -231,8 +231,8 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         setError('Weight (kg) must be greater than zero.');
         return;
       }
-      if (pRate <= 0) {
-        setError('Rate per kg must be greater than zero.');
+      if (purchaseRate === '' || !Number.isFinite(pRate) || pRate < 0) {
+        setError('Rate per kg must be 0 or greater.');
         return;
       }
 
@@ -455,7 +455,8 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   <input
                     type="number"
                     inputMode="decimal"
-                    min="1"
+                    min="0"
+                    step="any"
                     required
                     value={purchaseRate}
                     onChange={(e) =>

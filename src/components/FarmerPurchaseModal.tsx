@@ -210,7 +210,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
         itemName: resolved.itemName,
         varietyId: resolved.varietyId,
         weightKg: Number.isFinite(wt) && wt > 0 ? wt : 0,
-        ratePerKg: Number.isFinite(rate) && rate > 0 ? rate : 0,
+        ratePerKg: Number.isFinite(rate) && rate >= 0 ? rate : 0,
         bagsCount: idx === 0 && typeof bagsCount === 'number' && bagsCount > 0 ? Math.round(bagsCount) : 0,
       };
     }),
@@ -229,10 +229,22 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
       : billSummary.actualCashPaid > walletBalance);
 
   const hasChilliInCart = cartRows.some((r) => resolveRowItem(r).isChilli);
+  const hasValidCartRow = cartRows.some((row) => {
+    const resolved = resolveRowItem(row);
+    const wt = parseFloat(row.weightInput);
+    const rate = parseFloat(row.rateInput);
+    return (
+      Boolean(resolved.itemName) &&
+      Number.isFinite(wt) &&
+      wt > 0 &&
+      Number.isFinite(rate) &&
+      rate >= 0
+    );
+  });
   const canSubmit =
     !isCashInsufficient &&
     billSummary.totalWeightKg > 0 &&
-    billSummary.subtotalGross > 0;
+    hasValidCartRow;
 
   const updateRow = (rowId: string, patch: Partial<BuyCartRow>) => {
     setCartRows((prev) => prev.map((r) => (r.rowId === rowId ? { ...r, ...patch } : r)));
@@ -286,7 +298,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
       const rate = parseFloat(row.rateInput);
       const hasAnyValue =
         (Number.isFinite(wt) && wt > 0) ||
-        (Boolean(row.rateManuallyEdited) && Number.isFinite(rate) && rate > 0) ||
+        (Boolean(row.rateManuallyEdited) && Number.isFinite(rate) && rate >= 0) ||
         row.itemSelection === '__NEW__';
 
       if (cartRows.length > 1 && !hasAnyValue) {
@@ -301,8 +313,8 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
         setError(`${resolved.itemName}: Enter weight (kg) greater than zero`);
         return;
       }
-      if (!Number.isFinite(rate) || rate <= 0) {
-        setError(`${resolved.itemName}: Enter unit price (Rs./kg) greater than zero`);
+      if (!Number.isFinite(rate) || rate < 0) {
+        setError(`${resolved.itemName}: Enter unit price (Rs./kg) of 0 or greater`);
         return;
       }
 
@@ -711,7 +723,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                             type="number"
                             inputMode="decimal"
                             step="any"
-                            min="0.01"
+                            min="0"
                             placeholder="0"
                             value={row.rateInput}
                             onChange={(e) =>

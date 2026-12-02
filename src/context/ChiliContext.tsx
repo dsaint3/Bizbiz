@@ -913,6 +913,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const cleanTare = Math.max(0, data.tarePerBagKg ?? 0);
     const netWeightKg = calculateNetWeight(data.grossWeightKg, cleanBagsCount, cleanTare);
     if (netWeightKg <= 0) return { success: false, message: 'Weight (kg) must be greater than zero' };
+    if (!Number.isFinite(data.ratePerKg) || data.ratePerKg < 0) {
+      return { success: false, message: 'Price per kg must be 0 or greater' };
+    }
 
     const totalGross = Math.round(netWeightKg * data.ratePerKg);
     const netTotalPayable = Math.max(0, totalGross - data.unloadingLaborFee - data.weighScaleFee);
@@ -1108,8 +1111,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!(Number(it.grossWeightKg) > 0)) {
         return { success: false, message: `${variety.name}: Weight (kg) must be greater than zero` };
       }
-      if (!(Number(it.ratePerKg) > 0)) {
-        return { success: false, message: `${variety.name}: Price per kg must be greater than zero` };
+      if (typeof it.ratePerKg !== 'number' || !Number.isFinite(it.ratePerKg) || it.ratePerKg < 0) {
+        return { success: false, message: `${variety.name}: Price per kg must be 0 or greater` };
       }
 
       resolvedItems.push({

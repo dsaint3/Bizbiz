@@ -190,8 +190,8 @@ export function applyPurchaseEdit(
   if (cleanWeightKg <= 0) {
     return { success: false, message: 'Weight (kg) must be greater than zero.' };
   }
-  if (cleanRate <= 0) {
-    return { success: false, message: 'Rate per kg must be greater than zero.' };
+  if (!Number.isFinite(input.ratePerKg) || input.ratePerKg < 0) {
+    return { success: false, message: 'Rate per kg must be 0 or greater.' };
   }
 
   const totalGrossAmount = Math.round(cleanWeightKg * cleanRate);

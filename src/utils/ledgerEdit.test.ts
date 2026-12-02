@@ -394,3 +394,37 @@ test('applyPurchaseEdit reconciles multi-payout farmer settlements across Drawer
   assert.equal(txs[0].amount, 282900);
 });
 
+test('applyPurchaseEdit supports Rs. 0/kg purchase rate without creating Rs. 0 cash outflow', () => {
+  const state = createSampleState();
+  const pur104 = state.farmerPurchases.find((p) => p.id === 'pur-104')!;
+  const res = applyPurchaseEdit(state, {
+    id: 'pur-104',
+    date: pur104.date,
+    farmerName: pur104.farmerName,
+    phone: pur104.phone,
+    village: pur104.village,
+    varietyId: pur104.varietyId,
+    bagsCount: pur104.bagsCount,
+    netWeightKg: 50,
+    ratePerKg: 0,
+    unloadingLaborFee: 0,
+    weighScaleFee: 0,
+    cashPaidTotal: 0,
+    paymentMode: 'CASH_DRAWER',
+  });
+
+  assert.equal(res.success, true);
+  const next = res.nextState!;
+  const editedPur = next.farmerPurchases.find((p) => p.id === 'pur-104')!;
+  const editedLot = next.stockLots.find((l) => l.purchaseId === 'pur-104')!;
+  assert.equal(editedPur.ratePerKg, 0);
+  assert.equal(editedPur.totalGrossAmount, 0);
+  assert.equal(editedLot.ratePerKg, 0);
+  assert.equal(editedLot.remainingWeightKg, 50);
+  const purTxs = next.cashTransactions.filter(
+    (t) => t.relatedEntityId === 'pur-104' && t.type === 'FARMER_PAYOUT'
+  );
+  assert.equal(purTxs.length, 0);
+  assert.equal(next.drawerCash, state.drawerCash + pur104.netCashPaidToFarmer);
+});
+
