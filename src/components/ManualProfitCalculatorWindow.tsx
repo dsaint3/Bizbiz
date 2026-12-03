@@ -286,7 +286,7 @@ export const ManualProfitCalculatorWindow: React.FC<ManualProfitCalculatorWindow
               className="rounded text-emerald-500 focus:ring-0"
             />
             <span className="text-slate-300">
-              Deduct {isToday ? "today's" : `${date}'s`} store operating expenses (food, transport, labor, etc.)
+              Deduct {isToday ? "today's" : `${date}'s`} operating expenses &amp; stock/moisture losses
             </span>
           </div>
           <span className="font-mono font-semibold text-rose-400 shrink-0">

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   shiftIsoDate,
   getSavedBuyingRateForItem,
+  getSavedSellingRateForItem,
+  getDefaultSellingRateForItem,
   collectBuyingRateCatalogItems,
   computeDayActivitySummary,
 } from './todayDashboard';
@@ -252,13 +254,99 @@ test('computeDayActivitySummary aggregates bought, sold, expenses, spoilage, and
   assert.equal(summary.boughtTotal, 100000);
   assert.equal(summary.soldKg, 70);
   assert.equal(summary.soldRevenue, 35500);
-  assert.equal(summary.expensesTotal, 1500);
+  assert.equal(summary.cashExpensesTotal, 1500);
   assert.equal(summary.spoilageLosses, 1750);
+  assert.equal(summary.expensesTotal, 3250); // 1500 cash + 1750 non-cash moisture/spoilage loss
   assert.equal(summary.grossProfit, 6500);
-  assert.equal(summary.netProfit, 3250); // 6500 - 1500 - (1000 + 750)
+  assert.equal(summary.netProfit, 3250); // 6500 - 3250 (subtracted ONLY ONCE)
   assert.equal(summary.boughtLines.length, 1);
   assert.equal(summary.soldLines.length, 2);
-  assert.equal(summary.soldLines[0].itemName, 'Wanni');
-  assert.equal(summary.soldLines[1].itemName, 'Mango');
-  assert.equal(summary.soldLines[1].profit, 2000);
+  assert.equal(summary.boughtByCrop.length, 1);
+  assert.equal(summary.boughtByCrop[0].itemName, 'Wanni');
+  assert.equal(summary.boughtByCrop[0].weightKg, 200);
+  assert.equal(summary.soldByCrop.length, 2);
+  assert.equal(summary.soldByCrop[0].itemName, 'Wanni');
+  assert.equal(summary.soldByCrop[0].profit, 4500);
+  assert.equal(summary.soldByCrop[1].itemName, 'Mango');
+  assert.equal(summary.soldByCrop[1].profit, 2000);
+  assert.equal(summary.expenseLines.length, 3);
+  assert.equal(summary.expenseLines[0].isNonCash, false);
+  assert.equal(summary.expenseLines[1].isNonCash, true);
+  assert.equal(summary.expenseLines[2].isNonCash, true);
 });
+
+test('getSavedSellingRateForItem and getDefaultSellingRateForItem prioritize today sell rate while preserving past sales and benchmark fallbacks', () => {
+  const rates: ManualMarketRateEntry[] = [
+    {
+      id: 'mkt-WANNI-2026-11-30',
+      date: '2026-11-30',
+      itemKey: 'WANNI',
+      varietyId: 'var-wanni',
+      itemName: 'Wanni',
+      sellRatePerKg: 640,
+      updatedAt: '2026-11-30T08:00:00.000Z',
+    },
+    {
+      id: 'mkt-OTHER:lf-2026-11-29',
+      date: '2026-11-29',
+      itemKey: 'OTHER:lf',
+      itemName: 'LF',
+      sellRatePerKg: 260,
+      updatedAt: '2026-11-29T08:00:00.000Z',
+    },
+  ];
+  const pastSales: Pick<BuyerSale, 'date' | 'varietyId' | 'varietyName' | 'ratePerKg' | 'items'>[] = [
+    {
+      date: '2026-11-28',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 595,
+      items: [],
+    },
+  ];
+
+  assert.equal(
+    getSavedSellingRateForItem('2026-11-30', { varietyId: 'var-wanni', itemName: 'Wanni' }, rates),
+    640
+  );
+  // Today's Default Sell Rate overrides older sales without mutating them
+  assert.equal(
+    getDefaultSellingRateForItem('2026-11-30', { varietyId: 'var-wanni', itemName: 'Wanni' }, rates, pastSales, 580),
+    640
+  );
+  // Latest manual sell rate carries forward as hint if today is blank
+  assert.equal(
+    getDefaultSellingRateForItem('2026-11-30', { itemName: 'LF' }, rates, pastSales, 0),
+    260
+  );
+  // Benchmark fallback when neither manual rate nor past sales exist
+  assert.equal(
+    getDefaultSellingRateForItem('2026-11-30', { varietyId: 'var-mich', itemName: 'MICH' }, rates, pastSales, 660),
+    660
+  );
+
+  // Catalog includes items that only have sellRatePerKg saved today
+  const catalog = collectBuyingRateCatalogItems(
+    '2026-11-30',
+    [{ id: 'var-wanni', name: 'Wanni', netKgInStock: 0, benchmarkMarketRate: 580 }],
+    [],
+    [],
+    [
+      ...rates,
+      {
+        id: 'mkt-OTHER:breadfruit-2026-11-30',
+        date: '2026-11-30',
+        itemKey: 'OTHER:breadfruit',
+        itemName: 'BreadFruit',
+        sellRatePerKg: 180,
+        updatedAt: '2026-11-30T09:00:00.000Z',
+      },
+    ],
+    [],
+    pastSales
+  );
+  const bf = catalog.find((c) => c.itemName === 'BreadFruit');
+  assert.ok(bf);
+  assert.equal(bf.savedSellRatePerKg, 180);
+});
+

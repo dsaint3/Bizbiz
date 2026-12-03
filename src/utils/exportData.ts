@@ -38,7 +38,9 @@ export function exportDailyProfitsCSV(profits: DailyProfitSummary[]): void {
     'Sales Revenue (LKR)',
     'Cost of Goods Sold (LKR)',
     'Gross Profit (LKR)',
-    'Operating Expenses (LKR)',
+    'Total Expenses (LKR)',
+    'Cash Expenses (LKR)',
+    'Moisture/Shrinkage Loss (LKR)',
     'Net Daily Profit (LKR)',
     'Gross Margin %',
     'Total Bags Sold',
@@ -55,12 +57,16 @@ export function exportDailyProfitsCSV(profits: DailyProfitSummary[]): void {
   const rows: (string | number)[][] = [headers];
 
   profits.forEach((p) => {
+    const shrinkageLosses = p.shrinkageLosses ?? 0;
+    const cashExpenses = p.cashExpenses ?? Math.max(0, p.operatingExpenses - shrinkageLosses);
     rows.push([
       p.date,
       p.salesRevenue,
       p.costOfGoodsSold,
       p.grossProfit,
       p.operatingExpenses,
+      cashExpenses,
+      shrinkageLosses,
       p.netDailyProfit,
       p.profitMarginPercent.toFixed(1) + '%',
       p.totalBagsSold,

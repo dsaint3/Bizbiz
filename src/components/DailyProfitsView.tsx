@@ -80,6 +80,11 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
     );
   }, [cashTransactions, selectedSummary]);
 
+  const selectedDateShrinkageLogs = useMemo(() => {
+    if (!selectedSummary) return [];
+    return shrinkageLogs.filter((l) => l.date === selectedSummary.date);
+  }, [shrinkageLogs, selectedSummary]);
+
   const savedManualForSelectedDay = selectedSummary
     ? manualDailyProfits[selectedSummary.date]
     : undefined;
@@ -255,18 +260,26 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
                 -{formatCurrency(selectedSummary.operatingExpenses)}
               </div>
               {(() => {
-                const dayLoss = Math.round(
-                  shrinkageLogs
-                    .filter((l) => l.date === selectedSummary.date)
-                    .reduce((acc, l) => acc + (Number.isFinite(l.estimatedCostLoss) ? l.estimatedCostLoss : 0), 0)
-                );
+                const dayLoss =
+                  selectedSummary.shrinkageLosses ??
+                  Math.round(
+                    selectedDateShrinkageLogs.reduce(
+                      (acc, l) => acc + (Number.isFinite(l.estimatedCostLoss) ? l.estimatedCostLoss : 0),
+                      0
+                    )
+                  );
+                const dayCash =
+                  selectedSummary.cashExpenses ??
+                  Math.max(0, selectedSummary.operatingExpenses - dayLoss);
                 if (dayLoss <= 0) return null;
                 return (
                   <div
                     data-testid="selected-day-stock-loss"
-                    className="text-[10px] sm:text-[11px] font-mono text-amber-400 tabular-nums mt-0.5 whitespace-nowrap"
+                    className="text-[10px] sm:text-[11px] font-mono text-amber-400 tabular-nums mt-0.5"
                   >
-                    Loss: -{formatCurrency(dayLoss)}
+                    {dayCash > 0
+                      ? `Cash: -${formatCurrency(dayCash)} · Loss: -${formatCurrency(dayLoss)}`
+                      : `Non-cash: -${formatCurrency(dayLoss)}`}
                   </div>
                 );
               })()}
@@ -454,7 +467,7 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
               </span>
             </h3>
 
-            {selectedDateExpenses.length === 0 ? (
+            {selectedDateExpenses.length === 0 && selectedDateShrinkageLogs.length === 0 ? (
               <div className="p-3 rounded-lg bg-slate-800/30 border border-slate-800 text-xs text-slate-400 text-center">
                 No expenses recorded on {selectedSummary.date}.
               </div>
@@ -508,6 +521,38 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
                             <Trash2 className="w-3 h-3 text-rose-400" />
                             <span>Delete</span>
                           </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {selectedDateShrinkageLogs.map((log) => {
+                    const lossLabel =
+                      log.reason === 'SPOILAGE_LOSS'
+                        ? 'Spoilage Loss'
+                        : log.reason === 'HANDLING_DAMAGE'
+                        ? 'Handling Damage'
+                        : log.reason === 'STORAGE_INSPECTION'
+                        ? 'Storage Shrinkage'
+                        : 'Moisture Loss';
+                    return (
+                      <div
+                        key={`m-loss-${log.id}`}
+                        data-testid={`profits-shrinkage-card-${log.id}`}
+                        className="p-3 rounded-lg bg-amber-950/20 border border-amber-800/40 space-y-1 text-xs"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="px-2 py-0.5 rounded bg-amber-950/70 text-amber-200 border border-amber-700/60 font-semibold text-[11px] inline-block">
+                              Non-cash · {lossLabel}
+                            </span>
+                            <div className="text-slate-200 mt-1 break-words">
+                              {log.varietyName} · -{formatWeight(log.lostKg)}
+                              {log.notes ? ` (${log.notes})` : ''}
+                            </div>
+                          </div>
+                          <div className="font-mono font-bold text-rose-400 shrink-0 tabular-nums">
+                            -{formatCurrency(log.estimatedCostLoss)}
+                          </div>
                         </div>
                       </div>
                     );
@@ -573,6 +618,47 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
                                   <span>Delete</span>
                                 </button>
                               </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {selectedDateShrinkageLogs.map((log) => {
+                        const lossLabel =
+                          log.reason === 'SPOILAGE_LOSS'
+                            ? 'Spoilage Loss'
+                            : log.reason === 'HANDLING_DAMAGE'
+                            ? 'Handling Damage'
+                            : log.reason === 'STORAGE_INSPECTION'
+                            ? 'Storage Shrinkage'
+                            : 'Moisture Loss';
+                        return (
+                          <tr
+                            key={`d-loss-${log.id}`}
+                            data-testid={`profits-shrinkage-row-${log.id}`}
+                            className="bg-amber-950/10 hover:bg-amber-950/20"
+                          >
+                            <td className="px-3.5 py-2.5 font-mono text-slate-400 whitespace-nowrap">
+                              Stock Log
+                            </td>
+                            <td className="px-3.5 py-2.5">
+                              <span className="px-2 py-0.5 rounded bg-amber-950/70 text-amber-200 border border-amber-700/60 font-semibold text-[11px] whitespace-nowrap">
+                                {lossLabel}
+                              </span>
+                            </td>
+                            <td className="px-3.5 py-2.5 text-slate-200">
+                              {log.varietyName} · -{formatWeight(log.lostKg)}
+                              {log.notes ? ` · ${log.notes}` : ''}
+                            </td>
+                            <td className="px-3.5 py-2.5 whitespace-nowrap">
+                              <span className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[11px]">
+                                Non-cash Stock
+                              </span>
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right font-mono font-bold text-rose-400 whitespace-nowrap tabular-nums">
+                              -{formatCurrency(log.estimatedCostLoss)}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right text-[11px] text-slate-500 whitespace-nowrap">
+                              Stock Loss
                             </td>
                           </tr>
                         );

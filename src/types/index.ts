@@ -217,6 +217,8 @@ export interface DailyProfitSummary {
   costOfGoodsSold: number;
   grossProfit: number;
   operatingExpenses: number;
+  cashExpenses?: number;
+  shrinkageLosses?: number;
   netDailyProfit: number;
   profitMarginPercent: number;
   totalBagsSold: number;

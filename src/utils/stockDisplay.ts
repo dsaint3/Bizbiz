@@ -8,6 +8,7 @@ export interface StockTileItem {
   key: string;
   varietyId: string;
   lotIds: string[];
+  batchCount?: number;
   itemName: string;
   kind: StockItemKind;
   ratePerKg: number;
@@ -178,20 +179,29 @@ export function buildStockTileGroups(
         : `var-${itemName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`);
     const lotId = typeof lot.id === 'string' ? lot.id : '';
 
-    const groupKey = `${kind === 'OTHER' ? itemName.toLowerCase() : kind}|${ratePerKg}|${purchaseDate}`;
+    const groupKey = `${kind === 'OTHER' ? itemName.toLowerCase() : kind}|${ratePerKg}`;
     const existing = batchMap.get(groupKey);
     if (existing) {
       existing.remainingWeightKg =
         Math.round((existing.remainingWeightKg + remainingWeightKg) * 1000) / 1000;
       existing.remainingBags += remainingBags;
+      existing.batchCount = (existing.batchCount || 1) + 1;
       if (lotId && !existing.lotIds.includes(lotId)) {
         existing.lotIds.push(lotId);
+      }
+      if (purchaseDate && (!existing.purchaseDate || purchaseDate < existing.purchaseDate)) {
+        existing.purchaseDate = purchaseDate;
+      }
+      if (ageDays > existing.ageDays) {
+        existing.ageDays = ageDays;
+        existing.ageSeverity = getStockAgeSeverity(existing.ageDays);
       }
     } else {
       batchMap.set(groupKey, {
         key: groupKey,
         varietyId: resolvedVarietyId,
         lotIds: lotId ? [lotId] : [],
+        batchCount: 1,
         itemName,
         kind,
         ratePerKg,

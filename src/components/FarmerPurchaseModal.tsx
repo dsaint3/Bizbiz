@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { FarmerPurchase } from '../types';
 import { formatCurrency, formatWeight, shiftLocalDateString } from '../utils/tradingMath';
@@ -6,6 +6,7 @@ import { classifyStockItemKind, collectKnownOtherItemNames } from '../utils/stoc
 import { formatLastPriceHint, getLatestItemPriceHint } from '../utils/priceHistory';
 import { getSavedBuyingRateForItem } from '../utils/todayDashboard';
 import { computeBuyBillSummary, computeBuyLineTotal } from '../utils/transactionBill';
+import { handleFocusCenterScroll, scrollElementIntoCenter } from '../utils/scrollHelpers';
 import {
   X,
   Scale,
@@ -144,6 +145,8 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
 
   const [error, setError] = useState<string | null>(null);
   const [successReceipt, setSuccessReceipt] = useState<BuyReceiptState | null>(null);
+  const buyRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pendingScrollRowIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (isOpen && !successReceipt) {
@@ -164,6 +167,15 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
       );
     }
   }, [isOpen, successReceipt, defaultFirstSelection, todayDate, manualMarketRates]);
+
+  useEffect(() => {
+    const targetId = pendingScrollRowIdRef.current;
+    if (!targetId) return;
+    const el = buyRowRefs.current[targetId];
+    if (!el) return;
+    pendingScrollRowIdRef.current = null;
+    scrollElementIntoCenter(el, 90);
+  }, [cartRows]);
 
   if (!isOpen) return null;
 
@@ -260,7 +272,9 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     ];
     const nextSuggested =
       allOptions.find((opt) => !usedSelections.has(opt)) || defaultFirstSelection;
-    setCartRows((prev) => [...prev, makeEmptyRow(nextSuggested)]);
+    const newRow = makeEmptyRow(nextSuggested);
+    pendingScrollRowIdRef.current = newRow.rowId;
+    setCartRows((prev) => [...prev, newRow]);
     setError(null);
   };
 
@@ -427,7 +441,10 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
         </div>
 
         {/* Scrollable Form Body */}
-        <div className="overflow-y-auto flex-1 p-3 sm:p-4 space-y-2.5">
+        <div
+          onFocusCapture={handleFocusCenterScroll}
+          className="overflow-y-auto flex-1 p-3 sm:p-4 space-y-2.5"
+        >
           {successReceipt ? (
             <div className="py-2 space-y-4">
               <div className="flex items-center justify-center text-emerald-400 gap-2">
@@ -582,6 +599,9 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                   return (
                     <div
                       key={row.rowId}
+                      ref={(el) => {
+                        buyRowRefs.current[row.rowId] = el;
+                      }}
                       data-testid={`buy-cart-row-${idx}`}
                       className="bg-slate-950/90 border border-slate-700/80 rounded-xl p-3 space-y-2.5"
                     >
@@ -594,6 +614,9 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                             value={row.itemSelection}
                             onChange={(e) => {
                               const nextSel = e.target.value;
+                              if (nextSel === '__NEW__') {
+                                pendingScrollRowIdRef.current = row.rowId;
+                              }
                               updateRow(row.rowId, {
                                 itemSelection: nextSel,
                                 customNameInput: '',

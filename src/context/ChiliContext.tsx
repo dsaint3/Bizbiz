@@ -320,6 +320,13 @@ interface ChiliContextType {
     buyRatePerKg: number | null;
   }) => void;
 
+  setDailySellingRate: (input: {
+    date: string;
+    varietyId?: string;
+    itemName: string;
+    sellRatePerKg: number | null;
+  }) => void;
+
   resetToDemoData: () => void;
   wipeAllLedgerData: () => Promise<void>;
   exportDataJson: (overrides?: { eodHistory?: EodReconciliation[] }) => string;
@@ -643,7 +650,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const salesRevenue = dateSales.reduce((acc, s) => acc + s.totalAmount, 0);
       const grossProfit = dateSales.reduce((acc, s) => acc + s.grossProfit, 0);
       const costOfGoodsSold = dateSales.reduce((acc, s) => acc + (s.totalAmount - s.grossProfit), 0);
-      const netDailyProfit = grossProfit - dateExpenses - dateSpoilageLosses;
+      const cashExpensesRounded = Math.round(dateExpenses);
+      const shrinkageLossesRounded = Math.round(dateSpoilageLosses);
+      const totalExpensesWithShrinkage = cashExpensesRounded + shrinkageLossesRounded;
+      const netDailyProfit = grossProfit - totalExpensesWithShrinkage;
       const profitMarginPercent = salesRevenue > 0 ? (netDailyProfit / salesRevenue) * 100 : 0;
       const totalBagsSold = dateSales.reduce((acc, s) => acc + s.bagsCount, 0);
       const totalKgSold = dateSales.reduce((acc, s) => acc + s.netWeightKg, 0);
@@ -689,7 +699,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         salesRevenue,
         costOfGoodsSold,
         grossProfit,
-        operatingExpenses: dateExpenses,
+        operatingExpenses: totalExpensesWithShrinkage,
+        cashExpenses: cashExpensesRounded,
+        shrinkageLosses: shrinkageLossesRounded,
         netDailyProfit,
         profitMarginPercent: Math.round(profitMarginPercent * 10) / 10,
         totalBagsSold,
@@ -715,6 +727,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         costOfGoodsSold: 0,
         grossProfit: 0,
         operatingExpenses: 0,
+        cashExpenses: 0,
+        shrinkageLosses: 0,
         netDailyProfit: 0,
         profitMarginPercent: 0,
         totalBagsSold: 0,
@@ -745,7 +759,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .filter((t) => t.type === 'CREDIT_COLLECTION' || t.type === 'BUYER_CASH_SALE')
       .reduce((acc, t) => acc + t.amount, 0);
 
-    const expenses = todayTxs
+    const cashExpenses = todayTxs
       .filter((t) => t.type === 'OPERATING_EXPENSE')
       .reduce((acc, t) => acc + t.amount, 0);
 
@@ -753,7 +767,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .filter((l) => l.date === todayDate)
       .reduce((acc, l) => acc + (Number.isFinite(l.estimatedCostLoss) ? l.estimatedCostLoss : 0), 0);
 
-    const netProfit = realizedProfit - expenses - spoilageLosses;
+    const expenses = Math.round(cashExpenses + spoilageLosses);
+    const netProfit = realizedProfit - expenses;
 
     return {
       farmerPayouts,
@@ -2404,6 +2419,53 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   };
 
+  const setDailySellingRate = (input: {
+    date: string;
+    varietyId?: string;
+    itemName: string;
+    sellRatePerKg: number | null;
+  }) => {
+    const cleanDate = (input.date || getLocalDateString()).trim();
+    const { itemKey, displayName } = normalizePriceItemIdentity(input.varietyId, input.itemName);
+    const cleanSell =
+      typeof input.sellRatePerKg === 'number' &&
+      Number.isFinite(input.sellRatePerKg) &&
+      input.sellRatePerKg > 0
+        ? Math.round(input.sellRatePerKg * 100) / 100
+        : undefined;
+
+    markActiveLedger();
+    setManualMarketRates((prev) => {
+      const existing = prev.find((r) => r.date === cleanDate && r.itemKey === itemKey);
+      const rest = prev.filter((r) => !(r.date === cleanDate && r.itemKey === itemKey));
+
+      if (!cleanSell) {
+        if (existing && typeof existing.buyRatePerKg === 'number' && existing.buyRatePerKg > 0) {
+          const updated: ManualMarketRateEntry = {
+            ...existing,
+            sellRatePerKg: undefined,
+            updatedAt: new Date().toISOString(),
+          };
+          return [updated, ...rest].sort((a, b) => b.date.localeCompare(a.date));
+        }
+        return rest;
+      }
+
+      const entry: ManualMarketRateEntry = {
+        id: existing?.id || `mkt-${itemKey}-${cleanDate}`,
+        date: cleanDate,
+        itemKey,
+        varietyId: input.varietyId ?? existing?.varietyId,
+        itemName: displayName,
+        buyRatePerKg: existing?.buyRatePerKg,
+        sellRatePerKg: cleanSell,
+        notes: existing?.notes,
+        updatedAt: new Date().toISOString(),
+      };
+      return [entry, ...rest].sort((a, b) => b.date.localeCompare(a.date));
+    });
+  };
+
   const resetToDemoData = () => {
     markActiveLedger();
     setVarieties(INITIAL_VARIETIES);
@@ -2583,6 +2645,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saveEodReconciliation,
         saveManualMarketRate,
         setDailyBuyingRate,
+        setDailySellingRate,
         resetToDemoData,
         wipeAllLedgerData,
         exportDataJson,

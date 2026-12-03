@@ -78,7 +78,17 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const totalSoldKg = buyerSales.reduce((acc, s) => acc + s.netWeightKg, 0);
   const totalRealizedProfit = buyerSales.reduce((acc, s) => acc + s.grossProfit, 0);
   const totalShrinkageLostKg = shrinkageLogs.reduce((acc, s) => acc + s.lostKg, 0);
-  const totalShrinkageLossValue = shrinkageLogs.reduce((acc, s) => acc + s.estimatedCostLoss, 0);
+  const totalShrinkageLossValue = Math.round(
+    shrinkageLogs.reduce((acc, s) => acc + (Number.isFinite(s.estimatedCostLoss) ? s.estimatedCostLoss : 0), 0)
+  );
+  const totalCashExpenses = Math.round(
+    cashTransactions
+      .filter((t) => t.type === 'OPERATING_EXPENSE')
+      .reduce((acc, t) => acc + (Number(t.amount) || 0), 0)
+  );
+  const totalAllExpenses = totalCashExpenses + totalShrinkageLossValue;
+  // Deduct moisture/shrinkage losses ONCE alongside cash expenses
+  const totalCumulativeNetProfit = Math.round(totalRealizedProfit - totalAllExpenses);
 
   const handleDownloadBackup = () => {
     const json = exportDataJson();
@@ -206,6 +216,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           <div className="text-xl font-bold text-emerald-400 font-mono mt-1 tabular-nums">
             +{formatCurrency(totalRealizedProfit)}
           </div>
+          <span
+            data-testid="reports-net-after-expenses"
+            className={`text-[11px] font-mono mt-0.5 block tabular-nums ${
+              totalCumulativeNetProfit >= 0 ? 'text-slate-400' : 'text-rose-400'
+            }`}
+          >
+            Net after expenses: {totalCumulativeNetProfit >= 0 ? '' : '-'}
+            {formatCurrency(Math.abs(totalCumulativeNetProfit))}
+          </span>
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
@@ -217,11 +236,19 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
-          <span className="text-xs text-slate-400">Moisture Shrinkage Loss</span>
-          <div className="text-xl font-bold text-rose-400 font-mono mt-1 tabular-nums">
-            -{formatCurrency(totalShrinkageLossValue)}
+          <span className="text-xs text-slate-400">Total Expenses</span>
+          <div
+            data-testid="reports-total-expenses"
+            className="text-xl font-bold text-rose-400 font-mono mt-1 tabular-nums"
+          >
+            -{formatCurrency(totalAllExpenses)}
           </div>
-          <span className="text-[11px] text-slate-500 mt-0.5 block">{totalShrinkageLostKg} kg lost</span>
+          <span
+            data-testid="reports-expenses-breakdown"
+            className="text-[11px] text-slate-400 font-mono mt-0.5 block tabular-nums"
+          >
+            Cash: {formatCurrency(totalCashExpenses)} · Loss: {formatCurrency(totalShrinkageLossValue)} ({totalShrinkageLostKg} kg)
+          </span>
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">

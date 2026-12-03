@@ -7,6 +7,7 @@ import {
   MONEY_LOCATION_LABELS,
 } from '../utils/treasuryMath';
 import { formatCurrency } from '../utils/tradingMath';
+import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import {
   X,
   Receipt,
@@ -180,7 +181,7 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3">
+        <form onSubmit={handleSubmit} onFocusCapture={handleFocusCenterScroll} className="space-y-3">
           {/* Expense Category Quick Selector */}
           <div>
             <span className="block text-xs font-medium text-slate-300 mb-1.5">

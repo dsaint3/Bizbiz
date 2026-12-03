@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { FarmerPurchase, BuyerSale } from '../types';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency, formatWeight, getSalePaymentTotals } from '../utils/tradingMath';
+import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import { X, AlertCircle, Pencil, Save, Banknote, Plus, Trash2 } from 'lucide-react';
 
 export type EditableLedgerEntry =
@@ -343,7 +344,12 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         </div>
 
         {/* Form Body */}
-        <form id="edit-entry-form" onSubmit={handleSubmit} className="overflow-y-auto flex-1 p-4 sm:p-6 space-y-4">
+        <form
+          id="edit-entry-form"
+          onSubmit={handleSubmit}
+          onFocusCapture={handleFocusCenterScroll}
+          className="overflow-y-auto flex-1 p-4 sm:p-6 space-y-4"
+        >
           {error && (
             <div className="p-3 bg-rose-950/60 border border-rose-800 rounded-lg text-rose-200 text-xs flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />

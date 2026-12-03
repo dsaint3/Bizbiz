@@ -19,6 +19,8 @@ export interface BuyingRateCatalogItem {
   inStockKg: number;
   savedRatePerKg?: number;
   lastKnownBuyRatePerKg?: number;
+  savedSellRatePerKg?: number;
+  lastKnownSellRatePerKg?: number;
 }
 
 export interface DayBoughtLine {
@@ -42,6 +44,23 @@ export interface DaySoldLine {
   profit: number;
 }
 
+export interface DayCropMetric {
+  itemKey: string;
+  itemName: string;
+  weightKg: number;
+  amount: number;
+  profit?: number;
+}
+
+export interface DayExpenseLine {
+  id: string;
+  label: string;
+  category: string;
+  amount: number;
+  isNonCash: boolean;
+  lostKg?: number;
+}
+
 export interface DayActivitySummary {
   date: string;
   boughtKg: number;
@@ -50,13 +69,19 @@ export interface DayActivitySummary {
   soldKg: number;
   soldRevenue: number;
   soldCount: number;
+  cashExpensesTotal: number;
   expensesTotal: number;
+  cashExpensesCount: number;
+  shrinkageCount: number;
   expensesCount: number;
   spoilageLosses: number;
   grossProfit: number;
   netProfit: number;
   boughtLines: DayBoughtLine[];
   soldLines: DaySoldLine[];
+  boughtByCrop: DayCropMetric[];
+  soldByCrop: DayCropMetric[];
+  expenseLines: DayExpenseLine[];
 }
 
 function roundTwo(val: number): number {
@@ -85,14 +110,11 @@ export function shiftIsoDate(dateStr: string, deltaDays: number): string {
   return `${y}-${m}-${d}`;
 }
 
-/**
- * Looks up the saved daily buying rate (Rs./kg) for a given calendar date and item.
- */
-export function getSavedBuyingRateForItem(
+function findMatchedManualRate(
   dateStr: string,
   target: { itemKey?: string; varietyId?: string; itemName?: string },
   manualMarketRates: ManualMarketRateEntry[] = []
-): number | undefined {
+): ManualMarketRateEntry | undefined {
   if (!dateStr || !Array.isArray(manualMarketRates) || manualMarketRates.length === 0) {
     return undefined;
   }
@@ -112,7 +134,18 @@ export function getSavedBuyingRateForItem(
       matched = entry;
     }
   }
+  return matched;
+}
 
+/**
+ * Looks up the saved daily buying rate (Rs./kg) for a given calendar date and item.
+ */
+export function getSavedBuyingRateForItem(
+  dateStr: string,
+  target: { itemKey?: string; varietyId?: string; itemName?: string },
+  manualMarketRates: ManualMarketRateEntry[] = []
+): number | undefined {
+  const matched = findMatchedManualRate(dateStr, target, manualMarketRates);
   if (matched && typeof matched.buyRatePerKg === 'number' && matched.buyRatePerKg > 0) {
     return roundTwo(matched.buyRatePerKg);
   }
@@ -120,17 +153,104 @@ export function getSavedBuyingRateForItem(
 }
 
 /**
- * Builds the compact list of items for the Today's Buying Rates card:
+ * Looks up the saved daily default selling rate (Rs./kg) for a given calendar date and item.
+ */
+export function getSavedSellingRateForItem(
+  dateStr: string,
+  target: { itemKey?: string; varietyId?: string; itemName?: string },
+  manualMarketRates: ManualMarketRateEntry[] = []
+): number | undefined {
+  const matched = findMatchedManualRate(dateStr, target, manualMarketRates);
+  if (matched && typeof matched.sellRatePerKg === 'number' && matched.sellRatePerKg > 0) {
+    return roundTwo(matched.sellRatePerKg);
+  }
+  return undefined;
+}
+
+/**
+ * Resolves the pre-filled Default Selling Rate (Rs./kg) for Sell Stock modals:
+ * 1) Today's saved `sellRatePerKg` from Today's Rates
+ * 2) Latest saved `sellRatePerKg` vs latest historical sale rate by date (preferring manual rate on ties)
+ * 3) Variety benchmark rate if > 0
+ */
+export function getDefaultSellingRateForItem(
+  dateStr: string,
+  target: { itemKey?: string; varietyId?: string; itemName?: string },
+  manualMarketRates: ManualMarketRateEntry[] = [],
+  buyerSales: Pick<BuyerSale, 'date' | 'varietyId' | 'varietyName' | 'ratePerKg' | 'items'>[] = [],
+  fallbackBenchmarkRate: number = 0
+): number | '' {
+  const todaySaved = getSavedSellingRateForItem(dateStr, target, manualMarketRates);
+  if (todaySaved && todaySaved > 0) {
+    return todaySaved;
+  }
+
+  const targetKey = target.itemKey
+    ? target.itemKey
+    : normalizePriceItemIdentity(target.varietyId, target.itemName).itemKey;
+
+  let latestManual: { date: string; updatedAt: string; rate: number } | undefined;
+  for (const m of manualMarketRates || []) {
+    if (!m?.date || !(typeof m.sellRatePerKg === 'number' && m.sellRatePerKg > 0)) continue;
+    const entryKey = m.itemKey || normalizePriceItemIdentity(m.varietyId, m.itemName).itemKey;
+    if (entryKey !== targetKey) continue;
+    if (
+      !latestManual ||
+      m.date > latestManual.date ||
+      (m.date === latestManual.date && (m.updatedAt || '') >= latestManual.updatedAt)
+    ) {
+      latestManual = {
+        date: m.date,
+        updatedAt: m.updatedAt || '',
+        rate: roundTwo(m.sellRatePerKg),
+      };
+    }
+  }
+
+  let latestSale: { date: string; rate: number } | undefined;
+  for (const sale of buyerSales || []) {
+    const saleDate = sale?.date || '';
+    if (Array.isArray(sale.items) && sale.items.length > 0) {
+      for (const line of sale.items) {
+        if (!(Number(line.ratePerKg) > 0)) continue;
+        const { itemKey } = normalizePriceItemIdentity(line.varietyId, line.varietyName);
+        if (itemKey !== targetKey) continue;
+        if (!latestSale || saleDate > latestSale.date) {
+          latestSale = { date: saleDate, rate: roundTwo(Number(line.ratePerKg)) };
+        }
+      }
+    } else if (Number(sale.ratePerKg) > 0) {
+      const { itemKey } = normalizePriceItemIdentity(sale.varietyId, sale.varietyName);
+      if (itemKey === targetKey && (!latestSale || saleDate > latestSale.date)) {
+        latestSale = { date: saleDate, rate: roundTwo(Number(sale.ratePerKg)) };
+      }
+    }
+  }
+
+  if (latestManual && latestSale) {
+    return latestManual.date >= latestSale.date ? latestManual.rate : latestSale.rate;
+  }
+  if (latestManual) return latestManual.rate;
+  if (latestSale) return latestSale.rate;
+
+  return fallbackBenchmarkRate > 0 ? roundTwo(fallbackBenchmarkRate) : '';
+}
+
+/**
+ * Builds the compact list of items for the Today's Rates card:
  * Wanni, MICH, active produce items (in stock or bought on dateStr or rated on dateStr),
  * plus any explicitly pinned extra item keys.
  */
 export function collectBuyingRateCatalogItems(
   dateStr: string,
-  varieties: Pick<ChiliVariety, 'id' | 'name' | 'netKgInStock'>[],
+  varieties: (Pick<ChiliVariety, 'id' | 'name' | 'netKgInStock'> & {
+    benchmarkMarketRate?: number;
+  })[],
   stockLots: Pick<StockLot, 'varietyId' | 'varietyName' | 'remainingWeightKg'>[],
   farmerPurchases: Pick<FarmerPurchase, 'date' | 'varietyId' | 'varietyName' | 'ratePerKg'>[],
   manualMarketRates: ManualMarketRateEntry[] = [],
-  extraProduceNames: string[] = []
+  extraProduceNames: string[] = [],
+  buyerSales: Pick<BuyerSale, 'date' | 'varietyId' | 'varietyName' | 'ratePerKg' | 'items'>[] = []
 ): BuyingRateCatalogItem[] {
   const itemMap = new Map<string, BuyingRateCatalogItem>();
 
@@ -160,8 +280,9 @@ export function collectBuyingRateCatalogItems(
   ensureEntry('WANNI', 'Wanni', 'var-wanni', true);
   ensureEntry('MICH', 'MICH', 'var-mich', true);
 
-  // Track active stock kg per item
+  // Track active stock kg & benchmark rates per item
   const stockByKey = new Map<string, number>();
+  const benchmarkByKey = new Map<string, number>();
   for (const lot of stockLots || []) {
     const rem = Number(lot?.remainingWeightKg) || 0;
     if (rem <= 0) continue;
@@ -172,6 +293,9 @@ export function collectBuyingRateCatalogItems(
   for (const v of varieties || []) {
     const kind = classifyStockItemKind(v?.id, v?.name);
     const { itemKey, displayName } = normalizePriceItemIdentity(v?.id, v?.name);
+    if (Number(v?.benchmarkMarketRate) > 0) {
+      benchmarkByKey.set(itemKey, roundTwo(Number(v.benchmarkMarketRate)));
+    }
     const netKg = Number(v?.netKgInStock) || 0;
     const lotKg = stockByKey.get(itemKey) || 0;
     const activeKg = Math.max(netKg, lotKg);
@@ -199,10 +323,12 @@ export function collectBuyingRateCatalogItems(
     ensureEntry(itemKey, displayName, p.varietyId, kind !== 'OTHER');
   }
 
-  // Items with a buying rate saved on dateStr
+  // Items with either a buying or selling rate saved on dateStr
   for (const m of manualMarketRates || []) {
     if (m?.date !== dateStr) continue;
-    if (!(typeof m.buyRatePerKg === 'number' && m.buyRatePerKg > 0)) continue;
+    const hasBuy = typeof m.buyRatePerKg === 'number' && m.buyRatePerKg > 0;
+    const hasSell = typeof m.sellRatePerKg === 'number' && m.sellRatePerKg > 0;
+    if (!hasBuy && !hasSell) continue;
     const { itemKey, displayName } = m.itemKey
       ? { itemKey: m.itemKey, displayName: m.itemName || m.itemKey.replace(/^OTHER:/, '') }
       : normalizePriceItemIdentity(m.varietyId, m.itemName);
@@ -219,7 +345,7 @@ export function collectBuyingRateCatalogItems(
     ensureEntry(itemKey, displayName, undefined, kind !== 'OTHER');
   }
 
-  // Fill savedRatePerKg for dateStr & latest historical buy rate hint
+  // Latest historical buy rate hints
   const latestBuyMap = new Map<string, { date: string; rate: number }>();
   for (const p of farmerPurchases || []) {
     if (!p?.date || !(Number(p.ratePerKg) > 0)) continue;
@@ -245,6 +371,20 @@ export function collectBuyingRateCatalogItems(
       manualMarketRates
     );
     entry.lastKnownBuyRatePerKg = latestBuyMap.get(entry.itemKey)?.rate;
+
+    entry.savedSellRatePerKg = getSavedSellingRateForItem(
+      dateStr,
+      { itemKey: entry.itemKey, varietyId: entry.varietyId, itemName: entry.itemName },
+      manualMarketRates
+    );
+    const defaultSellHint = getDefaultSellingRateForItem(
+      dateStr,
+      { itemKey: entry.itemKey, varietyId: entry.varietyId, itemName: entry.itemName },
+      manualMarketRates,
+      buyerSales,
+      benchmarkByKey.get(entry.itemKey) || 0
+    );
+    entry.lastKnownSellRatePerKg = typeof defaultSellHint === 'number' ? defaultSellHint : undefined;
   }
 
   const wanni = itemMap.get('WANNI');
@@ -260,9 +400,35 @@ export function collectBuyingRateCatalogItems(
   ];
 }
 
+function sortCropMetrics(metrics: DayCropMetric[]): DayCropMetric[] {
+  return [...metrics].sort((a, b) => {
+    const rank = (key: string) => (key === 'WANNI' ? 0 : key === 'MICH' ? 1 : 2);
+    const rA = rank(a.itemKey);
+    const rB = rank(b.itemKey);
+    if (rA !== rB) return rA - rB;
+    return a.itemName.localeCompare(b.itemName);
+  });
+}
+
+function formatShrinkageReasonLabel(reason: ShrinkageLog['reason']): string {
+  switch (reason) {
+    case 'DRYING_MOISTURE_LOSS':
+      return 'Moisture Loss';
+    case 'SPOILAGE_LOSS':
+      return 'Spoilage Loss';
+    case 'HANDLING_DAMAGE':
+      return 'Handling Damage';
+    case 'STORAGE_INSPECTION':
+      return 'Storage Shrinkage';
+    default:
+      return 'Stock Shrinkage';
+  }
+}
+
 /**
- * Computes exact day summary metrics (bought, sold, expenses, profit) and
- * itemized bought/sold lines for a given calendar date (YYYY-MM-DD).
+ * Computes exact day summary metrics (bought, sold, expenses including moisture/shrinkage loss, profit)
+ * plus crop-by-crop bought/sold summaries and expense lines for a given calendar date (YYYY-MM-DD).
+ * Guarantees moisture loss / shrinkage is included in Expenses and deducted ONLY ONCE from Net Profit.
  */
 export function computeDayActivitySummary(
   dateStr: string,
@@ -278,24 +444,65 @@ export function computeDayActivitySummary(
   );
   const daySpoilage = (shrinkageLogs || []).filter((l) => l?.date === dateStr);
 
+  const boughtCropMap = new Map<string, DayCropMetric>();
   const boughtLines: DayBoughtLine[] = dayPurchases.map((p) => {
     const weightKg = roundWeight(Number(p.netWeightKg) || 0);
     const ratePerKg = roundTwo(Number(p.ratePerKg) || 0);
     const total =
-      Number.isFinite(Number(p.totalGrossAmount)) && Number(p.totalGrossAmount) > 0
+      Number.isFinite(Number(p.totalGrossAmount)) && Number(p.totalGrossAmount) >= 0
         ? Math.round(Number(p.totalGrossAmount))
         : Math.round(weightKg * ratePerKg);
-    const { displayName } = normalizePriceItemIdentity(p.varietyId, p.varietyName);
+    const { itemKey, displayName } = normalizePriceItemIdentity(p.varietyId, p.varietyName);
+
+    const existingCrop = boughtCropMap.get(itemKey);
+    if (existingCrop) {
+      existingCrop.weightKg = roundWeight(existingCrop.weightKg + weightKg);
+      existingCrop.amount = Math.round(existingCrop.amount + total);
+    } else {
+      boughtCropMap.set(itemKey, {
+        itemKey,
+        itemName: displayName,
+        weightKg,
+        amount: total,
+      });
+    }
+
     return {
       id: p.id,
       invoiceNo: p.invoiceNo,
       itemName: displayName,
-      partyName: p.farmerName || 'Supplier',
+      partyName: p.farmerName || 'Market Supplier',
       weightKg,
       ratePerKg,
       total,
     };
   });
+
+  const soldCropMap = new Map<string, DayCropMetric>();
+  const registerSoldCrop = (
+    varietyId: string | undefined,
+    varietyName: string | undefined,
+    weightKg: number,
+    amount: number,
+    profit: number
+  ) => {
+    const { itemKey, displayName } = normalizePriceItemIdentity(varietyId, varietyName);
+    const existing = soldCropMap.get(itemKey);
+    if (existing) {
+      existing.weightKg = roundWeight(existing.weightKg + weightKg);
+      existing.amount = Math.round(existing.amount + amount);
+      existing.profit = Math.round((existing.profit || 0) + profit);
+    } else {
+      soldCropMap.set(itemKey, {
+        itemKey,
+        itemName: displayName,
+        weightKg,
+        amount,
+        profit,
+      });
+    }
+    return displayName;
+  };
 
   const soldLines: DaySoldLine[] = [];
   for (const s of daySales) {
@@ -310,7 +517,13 @@ export function computeDayActivitySummary(
         const profit = Number.isFinite(Number(item.lineGrossProfit))
           ? Math.round(Number(item.lineGrossProfit))
           : 0;
-        const { displayName } = normalizePriceItemIdentity(item.varietyId, item.varietyName);
+        const displayName = registerSoldCrop(
+          item.varietyId,
+          item.varietyName,
+          weightKg,
+          total,
+          profit
+        );
         soldLines.push({
           id: `${s.id}-line-${idx}`,
           invoiceNo: s.invoiceNo,
@@ -327,7 +540,13 @@ export function computeDayActivitySummary(
       const ratePerKg = roundTwo(Number(s.ratePerKg) || 0);
       const total = Math.round(Number(s.totalAmount) || 0);
       const profit = Math.round(Number(s.grossProfit) || 0);
-      const { displayName } = normalizePriceItemIdentity(s.varietyId, s.varietyName);
+      const displayName = registerSoldCrop(
+        s.varietyId,
+        s.varietyName,
+        weightKg,
+        total,
+        profit
+      );
       soldLines.push({
         id: s.id,
         invoiceNo: s.invoiceNo,
@@ -350,13 +569,37 @@ export function computeDayActivitySummary(
   const grossProfit = Math.round(
     daySales.reduce((acc, s) => acc + (Number(s.grossProfit) || 0), 0)
   );
-  const expensesTotal = Math.round(
+  const cashExpensesTotal = Math.round(
     dayExpenses.reduce((acc, t) => acc + (Number(t.amount) || 0), 0)
   );
   const spoilageLosses = Math.round(
     daySpoilage.reduce((acc, l) => acc + (Number(l.estimatedCostLoss) || 0), 0)
   );
-  const netProfit = grossProfit - expensesTotal - spoilageLosses;
+  const expensesTotal = cashExpensesTotal + spoilageLosses;
+  // Deduct moisture/shrinkage losses ONCE alongside cash expenses
+  const netProfit = grossProfit - cashExpensesTotal - spoilageLosses;
+
+  const expenseLines: DayExpenseLine[] = [
+    ...dayExpenses.map((t) => ({
+      id: t.id,
+      label: t.description?.trim() || t.category || 'Expense',
+      category: t.category || 'Operating Expense',
+      amount: Math.round(Number(t.amount) || 0),
+      isNonCash: false,
+    })),
+    ...daySpoilage.map((l) => {
+      const { displayName } = normalizePriceItemIdentity(l.varietyId, l.varietyName);
+      const reasonLabel = formatShrinkageReasonLabel(l.reason);
+      return {
+        id: l.id,
+        label: `${reasonLabel} · ${displayName}`,
+        category: 'Non-cash Stock Loss',
+        amount: Math.round(Number(l.estimatedCostLoss) || 0),
+        isNonCash: true,
+        lostKg: roundWeight(Number(l.lostKg) || 0),
+      };
+    }),
+  ];
 
   return {
     date: dateStr,
@@ -366,12 +609,18 @@ export function computeDayActivitySummary(
     soldKg,
     soldRevenue,
     soldCount: daySales.length,
+    cashExpensesTotal,
     expensesTotal,
-    expensesCount: dayExpenses.length,
+    cashExpensesCount: dayExpenses.length,
+    shrinkageCount: daySpoilage.length,
+    expensesCount: dayExpenses.length + daySpoilage.length,
     spoilageLosses,
     grossProfit,
     netProfit,
     boughtLines,
     soldLines,
+    boughtByCrop: sortCropMetrics(Array.from(boughtCropMap.values())),
+    soldByCrop: sortCropMetrics(Array.from(soldCropMap.values())),
+    expenseLines,
   };
 }

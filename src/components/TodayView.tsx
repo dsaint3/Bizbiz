@@ -1,15 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency, formatWeight } from '../utils/tradingMath';
 import { collectKnownOtherItemNames } from '../utils/stockDisplay';
+import { normalizePriceItemIdentity } from '../utils/priceHistory';
 import {
+  BuyingRateCatalogItem,
   collectBuyingRateCatalogItems,
   computeDayActivitySummary,
   shiftIsoDate,
 } from '../utils/todayDashboard';
-import { ChevronLeft, ChevronRight, Plus, X, Check } from 'lucide-react';
+import { handleFocusCenterScroll, scrollElementIntoCenter } from '../utils/scrollHelpers';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus, X, Check } from 'lucide-react';
 
 const QUICK_PRODUCE_RATE_SUGGESTIONS = ['Mango', 'Lady Fingers', 'Tomatoes', 'Lime', 'Beans'];
+
+type SummaryCardKey = 'bought' | 'sold' | 'expenses' | 'profit';
 
 export const TodayView: React.FC = () => {
   const {
@@ -22,14 +27,28 @@ export const TodayView: React.FC = () => {
     manualMarketRates,
     todayDate,
     setDailyBuyingRate,
+    setDailySellingRate,
   } = useChili();
 
   const [selectedDate, setSelectedDate] = useState<string>(() => todayDate);
   const [extraProduceNames, setExtraProduceNames] = useState<string[]>([]);
-  const [draftRates, setDraftRates] = useState<Record<string, string>>({});
+  const [draftBuyRates, setDraftBuyRates] = useState<Record<string, string>>({});
+  const [draftSellRates, setDraftSellRates] = useState<Record<string, string>>({});
+  const [isProduceExpanded, setIsProduceExpanded] = useState(false);
   const [isAddingRateItem, setIsAddingRateItem] = useState(false);
   const [newItemName, setNewItemName] = useState('');
   const [justSavedKey, setJustSavedKey] = useState<string | null>(null);
+  const [expandedCards, setExpandedCards] = useState<Record<SummaryCardKey, boolean>>({
+    bought: false,
+    sold: false,
+    expenses: false,
+    profit: false,
+  });
+
+  const focusedFieldRef = useRef<string | null>(null);
+  const prevSelectedDateRef = useRef<string>(selectedDate);
+  const pendingScrollKeyRef = useRef<string | null>(null);
+  const rateRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const rateItems = useMemo(
     () =>
@@ -39,22 +58,76 @@ export const TodayView: React.FC = () => {
         stockLots,
         farmerPurchases,
         manualMarketRates,
-        extraProduceNames
+        extraProduceNames,
+        buyerSales
       ),
-    [selectedDate, varieties, stockLots, farmerPurchases, manualMarketRates, extraProduceNames]
+    [
+      selectedDate,
+      varieties,
+      stockLots,
+      farmerPurchases,
+      manualMarketRates,
+      extraProduceNames,
+      buyerSales,
+    ]
   );
 
-  // Sync draft input text when selectedDate or saved rates change
+  const chilliRateItems = useMemo(() => rateItems.filter((i) => i.isChilli), [rateItems]);
+  const produceRateItems = useMemo(() => rateItems.filter((i) => !i.isChilli), [rateItems]);
+
+  // Sync draft input text when selectedDate or saved rates change (without clobbering active typing)
   useEffect(() => {
-    const nextDrafts: Record<string, string> = {};
-    for (const item of rateItems) {
-      nextDrafts[item.itemKey] =
-        typeof item.savedRatePerKg === 'number' && item.savedRatePerKg > 0
-          ? String(item.savedRatePerKg)
-          : '';
-    }
-    setDraftRates(nextDrafts);
+    const dateChanged = prevSelectedDateRef.current !== selectedDate;
+    prevSelectedDateRef.current = selectedDate;
+
+    setDraftBuyRates((prev) => {
+      const next: Record<string, string> = {};
+      for (const item of rateItems) {
+        const fieldId = `buy:${item.itemKey}`;
+        if (!dateChanged && focusedFieldRef.current === fieldId && prev[item.itemKey] !== undefined) {
+          next[item.itemKey] = prev[item.itemKey];
+        } else {
+          next[item.itemKey] =
+            typeof item.savedRatePerKg === 'number' && item.savedRatePerKg > 0
+              ? String(item.savedRatePerKg)
+              : '';
+        }
+      }
+      return next;
+    });
+
+    setDraftSellRates((prev) => {
+      const next: Record<string, string> = {};
+      for (const item of rateItems) {
+        const fieldId = `sell:${item.itemKey}`;
+        if (!dateChanged && focusedFieldRef.current === fieldId && prev[item.itemKey] !== undefined) {
+          next[item.itemKey] = prev[item.itemKey];
+        } else {
+          next[item.itemKey] =
+            typeof item.savedSellRatePerKg === 'number' && item.savedSellRatePerKg > 0
+              ? String(item.savedSellRatePerKg)
+              : '';
+        }
+      }
+      return next;
+    });
   }, [selectedDate, rateItems]);
+
+  // Scroll newly added produce item smoothly into center view once Produce accordion is expanded
+  useEffect(() => {
+    const targetKey = pendingScrollKeyRef.current;
+    if (!targetKey) return;
+    const targetEl = rateRowRefs.current[targetKey];
+    if (!targetEl) return;
+    pendingScrollKeyRef.current = null;
+    scrollElementIntoCenter(targetEl, 90);
+    const firstInput = targetEl.querySelector('input');
+    if (firstInput instanceof HTMLInputElement) {
+      window.setTimeout(() => {
+        firstInput.focus({ preventScroll: true });
+      }, 220);
+    }
+  }, [rateItems, isProduceExpanded]);
 
   const knownOtherItems = useMemo(
     () => collectKnownOtherItemNames(varieties, stockLots, farmerPurchases, manualMarketRates),
@@ -79,11 +152,15 @@ export const TodayView: React.FC = () => {
     [selectedDate, farmerPurchases, buyerSales, cashTransactions, shrinkageLogs]
   );
 
-  const handleRateChange = (
-    item: (typeof rateItems)[number],
-    rawValue: string
-  ) => {
-    setDraftRates((prev) => ({ ...prev, [item.itemKey]: rawValue }));
+  const flashSavedIndicator = (key: string) => {
+    setJustSavedKey(key);
+    window.setTimeout(() => {
+      setJustSavedKey((curr) => (curr === key ? null : curr));
+    }, 1200);
+  };
+
+  const handleBuyRateChange = (item: BuyingRateCatalogItem, rawValue: string) => {
+    setDraftBuyRates((prev) => ({ ...prev, [item.itemKey]: rawValue }));
     const trimmed = rawValue.trim();
     if (trimmed === '') {
       setDailyBuyingRate({
@@ -102,10 +179,7 @@ export const TodayView: React.FC = () => {
         itemName: item.itemName,
         buyRatePerKg: parsed,
       });
-      setJustSavedKey(item.itemKey);
-      window.setTimeout(() => {
-        setJustSavedKey((curr) => (curr === item.itemKey ? null : curr));
-      }, 1200);
+      flashSavedIndicator(item.itemKey);
     } else if (Number.isFinite(parsed) && parsed <= 0) {
       setDailyBuyingRate({
         date: selectedDate,
@@ -116,9 +190,45 @@ export const TodayView: React.FC = () => {
     }
   };
 
+  const handleSellRateChange = (item: BuyingRateCatalogItem, rawValue: string) => {
+    setDraftSellRates((prev) => ({ ...prev, [item.itemKey]: rawValue }));
+    const trimmed = rawValue.trim();
+    if (trimmed === '') {
+      setDailySellingRate({
+        date: selectedDate,
+        varietyId: item.varietyId,
+        itemName: item.itemName,
+        sellRatePerKg: null,
+      });
+      return;
+    }
+    const parsed = parseFloat(trimmed);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      setDailySellingRate({
+        date: selectedDate,
+        varietyId: item.varietyId,
+        itemName: item.itemName,
+        sellRatePerKg: parsed,
+      });
+      flashSavedIndicator(item.itemKey);
+    } else if (Number.isFinite(parsed) && parsed <= 0) {
+      setDailySellingRate({
+        date: selectedDate,
+        varietyId: item.varietyId,
+        itemName: item.itemName,
+        sellRatePerKg: null,
+      });
+    }
+  };
+
   const handleAddProduceRateRow = (nameToAdd: string) => {
     const clean = nameToAdd.trim();
     if (!clean) return;
+    const { itemKey } = normalizePriceItemIdentity(undefined, clean);
+    pendingScrollKeyRef.current = itemKey;
+    if (itemKey !== 'WANNI' && itemKey !== 'MICH') {
+      setIsProduceExpanded(true);
+    }
     setExtraProduceNames((prev) =>
       prev.some((n) => n.toLowerCase() === clean.toLowerCase()) ? prev : [...prev, clean]
     );
@@ -126,11 +236,109 @@ export const TodayView: React.FC = () => {
     setIsAddingRateItem(false);
   };
 
+  const toggleSummaryCard = (key: SummaryCardKey) => {
+    setExpandedCards((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const renderRateRow = (item: BuyingRateCatalogItem) => {
+    const buyVal = draftBuyRates[item.itemKey] ?? '';
+    const sellVal = draftSellRates[item.itemKey] ?? '';
+    const isSaved = justSavedKey === item.itemKey;
+    const slug = item.itemName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+    return (
+      <div
+        key={item.itemKey}
+        ref={(el) => {
+          rateRowRefs.current[item.itemKey] = el;
+        }}
+        data-testid={`today-rate-row-${slug}`}
+        className="bg-slate-950/80 border border-slate-800 rounded-lg px-2.5 py-2 space-y-1.5 min-w-0"
+      >
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="text-sm font-bold text-white truncate flex items-center gap-1.5 min-w-0">
+            <span className="truncate">{item.itemName}</span>
+            {isSaved && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+          </div>
+          {item.inStockKg > 0 && (
+            <span className="text-[11px] font-mono text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+              {formatWeight(item.inStockKg)} in stock
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <label className="min-w-0 block">
+            <span className="block text-[10px] font-semibold uppercase tracking-wide text-amber-300 mb-0.5">
+              Buy (Rs./kg)
+            </span>
+            <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 focus-within:border-amber-400 rounded-md px-2 py-1">
+              <span className="text-[11px] text-slate-400 font-semibold shrink-0">Rs.</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                inputMode="decimal"
+                aria-label={`${item.itemName} buying rate Rs. per kg`}
+                data-testid={`today-rate-input-${slug}`}
+                placeholder={
+                  item.lastKnownBuyRatePerKg ? String(item.lastKnownBuyRatePerKg) : '0'
+                }
+                value={buyVal}
+                onFocus={() => {
+                  focusedFieldRef.current = `buy:${item.itemKey}`;
+                }}
+                onBlur={() => {
+                  if (focusedFieldRef.current === `buy:${item.itemKey}`) {
+                    focusedFieldRef.current = null;
+                  }
+                }}
+                onChange={(e) => handleBuyRateChange(item, e.target.value)}
+                className="w-full min-w-0 bg-transparent text-right font-mono font-bold text-sm text-white tabular-nums placeholder:text-slate-600 focus:outline-none"
+              />
+            </div>
+          </label>
+
+          <label className="min-w-0 block">
+            <span className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-300 mb-0.5">
+              Sell (Rs./kg)
+            </span>
+            <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 focus-within:border-emerald-400 rounded-md px-2 py-1">
+              <span className="text-[11px] text-slate-400 font-semibold shrink-0">Rs.</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                inputMode="decimal"
+                aria-label={`${item.itemName} default selling rate Rs. per kg`}
+                data-testid={`today-sell-rate-input-${slug}`}
+                placeholder={
+                  item.lastKnownSellRatePerKg ? String(item.lastKnownSellRatePerKg) : '0'
+                }
+                value={sellVal}
+                onFocus={() => {
+                  focusedFieldRef.current = `sell:${item.itemKey}`;
+                }}
+                onBlur={() => {
+                  if (focusedFieldRef.current === `sell:${item.itemKey}`) {
+                    focusedFieldRef.current = null;
+                  }
+                }}
+                onChange={(e) => handleSellRateChange(item, e.target.value)}
+                className="w-full min-w-0 bg-transparent text-right font-mono font-bold text-sm text-emerald-300 tabular-nums placeholder:text-slate-600 focus:outline-none"
+              />
+            </div>
+          </label>
+        </div>
+      </div>
+    );
+  };
+
   const isToday = selectedDate === todayDate;
   const isAtOrPastToday = selectedDate >= todayDate;
 
   return (
-    <div className="space-y-3 sm:space-y-4">
+    <div onFocusCapture={handleFocusCenterScroll} className="space-y-3 sm:space-y-4">
       {/* Date Switcher */}
       <div
         className="flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl p-2"
@@ -191,15 +399,15 @@ export const TodayView: React.FC = () => {
         </button>
       </div>
 
-      {/* Buying Rates Card */}
+      {/* Today's Rates Card: Wanni & MICH front-and-center + Collapsible Produce */}
       <section
-        aria-label="Today's Buying Rates"
+        aria-label="Today's Rates"
         data-testid="today-buying-rates-card"
         className="bg-slate-900 border border-slate-800 rounded-xl p-3 sm:p-4 space-y-2.5"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm sm:text-base font-bold text-white">
-            {isToday ? "Today's Buying Rates" : `Buying Rates · ${selectedDate}`}
+            {isToday ? "Today's Rates" : `Daily Rates · ${selectedDate}`}
           </h2>
           <button
             type="button"
@@ -264,104 +472,261 @@ export const TodayView: React.FC = () => {
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-          {rateItems.map((item) => {
-            const val = draftRates[item.itemKey] ?? '';
-            const isSaved = justSavedKey === item.itemKey;
-            const slug = item.itemName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-            return (
-              <div
-                key={item.itemKey}
-                className="flex items-center justify-between gap-2 bg-slate-950/80 border border-slate-800 rounded-lg px-2.5 py-2"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-white truncate flex items-center gap-1.5">
-                    <span>{item.itemName}</span>
-                    {isSaved && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                  </div>
-                  {item.inStockKg > 0 && (
-                    <div className="text-[11px] text-slate-400 tabular-nums">
-                      {formatWeight(item.inStockKg)} in stock
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1 shrink-0">
-                  <span className="text-xs text-slate-400 font-semibold">Rs.</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    inputMode="decimal"
-                    aria-label={`${item.itemName} buying rate Rs. per kg`}
-                    data-testid={`today-rate-input-${slug}`}
-                    placeholder={
-                      item.lastKnownBuyRatePerKg ? String(item.lastKnownBuyRatePerKg) : '0'
-                    }
-                    value={val}
-                    onChange={(e) => handleRateChange(item, e.target.value)}
-                    className="w-24 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded-md text-right font-mono font-bold text-sm text-white tabular-nums placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
-                  />
-                  <span className="text-[11px] text-slate-400">/kg</span>
-                </div>
-              </div>
-            );
-          })}
+        {/* Wanni & MICH Always Visible */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {chilliRateItems.map((item) => renderRateRow(item))}
         </div>
+
+        {/* Collapsible Produce Accordion */}
+        {produceRateItems.length > 0 && (
+          <div className="pt-1">
+            <button
+              type="button"
+              data-testid="today-produce-toggle"
+              aria-expanded={isProduceExpanded}
+              onClick={() => setIsProduceExpanded((prev) => !prev)}
+              className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700/80 flex items-center justify-between gap-2 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+            >
+              <span>Produce ({produceRateItems.length})</span>
+              {isProduceExpanded ? (
+                <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+              )}
+            </button>
+
+            {isProduceExpanded && (
+              <div
+                data-testid="today-produce-list"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2"
+              >
+                {produceRateItems.map((item) => renderRateRow(item))}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
-      {/* Day Summary (Compact 2x2 Grid) */}
+      {/* Expandable Day Summary (Compact 2x2 Grid) */}
       <section
         aria-label="Day Summary"
         data-testid="today-summary-grid"
-        className="grid grid-cols-2 gap-2.5"
+        className="grid grid-cols-2 gap-2.5 items-start"
       >
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-          <div className="text-xs font-medium text-slate-400">Stock Bought</div>
-          <div className="text-lg sm:text-xl font-bold font-mono text-white tabular-nums mt-0.5">
+        {/* Stock Bought Card */}
+        <button
+          type="button"
+          data-testid="today-card-bought"
+          aria-expanded={expandedCards.bought}
+          onClick={() => toggleSummaryCard('bought')}
+          className="bg-slate-900 hover:border-slate-700 border border-slate-800 rounded-xl p-3 text-left transition-colors cursor-pointer min-w-0"
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-400">Stock Bought</span>
+            {expandedCards.bought ? (
+              <ChevronUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            )}
+          </div>
+          <div className="text-lg sm:text-xl font-bold font-mono text-white tabular-nums mt-0.5 truncate">
             {formatWeight(daySummary.boughtKg)}
           </div>
-          <div className="text-xs sm:text-sm font-mono font-semibold text-amber-300 tabular-nums mt-0.5">
+          <div className="text-xs sm:text-sm font-mono font-semibold text-amber-300 tabular-nums mt-0.5 truncate">
             {formatCurrency(daySummary.boughtTotal)}
           </div>
-        </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-          <div className="text-xs font-medium text-slate-400">Stock Sold</div>
-          <div className="text-lg sm:text-xl font-bold font-mono text-white tabular-nums mt-0.5">
+          {expandedCards.bought && (
+            <div
+              data-testid="today-card-bought-breakdown"
+              className="mt-2.5 pt-2 border-t border-slate-800 space-y-1 text-[11px]"
+            >
+              {daySummary.boughtByCrop.length === 0 ? (
+                <div className="text-slate-500">No crops bought</div>
+              ) : (
+                daySummary.boughtByCrop.map((crop) => (
+                  <div key={crop.itemKey} className="flex items-center justify-between gap-1.5 min-w-0">
+                    <span className="text-slate-200 font-medium truncate">
+                      {crop.itemName} ({formatWeight(crop.weightKg)})
+                    </span>
+                    <span className="font-mono font-semibold text-amber-300 tabular-nums shrink-0">
+                      {formatCurrency(crop.amount)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </button>
+
+        {/* Stock Sold Card */}
+        <button
+          type="button"
+          data-testid="today-card-sold"
+          aria-expanded={expandedCards.sold}
+          onClick={() => toggleSummaryCard('sold')}
+          className="bg-slate-900 hover:border-slate-700 border border-slate-800 rounded-xl p-3 text-left transition-colors cursor-pointer min-w-0"
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-400">Stock Sold</span>
+            {expandedCards.sold ? (
+              <ChevronUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            )}
+          </div>
+          <div className="text-lg sm:text-xl font-bold font-mono text-white tabular-nums mt-0.5 truncate">
             {formatWeight(daySummary.soldKg)}
           </div>
-          <div className="text-xs sm:text-sm font-mono font-semibold text-emerald-400 tabular-nums mt-0.5">
+          <div className="text-xs sm:text-sm font-mono font-semibold text-emerald-400 tabular-nums mt-0.5 truncate">
             {formatCurrency(daySummary.soldRevenue)}
           </div>
-        </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-          <div className="text-xs font-medium text-slate-400">Expenses</div>
-          <div className="text-lg sm:text-xl font-bold font-mono text-rose-400 tabular-nums mt-0.5">
+          {expandedCards.sold && (
+            <div
+              data-testid="today-card-sold-breakdown"
+              className="mt-2.5 pt-2 border-t border-slate-800 space-y-1 text-[11px]"
+            >
+              {daySummary.soldByCrop.length === 0 ? (
+                <div className="text-slate-500">No crops sold</div>
+              ) : (
+                daySummary.soldByCrop.map((crop) => (
+                  <div key={crop.itemKey} className="flex items-center justify-between gap-1.5 min-w-0">
+                    <span className="text-slate-200 font-medium truncate">
+                      {crop.itemName} ({formatWeight(crop.weightKg)})
+                    </span>
+                    <span className="font-mono font-semibold text-emerald-400 tabular-nums shrink-0">
+                      {formatCurrency(crop.amount)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </button>
+
+        {/* Expenses Card (includes cash expenses + moisture/shrinkage losses) */}
+        <button
+          type="button"
+          data-testid="today-card-expenses"
+          aria-expanded={expandedCards.expenses}
+          onClick={() => toggleSummaryCard('expenses')}
+          className="bg-slate-900 hover:border-slate-700 border border-slate-800 rounded-xl p-3 text-left transition-colors cursor-pointer min-w-0"
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-400">Expenses</span>
+            {expandedCards.expenses ? (
+              <ChevronUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            )}
+          </div>
+          <div
+            data-testid="today-expenses-total"
+            className="text-lg sm:text-xl font-bold font-mono text-rose-400 tabular-nums mt-0.5 truncate"
+          >
             {formatCurrency(daySummary.expensesTotal)}
           </div>
           {daySummary.spoilageLosses > 0 && (
             <div
               data-testid="today-stock-loss-indicator"
-              className="text-[10px] sm:text-[11px] font-mono text-amber-400 tabular-nums mt-0.5 whitespace-nowrap"
+              className="text-[10px] sm:text-[11px] font-mono text-amber-400 tabular-nums mt-0.5 truncate"
             >
-              Stock Loss: -{formatCurrency(daySummary.spoilageLosses)}
+              Stock Loss: {formatCurrency(daySummary.spoilageLosses)}
             </div>
           )}
-        </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-          <div className="text-xs font-medium text-slate-400">Profit</div>
+          {expandedCards.expenses && (
+            <div
+              data-testid="today-card-expenses-breakdown"
+              className="mt-2.5 pt-2 border-t border-slate-800 space-y-1 text-[11px]"
+            >
+              {daySummary.expenseLines.length === 0 ? (
+                <div className="text-slate-500">No expenses or losses</div>
+              ) : (
+                daySummary.expenseLines.map((exp) => (
+                  <div key={exp.id} className="flex items-start justify-between gap-1.5 min-w-0">
+                    <span className="text-slate-200 truncate">
+                      {exp.label}
+                      {exp.isNonCash && (
+                        <span className="text-[10px] text-amber-300 ml-1">(Non-cash)</span>
+                      )}
+                    </span>
+                    <span className="font-mono font-semibold text-rose-400 tabular-nums shrink-0">
+                      -{formatCurrency(exp.amount)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </button>
+
+        {/* Profit Card */}
+        <button
+          type="button"
+          data-testid="today-card-profit"
+          aria-expanded={expandedCards.profit}
+          onClick={() => toggleSummaryCard('profit')}
+          className="bg-slate-900 hover:border-slate-700 border border-slate-800 rounded-xl p-3 text-left transition-colors cursor-pointer min-w-0"
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-400">Profit</span>
+            {expandedCards.profit ? (
+              <ChevronUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            )}
+          </div>
           <div
-            className={`text-lg sm:text-xl font-bold font-mono tabular-nums mt-0.5 ${
+            data-testid="today-net-profit"
+            className={`text-lg sm:text-xl font-bold font-mono tabular-nums mt-0.5 truncate ${
               daySummary.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
             }`}
           >
             {daySummary.netProfit >= 0 ? '+' : '-'}
             {formatCurrency(Math.abs(daySummary.netProfit))}
           </div>
-        </div>
+
+          {expandedCards.profit && (
+            <div
+              data-testid="today-card-profit-breakdown"
+              className="mt-2.5 pt-2 border-t border-slate-800 space-y-1 text-[11px]"
+            >
+              {daySummary.soldByCrop.map((crop) => {
+                const p = crop.profit || 0;
+                return (
+                  <div key={crop.itemKey} className="flex items-center justify-between gap-1.5 min-w-0">
+                    <span className="text-slate-200 truncate">
+                      {crop.itemName} ({formatWeight(crop.weightKg)})
+                    </span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums shrink-0 ${
+                        p >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {p >= 0 ? '+' : '-'}
+                      {formatCurrency(Math.abs(p))}
+                    </span>
+                  </div>
+                );
+              })}
+              {daySummary.expensesTotal > 0 && (
+                <div className="flex items-center justify-between gap-1.5 pt-0.5 border-t border-slate-800/70">
+                  <span className="text-slate-400 truncate">
+                    Expenses{daySummary.spoilageLosses > 0 ? ' (incl. loss)' : ''}
+                  </span>
+                  <span className="font-mono font-semibold text-rose-400 tabular-nums shrink-0">
+                    -{formatCurrency(daySummary.expensesTotal)}
+                  </span>
+                </div>
+              )}
+              {daySummary.soldByCrop.length === 0 && daySummary.expensesTotal === 0 && (
+                <div className="text-slate-500">No profit activity</div>
+              )}
+            </div>
+          )}
+        </button>
       </section>
 
       {/* Day Activity Breakdown */}
@@ -453,3 +818,4 @@ export const TodayView: React.FC = () => {
     </div>
   );
 };
+

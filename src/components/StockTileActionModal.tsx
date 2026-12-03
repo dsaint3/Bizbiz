@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useChili } from '../context/ChiliContext';
-import { StockTileItem, getLastSellingPriceForItem } from '../utils/stockDisplay';
+import { StockTileItem } from '../utils/stockDisplay';
 import { formatLastPriceHint, getLatestItemPriceHint } from '../utils/priceHistory';
+import { getDefaultSellingRateForItem } from '../utils/todayDashboard';
+import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import {
   allocateFromSpecificLotIds,
   formatCurrency,
@@ -81,10 +83,11 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
   useEffect(() => {
     if (!tile) return;
     const matchedVariety = varieties.find((v) => v.id === tile.varietyId);
-    const lastPrice = getLastSellingPriceForItem(
+    const lastPrice = getDefaultSellingRateForItem(
+      todayDate,
+      { varietyId: tile.varietyId, itemName: tile.itemName },
+      manualMarketRates,
       buyerSales,
-      tile.varietyId,
-      tile.itemName,
       matchedVariety?.benchmarkMarketRate || 0
     );
 
@@ -364,7 +367,10 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="overflow-y-auto flex-1 p-4 sm:p-5 space-y-4">
+        <div
+          onFocusCapture={handleFocusCenterScroll}
+          className="overflow-y-auto flex-1 p-4 sm:p-5 space-y-4"
+        >
           {completedMessage ? (
             <div className="py-4 space-y-4 text-center">
               <div className="w-12 h-12 mx-auto rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center">

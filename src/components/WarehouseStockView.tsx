@@ -6,6 +6,7 @@ import { buildCropStockCards, CropStockCardGroup, StockTileItem } from '../utils
 import { exportWarehouseStockCSV, exportFarmerPurchasesCSV } from '../utils/exportData';
 import { StockTileActionModal } from './StockTileActionModal';
 import { EditEntryModal, EditableLedgerEntry } from './EditEntryModal';
+import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import {
   Droplets,
   X,
@@ -264,9 +265,13 @@ export const WarehouseStockView: React.FC = () => {
                                 {batch.ageDays} {batch.ageDays === 1 ? 'day' : 'days'}
                               </span>
                             </div>
-                            {batch.purchaseDate && (
+                            {(batch.purchaseDate || (batch.batchCount && batch.batchCount > 1)) && (
                               <div className="text-[11px] font-mono text-slate-400">
-                                {batch.purchaseDate}
+                                {batch.batchCount && batch.batchCount > 1
+                                  ? `${batch.batchCount} purchases combined${
+                                      batch.purchaseDate ? ` · Oldest ${batch.purchaseDate}` : ''
+                                    }`
+                                  : batch.purchaseDate}
                               </div>
                             )}
                           </div>
@@ -623,7 +628,11 @@ export const WarehouseStockView: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSettleSubmit} className="mt-4 space-y-4">
+            <form
+              onSubmit={handleSettleSubmit}
+              onFocusCapture={handleFocusCenterScroll}
+              className="mt-4 space-y-4"
+            >
               {settleError && (
                 <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded text-rose-300 text-xs">
                   {settleError}
@@ -798,7 +807,11 @@ export const WarehouseStockView: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleShrinkageSubmit} className="mt-4 space-y-4">
+            <form
+              onSubmit={handleShrinkageSubmit}
+              onFocusCapture={handleFocusCenterScroll}
+              className="mt-4 space-y-4"
+            >
               {shrinkageError && (
                 <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded text-rose-300 text-xs">
                   {shrinkageError}

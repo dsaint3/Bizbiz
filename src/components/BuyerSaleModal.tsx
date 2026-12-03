@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { BuyerSale } from '../types';
 import {
@@ -6,8 +6,10 @@ import {
   formatWeight,
   shiftLocalDateString,
 } from '../utils/tradingMath';
-import { classifyStockItemKind, getLastSellingPriceForItem } from '../utils/stockDisplay';
+import { classifyStockItemKind } from '../utils/stockDisplay';
 import { formatLastPriceHint, getLatestItemPriceHint } from '../utils/priceHistory';
+import { getDefaultSellingRateForItem } from '../utils/todayDashboard';
+import { handleFocusCenterScroll, scrollElementIntoCenter } from '../utils/scrollHelpers';
 import {
   buildSellCatalog,
   buildSellPriceBatchGroups,
@@ -96,6 +98,8 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
 
   const [error, setError] = useState<string | null>(null);
   const [successReceipt, setSuccessReceipt] = useState<BuyerSale | null>(null);
+  const sellRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pendingScrollRowIdRef = useRef<string | null>(null);
 
   const catalog = useMemo(
     () => buildSellCatalog(varieties, stockLots, showEmptyBatches),
@@ -108,8 +112,14 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
   );
 
   const getSuggestedSellRate = (varietyId: string, itemName: string, benchmarkRate: number): string => {
-    const last = getLastSellingPriceForItem(buyerSales, varietyId, itemName, benchmarkRate);
-    return last === '' ? '' : String(last);
+    const resolved = getDefaultSellingRateForItem(
+      todayDate,
+      { varietyId, itemName },
+      manualMarketRates,
+      buyerSales,
+      benchmarkRate
+    );
+    return resolved === '' ? '' : String(resolved);
   };
 
   const makeRowForItem = (
@@ -193,6 +203,15 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
       return prev;
     });
   }, [isOpen, activeCatalogItems.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const targetId = pendingScrollRowIdRef.current;
+    if (!targetId) return;
+    const el = sellRowRefs.current[targetId];
+    if (!el) return;
+    pendingScrollRowIdRef.current = null;
+    scrollElementIntoCenter(el, 90);
+  }, [sellRows]);
 
   if (!isOpen) return null;
 
@@ -284,7 +303,9 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
       }
     }
 
-    setSellRows((prev) => [...prev, makeRowForItem(targetVarietyId, targetBuyRate)]);
+    const newRow = makeRowForItem(targetVarietyId, targetBuyRate);
+    pendingScrollRowIdRef.current = newRow.rowId;
+    setSellRows((prev) => [...prev, newRow]);
     setError(null);
   };
 
@@ -426,7 +447,10 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
         </div>
 
         {/* Scrollable Body */}
-        <div className="overflow-y-auto flex-1 p-3 sm:p-4 space-y-2.5">
+        <div
+          onFocusCapture={handleFocusCenterScroll}
+          className="overflow-y-auto flex-1 p-3 sm:p-4 space-y-2.5"
+        >
           {successReceipt && receiptTotals ? (
             <div className="py-2 space-y-4">
               <div className="flex items-center justify-center text-emerald-400 gap-2">
@@ -677,6 +701,9 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                     return (
                       <div
                         key={row.rowId}
+                        ref={(el) => {
+                          sellRowRefs.current[row.rowId] = el;
+                        }}
                         data-testid={`sell-cart-row-${idx}`}
                         className={`bg-slate-950/90 border rounded-xl p-3 space-y-3 ${
                           computedLine?.isOverAllocated

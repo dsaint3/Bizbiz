@@ -371,4 +371,65 @@ test('buildCropStockCards returns Wanni and MICH cards when warehouse is empty',
   assert.equal(cards[1].totalWeightKg, 0);
 });
 
+test('buildStockTileGroups and buildCropStockCards merge same-price batches across different dates while keeping distinct prices separate', () => {
+  const lots: StockLot[] = [
+    {
+      id: 'lot-w1',
+      invoiceNo: 'FP-101',
+      date: '2026-11-20', // 7 days -> amber
+      farmerName: 'Farmer A',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 500,
+      initialBags: 1,
+      remainingBags: 1,
+      initialWeightKg: 5,
+      remainingWeightKg: 5,
+    },
+    {
+      id: 'lot-w2',
+      invoiceNo: 'FP-102',
+      date: '2026-11-27', // 0 days -> neutral, same Rs. 500/kg
+      farmerName: 'Farmer B',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 500,
+      initialBags: 0,
+      remainingBags: 0,
+      initialWeightKg: 2.5,
+      remainingWeightKg: 2.5,
+    },
+    {
+      id: 'lot-w3',
+      invoiceNo: 'FP-103',
+      date: '2026-11-27',
+      farmerName: 'Farmer C',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 520,
+      initialBags: 1,
+      remainingBags: 1,
+      initialWeightKg: 4,
+      remainingWeightKg: 4,
+    },
+  ];
+
+  const cards = buildCropStockCards(BASE_VARIETIES, lots, '2026-11-27');
+  const wanni = cards.find((c) => c.itemName === 'Wanni')!;
+  assert.equal(wanni.totalWeightKg, 11.5);
+  assert.equal(wanni.activeBatches.length, 2);
+
+  const merged500 = wanni.activeBatches.find((b) => b.ratePerKg === 500)!;
+  assert.equal(merged500.remainingWeightKg, 7.5);
+  assert.equal(merged500.batchCount, 2);
+  assert.deepEqual(merged500.lotIds, ['lot-w1', 'lot-w2']);
+  assert.equal(merged500.purchaseDate, '2026-11-20'); // oldest purchase date retained
+  assert.equal(merged500.ageDays, 7);
+  assert.equal(merged500.ageSeverity, 'amber');
+
+  const batch520 = wanni.activeBatches.find((b) => b.ratePerKg === 520)!;
+  assert.equal(batch520.remainingWeightKg, 4);
+  assert.equal(batch520.batchCount, 1);
+});
+
 
