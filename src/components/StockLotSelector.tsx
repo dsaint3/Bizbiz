@@ -6,6 +6,7 @@ import {
   calculateMultiPriceLotSale,
   MultiPriceLotEntry,
 } from '../utils/tradingMath';
+import { roundMoney } from '../utils/treasuryMath';
 import { Package, CheckCircle2, AlertCircle, RotateCcw, Plus, Trash2 } from 'lucide-react';
 
 export interface LotPickRow {
@@ -168,8 +169,8 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
             <input
               type="number"
               inputMode="decimal"
-              step="1"
-              min="1"
+              step="any"
+              min="0"
               aria-label={`${title} default selling rate per kg`}
               value={defaultSellRate}
               onChange={(e) =>
@@ -297,8 +298,8 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
                           ? fallbackRate
                           : 0;
                       const perKgMargin = effectiveSellRate - lot.ratePerKg;
-                      const rowProfit = Math.round(wt * perKgMargin);
-                      const rowRevenue = Math.round(wt * effectiveSellRate);
+                      const rowProfit = roundMoney(wt * perKgMargin);
+                      const rowRevenue = roundMoney(wt * effectiveSellRate);
                       const isRowPicked = wt > 0;
                       const showMissingRate = isRowPicked && effectiveSellRate <= 0;
 
@@ -320,7 +321,7 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
                                 inputMode="decimal"
                                 min="0"
                                 max={lot.remainingWeightKg}
-                                step="0.5"
+                                step="any"
                                 placeholder="0"
                                 aria-label={`Sell kg from ${lot.varietyName} batch ${lot.invoiceNo} bought at Rs ${lot.ratePerKg} per kg${rows.length > 1 ? ` price tier ${rowIdx + 1}` : ''}`}
                                 value={row.weightKg}
@@ -411,8 +412,8 @@ export const StockLotSelector: React.FC<StockLotSelectorProps> = ({
                                 <input
                                   type="number"
                                   inputMode="decimal"
-                                  step="1"
-                                  min="1"
+                                  step="any"
+                                  min="0"
                                   placeholder={fallbackRate > 0 ? String(fallbackRate) : '0'}
                                   aria-label={`Sell price per kg for ${lot.varietyName} batch ${lot.invoiceNo} bought at Rs ${lot.ratePerKg} per kg${rows.length > 1 ? ` price tier ${rowIdx + 1}` : ''}`}
                                   value={row.sellRatePerKg}

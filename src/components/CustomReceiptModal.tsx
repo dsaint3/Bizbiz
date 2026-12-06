@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { BuyerSale, SaleItem } from '../types';
 import { formatCurrency, formatWeight, shiftLocalDateString } from '../utils/tradingMath';
+import { roundMoney } from '../utils/treasuryMath';
+import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import {
   downloadReceiptPNG,
   sendReceiptViaWhatsApp,
@@ -83,12 +85,12 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
   const numWanniBags = includeWanni && typeof wanniBags === 'number' ? wanniBags : 0;
   const numWanniWeight = includeWanni && typeof wanniWeight === 'number' ? wanniWeight : 0;
   const numWanniRate = includeWanni && typeof wanniRate === 'number' ? wanniRate : 0;
-  const wanniTotal = Math.round(numWanniWeight * numWanniRate);
+  const wanniTotal = roundMoney(numWanniWeight * numWanniRate);
 
   const numMichBags = includeMich && typeof michBags === 'number' ? michBags : 0;
   const numMichWeight = includeMich && typeof michWeight === 'number' ? michWeight : 0;
   const numMichRate = includeMich && typeof michRate === 'number' ? michRate : 0;
-  const michTotal = Math.round(numMichWeight * numMichRate);
+  const michTotal = roundMoney(numMichWeight * numMichRate);
 
   const totalBags = numWanniBags + numMichBags;
   const totalWeight = numWanniWeight + numMichWeight;
@@ -172,7 +174,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
       varietyName: items.length > 1 ? 'Wanni & MICH' : primaryVariety.varietyName,
       bagsCount: totalBags,
       netWeightKg: totalWeight,
-      ratePerKg: totalWeight > 0 ? Math.round(totalAmount / totalWeight) : 0,
+      ratePerKg: totalWeight > 0 ? roundMoney(totalAmount / totalWeight) : 0,
       totalAmount,
       costBasisPerKg: 500,
       grossProfit: items.reduce((acc, it) => acc + it.lineGrossProfit, 0),
@@ -270,7 +272,10 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
         </div>
 
         {/* Scrollable Form Body */}
-        <div className="overflow-y-auto flex-1 p-4 sm:p-6 space-y-4.5">
+        <div
+          onFocusCapture={handleFocusCenterScroll}
+          className="overflow-y-auto flex-1 p-4 sm:p-6 space-y-4.5"
+        >
           {error && (
             <div className="p-3 bg-rose-950/60 border border-rose-800 rounded-lg text-rose-300 text-xs flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
@@ -422,7 +427,8 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <input
                     type="number"
                     inputMode="decimal"
-                    min="1"
+                    step="any"
+                    min="0"
                     placeholder="Kg"
                     value={wanniWeight}
                     onChange={(e) => setWanniWeight(e.target.value === '' ? '' : parseFloat(e.target.value))}
@@ -434,7 +440,8 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <input
                     type="number"
                     inputMode="decimal"
-                    min="1"
+                    step="any"
+                    min="0"
                     placeholder="Rate"
                     value={wanniRate}
                     onChange={(e) => setWanniRate(e.target.value === '' ? '' : parseFloat(e.target.value))}
@@ -472,7 +479,8 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <input
                     type="number"
                     inputMode="decimal"
-                    min="1"
+                    step="any"
+                    min="0"
                     placeholder="Kg"
                     value={michWeight}
                     onChange={(e) => setMichWeight(e.target.value === '' ? '' : parseFloat(e.target.value))}
@@ -484,7 +492,8 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <input
                     type="number"
                     inputMode="decimal"
-                    min="1"
+                    step="any"
+                    min="0"
                     placeholder="Rate"
                     value={michRate}
                     onChange={(e) => setMichRate(e.target.value === '' ? '' : parseFloat(e.target.value))}
@@ -545,6 +554,7 @@ export const CustomReceiptModal: React.FC<CustomReceiptModalProps> = ({
                   <input
                     type="number"
                     inputMode="decimal"
+                    step="any"
                     min="0"
                     max={totalAmount}
                     value={cashPaidNow}

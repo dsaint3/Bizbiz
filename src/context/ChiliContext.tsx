@@ -18,6 +18,9 @@ import {
   MoneyTransfer,
   ProfitPayout,
   ManualMarketRateEntry,
+  LoanRecord,
+  LoanMovement,
+  DailyCashHistoryEntry,
 } from '../types';
 import {
   INITIAL_VARIETIES,
@@ -62,6 +65,12 @@ import {
 import {
   applyPurchaseEdit,
   applySaleEdit,
+  applyDeletePurchase,
+  applyDeleteSale,
+  applyUpdateShrinkageLog,
+  applyDeleteShrinkageLog,
+  applyRecordMultiShrinkage,
+  MultiShrinkageItemInput,
   PurchaseEditInput,
   SaleEditInput,
 } from '../utils/ledgerEdit';
@@ -70,19 +79,40 @@ import {
   calculateWorkingCapitalBreakdown,
   WorkingCapitalBreakdown,
   applyMoneyTransfer,
+  applyUpdateMoneyTransfer,
+  applyDeleteMoneyTransfer,
   applyCreatePayout,
   applyUpdatePayout,
   applyDeletePayout,
   applyCreateExpense,
   applyUpdateExpense,
   applyDeleteExpense,
+  applyUpdateCapitalDeposit,
+  applyDeleteCapitalDeposit,
   channelToLocation,
+  roundMoney,
 } from '../utils/treasuryMath';
+import {
+  applyCreateLoan,
+  applySendLoanToLocation,
+  applySettleLoan,
+  applyUpdateLoan,
+  applyDeleteLoan,
+  applyUpdateLoanMovement,
+  applyDeleteLoanMovement,
+} from '../utils/loansMath';
+import { computeDailyCashHistory } from '../utils/dailyCashHistory';
 import { normalizePriceItemIdentity } from '../utils/priceHistory';
 import {
   allocateBuyBillAcrossItems,
   computeBuyBillSummary,
 } from '../utils/transactionBill';
+
+function formatTime24(dateObj: Date = new Date()): string {
+  const hh = String(dateObj.getHours()).padStart(2, '0');
+  const mm = String(dateObj.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
 
 interface ChiliContextType {
   varieties: ChiliVariety[];
@@ -100,6 +130,9 @@ interface ChiliContextType {
   eodHistory: EodReconciliation[];
   buyerContacts: BuyerContact[];
   manualMarketRates: ManualMarketRateEntry[];
+  loans: LoanRecord[];
+  loanMovements: LoanMovement[];
+  dailyCashHistory: DailyCashHistoryEntry[];
   todayDate: string;
 
   // Derived metrics
@@ -181,6 +214,7 @@ interface ChiliContextType {
   };
 
   updateFarmerPurchase: (input: PurchaseEditInput) => { success: boolean; message: string };
+  deleteFarmerPurchase: (purchaseId: string) => { success: boolean; message: string };
 
   settleFarmerPayment: (
     purchaseId: string,
@@ -214,6 +248,7 @@ interface ChiliContextType {
   }) => { success: boolean; message: string; sale?: BuyerSale };
 
   updateBuyerSale: (input: SaleEditInput) => { success: boolean; message: string };
+  deleteBuyerSale: (saleId: string) => { success: boolean; message: string };
 
   saveManualDailyProfit: (entry: ManualDailyProfitEntry) => void;
   clearManualDailyProfit: (date: string) => void;
@@ -233,6 +268,11 @@ interface ChiliContextType {
     notes?: string
   ) => { success: boolean; message: string };
 
+  recordMultiShrinkage: (input: {
+    items: MultiShrinkageItemInput[];
+    date?: string;
+  }) => { success: boolean; message: string; logs?: ShrinkageLog[] };
+
   recordBatchSpoilage: (input: {
     varietyId: string;
     itemName: string;
@@ -241,6 +281,16 @@ interface ChiliContextType {
     batchRatePerKg: number;
     notes?: string;
   }) => { success: boolean; message: string };
+
+  updateShrinkageLog: (input: {
+    id: string;
+    date: string;
+    lostKg: number;
+    reason: ShrinkageLog['reason'];
+    notes?: string;
+  }) => { success: boolean; message: string };
+
+  deleteShrinkageLog: (logId: string) => { success: boolean; message: string };
 
   recordCashExpense: (
     category: string,
@@ -267,12 +317,34 @@ interface ChiliContextType {
     description: string
   ) => void;
 
+  updateCapitalDeposit: (input: {
+    id: string;
+    amount: number;
+    description?: string;
+    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET';
+    date: string;
+    category?: string;
+  }) => { success: boolean; message: string };
+
+  deleteCapitalDeposit: (txId: string) => { success: boolean; message: string };
+
   transferMoney: (
     fromLocation: MoneyLocation,
     toLocation: MoneyLocation,
     amount: number,
     description?: string
   ) => { success: boolean; message: string; transfer?: MoneyTransfer };
+
+  updateMoneyTransfer: (input: {
+    id: string;
+    fromLocation: MoneyLocation;
+    toLocation: MoneyLocation;
+    amount: number;
+    description?: string;
+    date: string;
+  }) => { success: boolean; message: string; transfer?: MoneyTransfer };
+
+  deleteMoneyTransfer: (idOrTxId: string) => { success: boolean; message: string };
 
   recordProfitPayout: (input: {
     location: MoneyLocation;
@@ -290,6 +362,49 @@ interface ChiliContextType {
   }) => { success: boolean; message: string; payout?: ProfitPayout };
 
   deleteProfitPayout: (payoutId: string) => { success: boolean; message: string };
+
+  createLoan: (input: {
+    lenderName: string;
+    totalAmount: number;
+    date?: string;
+    notes?: string;
+  }) => { success: boolean; message: string; loan?: LoanRecord };
+
+  sendLoanToLocation: (input: {
+    loanId: string;
+    location: MoneyLocation;
+    amount: number;
+    date?: string;
+    notes?: string;
+  }) => { success: boolean; message: string };
+
+  repayLoan: (input: {
+    loanId: string;
+    location: MoneyLocation;
+    amount: number;
+    date?: string;
+    notes?: string;
+  }) => { success: boolean; message: string };
+
+  updateLoan: (input: {
+    id: string;
+    lenderName: string;
+    totalAmount: number;
+    date: string;
+    notes?: string;
+  }) => { success: boolean; message: string };
+
+  deleteLoan: (loanId: string) => { success: boolean; message: string };
+
+  updateLoanMovement: (input: {
+    id: string;
+    location: MoneyLocation;
+    amount: number;
+    date: string;
+    notes?: string;
+  }) => { success: boolean; message: string };
+
+  deleteLoanMovement: (idOrTxId: string) => { success: boolean; message: string };
 
   saveEodReconciliation: (
     denominations: {
@@ -372,6 +487,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       eodHistory: [] as EodReconciliation[],
       buyerContacts: INITIAL_BUYER_CONTACTS,
       manualMarketRates: [] as ManualMarketRateEntry[],
+      loans: [] as LoanRecord[],
+      loanMovements: [] as LoanMovement[],
+      dailyCashHistory: [] as DailyCashHistoryEntry[],
     }),
     []
   );
@@ -439,6 +557,15 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [manualMarketRates, setManualMarketRates] = useState<ManualMarketRateEntry[]>(
     () => initialSeedOrEmpty.manualMarketRates ?? []
   );
+  const [loans, setLoans] = useState<LoanRecord[]>(
+    () => initialSeedOrEmpty.loans ?? []
+  );
+  const [loanMovements, setLoanMovements] = useState<LoanMovement[]>(
+    () => initialSeedOrEmpty.loanMovements ?? []
+  );
+  const [storedDailyCashHistory, setStoredDailyCashHistory] = useState<DailyCashHistoryEntry[]>(
+    () => initialSeedOrEmpty.dailyCashHistory ?? []
+  );
 
   // Guard flags: never overwrite IndexedDB until initial IDB hydration finishes,
   // never overwrite live user mutations during async hydration, and never re-write while wiped.
@@ -483,6 +610,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setEodHistory(snapshot.eodHistory);
         setBuyerContacts(snapshot.buyerContacts);
         setManualMarketRates(snapshot.manualMarketRates ?? []);
+        setLoans(snapshot.loans ?? []);
+        setLoanMovements(snapshot.loanMovements ?? []);
+        setStoredDailyCashHistory(snapshot.dailyCashHistory ?? []);
         writeSnapshotToLocalStorage(snapshot);
       }
 
@@ -494,6 +624,30 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cancelled = true;
     };
   }, [initialLocalSnap]);
+
+  const dailyCashHistory = useMemo<DailyCashHistoryEntry[]>(() => {
+    return computeDailyCashHistory({
+      todayDate,
+      drawerCash,
+      bankBalance,
+      walletBalance,
+      cashTransactions,
+      moneyTransfers,
+      loanMovements,
+      eodHistory,
+      existingHistory: storedDailyCashHistory,
+    });
+  }, [
+    todayDate,
+    drawerCash,
+    bankBalance,
+    walletBalance,
+    cashTransactions,
+    moneyTransfers,
+    loanMovements,
+    eodHistory,
+    storedDailyCashHistory,
+  ]);
 
   // Automatically persist every stock batch, sale, purchase, cash & ledger update to BOTH localStorage and IndexedDB
   useEffect(() => {
@@ -517,6 +671,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       eodHistory,
       buyerContacts,
       manualMarketRates,
+      loans,
+      loanMovements,
+      dailyCashHistory,
     };
 
     writeSnapshotToLocalStorage(snapshot);
@@ -538,11 +695,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     eodHistory,
     buyerContacts,
     manualMarketRates,
+    loans,
+    loanMovements,
+    dailyCashHistory,
   ]);
 
   // Derived Calculations
   const totalLiquidCash = useMemo(() => {
-    return drawerCash + bankBalance + walletBalance;
+    return roundMoney(drawerCash + bankBalance + walletBalance);
   }, [drawerCash, bankBalance, walletBalance]);
 
   const retainedProfitSummary = useMemo(() => {
@@ -897,10 +1057,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     notes?: string;
   }) => {
     const trimmedCustom = data.customItemName?.trim();
-    const resolvedFarmerName = data.farmerName.trim() || (trimmedCustom ? 'Market Supplier' : '');
-    if (!resolvedFarmerName) {
-      return { success: false, message: 'Farmer or supplier name is required' };
-    }
+    const resolvedFarmerName = data.farmerName.trim() || 'Market Supplier';
 
     let variety = trimmedCustom
       ? varieties.find((v) => v.name.trim().toLowerCase() === trimmedCustom.toLowerCase())
@@ -932,8 +1089,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { success: false, message: 'Price per kg must be 0 or greater' };
     }
 
-    const totalGross = Math.round(netWeightKg * data.ratePerKg);
-    const netTotalPayable = Math.max(0, totalGross - data.unloadingLaborFee - data.weighScaleFee);
+    const totalGross = roundMoney(netWeightKg * data.ratePerKg);
+    const cleanLabor = Math.max(0, roundMoney(data.unloadingLaborFee || 0));
+    const cleanScale = Math.max(0, roundMoney(data.weighScaleFee || 0));
+    const netTotalPayable = Math.max(0, roundMoney(totalGross - cleanLabor - cleanScale));
 
     const paymentType = data.paymentType || 'FULL_CASH';
     const paymentMode = data.paymentModeForCash || 'CASH';
@@ -977,13 +1136,19 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const paymentStatus = unpaidPayable === 0 ? 'PAID' : actualCashPaid > 0 ? 'PARTIAL' : 'PAY_LATER';
     const nowDateObj = new Date();
+    const baseTs = nowDateObj.getTime();
+    const nowIso = nowDateObj.toISOString();
+    const timeLabel = formatTime24(nowDateObj);
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
     const newPurchase: FarmerPurchase = {
-      id: `pur-${Date.now()}`,
+      id: `pur-${baseTs}`,
       invoiceNo: `FP-${nowDateObj.getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
       date: currentDay,
+      time: timeLabel,
+      createdAt: nowIso,
+      timestamp: baseTs,
       farmerName: resolvedFarmerName,
       phone: data.phone.trim(),
       village: data.village.trim(),
@@ -1007,11 +1172,13 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     // Create new StockLot at the exact purchase price for lot-level profit tracking
     const newLot: StockLot = {
-      id: `lot-${Date.now()}`,
+      id: `lot-${baseTs}`,
       purchaseId: newPurchase.id,
       invoiceNo: newPurchase.invoiceNo,
       date: currentDay,
-      time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+      time: timeLabel,
+      createdAt: nowIso,
+      timestamp: baseTs,
       farmerName: resolvedFarmerName,
       varietyId: variety.id,
       varietyName: variety.name,
@@ -1047,9 +1214,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const sacksText = cleanBagsCount > 0 ? `${cleanBagsCount} sacks / ` : '';
       // Record Cash Transaction
       const newTx: CashTransaction = {
-        id: `tx-${Date.now()}`,
+        id: `tx-${baseTs}`,
         date: currentDay,
-        time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        time: timeLabel,
+        createdAt: nowIso,
+        timestamp: baseTs,
         type: 'FARMER_PAYOUT',
         category: 'Farmer Cash Purchase',
         amount: actualCashPaid,
@@ -1139,17 +1308,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
     }
 
-    const hasChilli = resolvedItems.some(
-      (r) =>
-        r.variety.id === 'var-wanni' ||
-        r.variety.id === 'var-mich' ||
-        r.variety.name.toLowerCase() === 'wanni' ||
-        r.variety.name.toLowerCase() === 'mich'
-    );
-    const resolvedFarmerName = data.farmerName.trim() || (hasChilli ? '' : 'Market Supplier');
-    if (!resolvedFarmerName) {
-      return { success: false, message: 'Farmer name is required' };
-    }
+    const resolvedFarmerName = data.farmerName.trim() || 'Market Supplier';
 
     const paymentType = data.paymentType || 'FULL_CASH';
     const paymentMode = data.paymentModeForCash || 'CASH';
@@ -1197,9 +1356,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
-    const baseTs = Date.now();
+    const baseTs = nowDateObj.getTime();
+    const nowIso = nowDateObj.toISOString();
     const billCode = `FP-${nowDateObj.getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
-    const timeLabel = nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const timeLabel = formatTime24(nowDateObj);
 
     const newPurchases: FarmerPurchase[] = [];
     const newLots: StockLot[] = [];
@@ -1216,10 +1376,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           : 'PAY_LATER';
 
       const purchaseId = `pur-${baseTs}-${idx}`;
+      const itemTs = baseTs + idx;
       const newPurchase: FarmerPurchase = {
         id: purchaseId,
         invoiceNo,
         date: currentDay,
+        time: timeLabel,
+        createdAt: nowIso,
+        timestamp: itemTs,
         farmerName: resolvedFarmerName,
         phone: data.phone.trim(),
         village: data.village.trim(),
@@ -1249,6 +1413,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         invoiceNo,
         date: currentDay,
         time: timeLabel,
+        createdAt: nowIso,
+        timestamp: itemTs,
         farmerName: resolvedFarmerName,
         varietyId: matched.variety.id,
         varietyName: matched.variety.name,
@@ -1265,6 +1431,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           id: `tx-${baseTs}-${idx}`,
           date: currentDay,
           time: timeLabel,
+          createdAt: nowIso,
+          timestamp: itemTs,
           type: 'FARMER_PAYOUT',
           category: 'Farmer Cash Purchase',
           amount: line.netCashPaidToFarmer,
@@ -1345,6 +1513,36 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { success: true, message: res.message };
   };
 
+  // Action: Delete existing Farmer Purchase
+  const deleteFarmerPurchase = (purchaseId: string) => {
+    const res = applyDeletePurchase(
+      {
+        varieties,
+        stockLots,
+        farmerPurchases,
+        buyerSales,
+        cashTransactions,
+        drawerCash,
+        bankBalance,
+        walletBalance,
+      },
+      purchaseId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setVarieties(res.nextState.varieties);
+    setStockLots(res.nextState.stockLots);
+    setFarmerPurchases(res.nextState.farmerPurchases);
+    setBuyerSales(res.nextState.buyerSales);
+    setCashTransactions(res.nextState.cashTransactions);
+    setDrawerCash(res.nextState.drawerCash);
+    setBankBalance(res.nextState.bankBalance);
+    setWalletBalance(res.nextState.walletBalance);
+    return { success: true, message: res.message };
+  };
+
   // Action: Edit existing Buyer Sale and recalculate stock, credits, cash & profits
   const updateBuyerSale = (input: SaleEditInput) => {
     const res = applySaleEdit(
@@ -1359,6 +1557,36 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         walletBalance,
       },
       input
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setVarieties(res.nextState.varieties);
+    setStockLots(res.nextState.stockLots);
+    setFarmerPurchases(res.nextState.farmerPurchases);
+    setBuyerSales(res.nextState.buyerSales);
+    setCashTransactions(res.nextState.cashTransactions);
+    setDrawerCash(res.nextState.drawerCash);
+    setBankBalance(res.nextState.bankBalance);
+    setWalletBalance(res.nextState.walletBalance);
+    return { success: true, message: res.message };
+  };
+
+  // Action: Delete existing Buyer Sale
+  const deleteBuyerSale = (saleId: string) => {
+    const res = applyDeleteSale(
+      {
+        varieties,
+        stockLots,
+        farmerPurchases,
+        buyerSales,
+        cashTransactions,
+        drawerCash,
+        bankBalance,
+        walletBalance,
+      },
+      saleId
     );
     if (!res.success || !res.nextState) {
       return { success: false, message: res.message };
@@ -1433,10 +1661,13 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     // Record Cash Transaction
+    const baseTs = nowDateObj.getTime();
     const newTx: CashTransaction = {
-      id: `tx-${Date.now()}`,
+      id: `tx-${baseTs}`,
       date: currentDay,
-      time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+      time: formatTime24(nowDateObj),
+      createdAt: nowDateObj.toISOString(),
+      timestamp: baseTs,
       type: 'FARMER_PAYOUT',
       category: 'Farmer Pay-Later Settlement',
       amount: amount,
@@ -1595,9 +1826,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       // Fallback if no lots exist
       const costBasis = v.avgCostPerKg;
-      const lineTotal = Math.round(item.netWeightKg * item.ratePerKg);
-      const lineCost = Math.round(item.netWeightKg * costBasis);
-      const lineGrossProfit = lineTotal - lineCost;
+      const lineTotal = roundMoney(item.netWeightKg * item.ratePerKg);
+      const lineCost = roundMoney(item.netWeightKg * costBasis);
+      const lineGrossProfit = roundMoney(lineTotal - lineCost);
       return {
         varietyId: v.id,
         varietyName: v.name,
@@ -1610,10 +1841,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
     });
 
-    const totalAmount = computedItems.reduce((acc, it) => acc + it.lineTotal, 0);
-    const grossProfit = computedItems.reduce((acc, it) => acc + it.lineGrossProfit, 0);
+    const totalAmount = roundMoney(computedItems.reduce((acc, it) => acc + it.lineTotal, 0));
+    const grossProfit = roundMoney(computedItems.reduce((acc, it) => acc + it.lineGrossProfit, 0));
     const totalBags = computedItems.reduce((acc, it) => acc + it.bagsCount, 0);
-    const totalNetKg = computedItems.reduce((acc, it) => acc + it.netWeightKg, 0);
+    const totalNetKg = Math.round(computedItems.reduce((acc, it) => acc + it.netWeightKg, 0) * 1000) / 1000;
 
     const uniqueVarietyNames = Array.from(new Set(computedItems.map((it) => it.varietyName)));
     const uniqueVarietyIds = Array.from(new Set(computedItems.map((it) => it.varietyId)));
@@ -1622,20 +1853,23 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ? uniqueVarietyNames[0]
         : uniqueVarietyNames.join(' & ') + ' (Both)';
     const varietyId = uniqueVarietyIds.length === 1 ? uniqueVarietyIds[0] : 'var-multi';
-    const effectiveRate = totalNetKg > 0 ? Math.round(totalAmount / totalNetKg) : 0;
+    const effectiveRate = totalNetKg > 0 ? roundMoney(totalAmount / totalNetKg) : 0;
     const effectiveCostBasis =
-      totalNetKg > 0 ? Math.round(((totalAmount - grossProfit) / totalNetKg) * 100) / 100 : 0;
+      totalNetKg > 0 ? roundMoney((totalAmount - grossProfit) / totalNetKg) : 0;
 
-    const cashNow = Math.min(totalAmount, Math.max(0, data.cashReceivedNow));
-    const creditAmount = totalAmount - cashNow;
+    const cashNow = Math.min(totalAmount, Math.max(0, roundMoney(data.cashReceivedNow)));
+    const creditAmount = roundMoney(totalAmount - cashNow);
     const nowDateObj = new Date();
+    const baseTs = nowDateObj.getTime();
+    const nowIso = nowDateObj.toISOString();
+    const timeLabel = formatTime24(nowDateObj);
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
     const initialPayments: CreditPaymentRecord[] = [];
     if (cashNow > 0) {
       initialPayments.push({
-        id: `cp-${Date.now()}`,
+        id: `cp-${baseTs}`,
         date: currentDay,
         amount: cashNow,
         paymentMode: data.paymentModeForCash,
@@ -1651,9 +1885,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const newSale: BuyerSale = {
-      id: `sale-${Date.now()}`,
+      id: `sale-${baseTs}`,
       invoiceNo: `INV-${nowDateObj.getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
       date: currentDay,
+      time: timeLabel,
+      createdAt: nowIso,
+      timestamp: baseTs,
       buyerName: data.buyerName.trim(),
       buyerPhone: data.buyerPhone.trim(),
       items: computedItems,
@@ -1691,9 +1928,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       setCashTransactions((prev) => [
         {
-          id: `tx-${Date.now()}`,
+          id: `tx-${baseTs}`,
           date: currentDay,
-          time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+          time: timeLabel,
+          createdAt: nowIso,
+          timestamp: baseTs,
           type: 'BUYER_CASH_SALE',
           category: 'Sale Cash Receipt',
           amount: cashNow,
@@ -1778,11 +2017,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     // Add Cash Transaction Log
+    const baseTs = nowDateObj.getTime();
     setCashTransactions((prev) => [
       {
-        id: `tx-${Date.now()}`,
+        id: `tx-${baseTs}`,
         date: currentDay,
-        time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        time: formatTime24(nowDateObj),
+        createdAt: nowDateObj.toISOString(),
+        timestamp: baseTs,
         type: 'CREDIT_COLLECTION',
         category: 'Buyer Credit Collection',
         amount,
@@ -1819,20 +2061,25 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const clampedLostKg = Math.min(cleanLostKg, variety.netKgInStock);
-    const currentDay = getLocalDateString();
+    const nowDateObj = new Date();
+    const baseTs = nowDateObj.getTime();
+    const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
     const shrinkageAllocs = allocateFifoFromStockLots(stockLots, variety.id, clampedLostKg, 0);
     const estimatedCostLoss =
       shrinkageAllocs.length > 0
-        ? Math.round(
+        ? roundMoney(
             shrinkageAllocs.reduce((sum, a) => sum + a.weightKg * a.purchaseRatePerKg, 0)
           )
-        : Math.round(clampedLostKg * variety.avgCostPerKg);
+        : roundMoney(clampedLostKg * variety.avgCostPerKg);
 
     const newLog: ShrinkageLog = {
-      id: `sh-${Date.now()}`,
+      id: `sh-${baseTs}`,
       date: currentDay,
+      time: formatTime24(nowDateObj),
+      createdAt: nowDateObj.toISOString(),
+      timestamp: baseTs,
       varietyId: variety.id,
       varietyName: variety.name,
       lostKg: clampedLostKg,
@@ -1875,6 +2122,30 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   };
 
+  // Action: Atomic Multi-Crop Moisture / Drying Shrinkage Loss
+  const recordMultiShrinkage: ChiliContextType['recordMultiShrinkage'] = (input) => {
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const res = applyRecordMultiShrinkage(
+      { varieties, stockLots, shrinkageLogs },
+      {
+        items: input.items,
+        date: input.date?.trim() || currentDay,
+        time: formatTime24(nowDateObj),
+        idSeed: nowDateObj.getTime(),
+      }
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setVarieties(res.nextState.varieties);
+    setStockLots(res.nextState.stockLots);
+    setShrinkageLogs(res.nextState.shrinkageLogs);
+    return { success: true, message: res.message, logs: res.logs };
+  };
+
   // Action: Record Batch Spoilage Loss (deducts from specific batch, reduces Working Capital & Net Profit, no sale)
   const recordBatchSpoilage = (input: {
     varietyId: string;
@@ -1889,7 +2160,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { success: false, message: 'Spoiled weight must be greater than zero' };
     }
 
-    const currentDay = getLocalDateString();
+    const nowDateObj = new Date();
+    const baseTs = nowDateObj.getTime();
+    const nowIso = nowDateObj.toISOString();
+    const timeLabel = formatTime24(nowDateObj);
+    const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
     const matchingBatchLots = stockLots.filter(
@@ -1920,7 +2195,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return { success: false, message: 'Selected stock batch is already empty.' };
       }
 
-      const estimatedCostLoss = Math.round(
+      const estimatedCostLoss = roundMoney(
         allocs.reduce((sum, a) => sum + a.weightKg * a.purchaseRatePerKg, 0)
       );
 
@@ -1939,8 +2214,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
 
       const newLog: ShrinkageLog = {
-        id: `sp-${Date.now()}`,
+        id: `sp-${baseTs}`,
         date: currentDay,
+        time: timeLabel,
+        createdAt: nowIso,
+        timestamp: baseTs,
         varietyId: input.varietyId,
         varietyName: input.itemName,
         lostKg: clampedWeightKg,
@@ -1972,7 +2250,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const clampedWeightKg = Math.min(cleanWeightKg, variety.netKgInStock);
     const rate = input.batchRatePerKg > 0 ? input.batchRatePerKg : variety.avgCostPerKg;
-    const estimatedCostLoss = Math.round(clampedWeightKg * rate);
+    const estimatedCostLoss = roundMoney(clampedWeightKg * rate);
     const nextKg = Math.max(
       0,
       Math.round((variety.netKgInStock - clampedWeightKg) * 1000) / 1000
@@ -1992,8 +2270,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     const newLog: ShrinkageLog = {
-      id: `sp-${Date.now()}`,
+      id: `sp-${baseTs}`,
       date: currentDay,
+      time: timeLabel,
+      createdAt: nowIso,
+      timestamp: baseTs,
       varietyId: variety.id,
       varietyName: input.itemName || variety.name,
       lostKg: clampedWeightKg,
@@ -2010,6 +2291,38 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   };
 
+  // Action: Edit existing Moisture Loss / Shrinkage / Spoilage log
+  const updateShrinkageLog: ChiliContextType['updateShrinkageLog'] = (input) => {
+    const res = applyUpdateShrinkageLog(
+      { varieties, stockLots, shrinkageLogs },
+      input
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setVarieties(res.nextState.varieties);
+    setStockLots(res.nextState.stockLots);
+    setShrinkageLogs(res.nextState.shrinkageLogs);
+    return { success: true, message: res.message };
+  };
+
+  // Action: Delete Moisture Loss / Shrinkage / Spoilage log
+  const deleteShrinkageLog: ChiliContextType['deleteShrinkageLog'] = (logId) => {
+    const res = applyDeleteShrinkageLog(
+      { varieties, stockLots, shrinkageLogs },
+      logId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setVarieties(res.nextState.varieties);
+    setStockLots(res.nextState.stockLots);
+    setShrinkageLogs(res.nextState.shrinkageLogs);
+    return { success: true, message: res.message };
+  };
+
   // Action: Record Daily Expense (Food, Transport, Labor, Weighing, Packaging, etc.)
   const recordCashExpense = (
     category: string,
@@ -2021,7 +2334,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
-    const timeNow = nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const timeNow = formatTime24(nowDateObj);
     const res = applyCreateExpense(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -2034,6 +2347,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         location: channelToLocation(mode),
         date: date?.trim() || currentDay,
         time: timeNow,
+        idSeed: nowDateObj.getTime(),
       }
     );
 
@@ -2114,6 +2428,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (amount <= 0) return;
     markActiveLedger();
     const nowDateObj = new Date();
+    const baseTs = nowDateObj.getTime();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
@@ -2127,9 +2442,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     setCashTransactions((prev) => [
       {
-        id: `tx-${Date.now()}`,
+        id: `tx-${baseTs}`,
         date: currentDay,
-        time: nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        time: formatTime24(nowDateObj),
+        createdAt: nowDateObj.toISOString(),
+        timestamp: baseTs,
         type: 'CAPITAL_IN',
         category: 'Capital Addition',
         amount,
@@ -2138,6 +2455,51 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
       ...prev,
     ]);
+  };
+
+  const updateCapitalDeposit: ChiliContextType['updateCapitalDeposit'] = (input) => {
+    const res = applyUpdateCapitalDeposit(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        cashTransactions,
+      },
+      {
+        id: input.id,
+        amount: input.amount,
+        description: input.description,
+        location: channelToLocation(input.mode),
+        date: input.date,
+        category: input.category,
+      }
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  const deleteCapitalDeposit: ChiliContextType['deleteCapitalDeposit'] = (txId) => {
+    const res = applyDeleteCapitalDeposit(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        cashTransactions,
+      },
+      txId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
   };
 
   // Action: Internal Send / Fill transfer between Drawer, Bank Account, and Wallet
@@ -2150,7 +2512,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
-    const timeNow = nowDateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const timeNow = formatTime24(nowDateObj);
     const res = applyMoneyTransfer(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -2164,6 +2526,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         description,
         date: currentDay,
         time: timeNow,
+        idSeed: nowDateObj.getTime(),
       }
     );
 
@@ -2180,6 +2543,48 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { success: true, message: res.message, transfer: res.transfer };
   };
 
+  const updateMoneyTransfer: ChiliContextType['updateMoneyTransfer'] = (input) => {
+    const res = applyUpdateMoneyTransfer(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        moneyTransfers,
+        cashTransactions,
+      },
+      input
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setMoneyTransfers(res.nextState.moneyTransfers);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message, transfer: res.transfer };
+  };
+
+  const deleteMoneyTransfer: ChiliContextType['deleteMoneyTransfer'] = (idOrTxId) => {
+    const res = applyDeleteMoneyTransfer(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        moneyTransfers,
+        cashTransactions,
+      },
+      idOrTxId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setMoneyTransfers(res.nextState.moneyTransfers);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
   // Action: Record Owner Profit Payout
   const recordProfitPayout = (input: {
     location: MoneyLocation;
@@ -2187,7 +2592,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     date: string;
     description?: string;
   }) => {
-    const timeNow = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const nowDateObj = new Date();
+    const timeNow = formatTime24(nowDateObj);
     const res = applyCreatePayout(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -2199,6 +2605,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       {
         ...input,
         time: timeNow,
+        idSeed: nowDateObj.getTime(),
       }
     );
 
@@ -2267,6 +2674,192 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
     setProfitPayouts(res.nextState.profitPayouts);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  // Actions: Standalone Business Loans (isolated from Base Capital & Profit)
+  const createLoan: ChiliContextType['createLoan'] = (input) => {
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const res = applyCreateLoan(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loans,
+        loanMovements,
+        cashTransactions,
+      },
+      {
+        lenderName: input.lenderName,
+        totalAmount: input.totalAmount,
+        date: input.date?.trim() || currentDay,
+        time: formatTime24(nowDateObj),
+        notes: input.notes,
+        idSeed: nowDateObj.getTime(),
+      }
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setLoans(res.nextState.loans);
+    return { success: true, message: res.message, loan: res.loan };
+  };
+
+  const sendLoanToLocation: ChiliContextType['sendLoanToLocation'] = (input) => {
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const res = applySendLoanToLocation(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loans,
+        loanMovements,
+        cashTransactions,
+      },
+      {
+        loanId: input.loanId,
+        location: input.location,
+        amount: input.amount,
+        date: input.date?.trim() || currentDay,
+        time: formatTime24(nowDateObj),
+        notes: input.notes,
+        idSeed: nowDateObj.getTime(),
+      }
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setLoans(res.nextState.loans);
+    setLoanMovements(res.nextState.loanMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  const repayLoan: ChiliContextType['repayLoan'] = (input) => {
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const res = applySettleLoan(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loans,
+        loanMovements,
+        cashTransactions,
+      },
+      {
+        loanId: input.loanId,
+        location: input.location,
+        amount: input.amount,
+        date: input.date?.trim() || currentDay,
+        time: formatTime24(nowDateObj),
+        notes: input.notes,
+        idSeed: nowDateObj.getTime(),
+      }
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setLoans(res.nextState.loans);
+    setLoanMovements(res.nextState.loanMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  const updateLoan: ChiliContextType['updateLoan'] = (input) => {
+    const res = applyUpdateLoan(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loans,
+        loanMovements,
+        cashTransactions,
+      },
+      input
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setLoans(res.nextState.loans);
+    setLoanMovements(res.nextState.loanMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  const deleteLoan: ChiliContextType['deleteLoan'] = (loanId) => {
+    const res = applyDeleteLoan(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loans,
+        loanMovements,
+        cashTransactions,
+      },
+      loanId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setLoans(res.nextState.loans);
+    setLoanMovements(res.nextState.loanMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  const updateLoanMovement: ChiliContextType['updateLoanMovement'] = (input) => {
+    const res = applyUpdateLoanMovement(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loans,
+        loanMovements,
+        cashTransactions,
+      },
+      input
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setLoans(res.nextState.loans);
+    setLoanMovements(res.nextState.loanMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  const deleteLoanMovement: ChiliContextType['deleteLoanMovement'] = (idOrTxId) => {
+    const res = applyDeleteLoanMovement(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loans,
+        loanMovements,
+        cashTransactions,
+      },
+      idOrTxId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setLoans(res.nextState.loans);
+    setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message };
   };
@@ -2483,6 +3076,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setEodHistory([]);
     setBuyerContacts(INITIAL_BUYER_CONTACTS);
     setManualMarketRates([]);
+    setLoans([]);
+    setLoanMovements([]);
+    setStoredDailyCashHistory([]);
   };
 
   const wipeAllLedgerData = async () => {
@@ -2508,6 +3104,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setEodHistory(empty.eodHistory);
     setBuyerContacts(empty.buyerContacts);
     setManualMarketRates(empty.manualMarketRates ?? []);
+    setLoans(empty.loans ?? []);
+    setLoanMovements(empty.loanMovements ?? []);
+    setStoredDailyCashHistory(empty.dailyCashHistory ?? []);
   };
 
   const exportDataJson = (overrides?: { eodHistory?: EodReconciliation[] }) => {
@@ -2538,6 +3137,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       eodHistory: overrides?.eodHistory ?? eodHistory,
       buyerContacts,
       manualMarketRates,
+      loans,
+      loanMovements,
+      dailyCashHistory,
     };
     return JSON.stringify(dump, null, 2);
   };
@@ -2582,6 +3184,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else {
       setManualMarketRates([]);
     }
+    setLoans(Array.isArray(data.loans) ? data.loans : []);
+    setLoanMovements(Array.isArray(data.loanMovements) ? data.loanMovements : []);
+    setStoredDailyCashHistory(Array.isArray(data.dailyCashHistory) ? data.dailyCashHistory : []);
     return { success: true, message: parsed.message };
   };
 
@@ -2603,6 +3208,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         eodHistory,
         buyerContacts,
         manualMarketRates,
+        loans,
+        loanMovements,
+        dailyCashHistory,
         todayDate,
         totalLiquidCash,
         totalEarnedNetProfit: retainedProfitSummary.totalEarnedNetProfit,
@@ -2626,22 +3234,38 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addFarmerPurchase,
         addFarmerPurchaseBill,
         updateFarmerPurchase,
+        deleteFarmerPurchase,
         settleFarmerPayment,
         addBuyerSale,
         updateBuyerSale,
+        deleteBuyerSale,
         saveManualDailyProfit,
         clearManualDailyProfit,
         recordCreditPayment,
         recordShrinkage,
+        recordMultiShrinkage,
         recordBatchSpoilage,
+        updateShrinkageLog,
+        deleteShrinkageLog,
         recordCashExpense,
         updateCashExpense,
         deleteCashExpense,
         recordCapitalInjection,
+        updateCapitalDeposit,
+        deleteCapitalDeposit,
         transferMoney,
+        updateMoneyTransfer,
+        deleteMoneyTransfer,
         recordProfitPayout,
         updateProfitPayout,
         deleteProfitPayout,
+        createLoan,
+        sendLoanToLocation,
+        repayLoan,
+        updateLoan,
+        deleteLoan,
+        updateLoanMovement,
+        deleteLoanMovement,
         saveEodReconciliation,
         saveManualMarketRate,
         setDailyBuyingRate,

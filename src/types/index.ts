@@ -18,6 +18,9 @@ export interface FarmerPurchase {
   id: string;
   invoiceNo: string;
   date: string; // ISO date 'YYYY-MM-DD'
+  time?: string;
+  createdAt?: string;
+  timestamp?: number;
   farmerName: string;
   phone: string;
   village: string;
@@ -56,6 +59,8 @@ export interface StockLot {
   invoiceNo: string;
   date: string;
   time?: string;
+  createdAt?: string;
+  timestamp?: number;
   farmerName: string;
   varietyId: string;
   varietyName: string;
@@ -90,6 +95,9 @@ export interface BuyerSale {
   id: string;
   invoiceNo: string;
   date: string;
+  time?: string;
+  createdAt?: string;
+  timestamp?: number;
   buyerName: string;
   buyerPhone: string;
   items: SaleItem[];
@@ -144,12 +152,16 @@ export type CashTxType =
   | 'CAPITAL_IN'
   | 'CAPITAL_OUT'
   | 'TRANSFER'
-  | 'PROFIT_PAYOUT';
+  | 'PROFIT_PAYOUT'
+  | 'LOAN_ALLOCATION'
+  | 'LOAN_REPAYMENT';
 
 export interface CashTransaction {
   id: string;
   date: string;
   time: string;
+  createdAt?: string;
+  timestamp?: number;
   type: CashTxType;
   category: string;
   amount: number;
@@ -158,22 +170,86 @@ export interface CashTransaction {
   relatedEntityId?: string;
   fromLocation?: MoneyLocation;
   toLocation?: MoneyLocation;
+  fromBefore?: number;
+  fromAfter?: number;
+  toBefore?: number;
+  toAfter?: number;
 }
 
 export interface MoneyTransfer {
   id: string;
   date: string;
   time: string;
+  createdAt?: string;
+  timestamp?: number;
   fromLocation: MoneyLocation;
   toLocation: MoneyLocation;
   amount: number;
+  fromBefore?: number;
+  fromAfter?: number;
+  toBefore?: number;
+  toAfter?: number;
   description?: string;
+}
+
+export type LoanStatus = 'ACTIVE' | 'SETTLED';
+
+export interface LoanRecord {
+  id: string;
+  date: string;
+  time?: string;
+  createdAt?: string;
+  timestamp?: number;
+  lenderName: string;
+  totalAmount: number;
+  unallocatedBalance: number;
+  allocatedAmount: number;
+  repaidAmount: number;
+  remainingBalance: number;
+  status: LoanStatus;
+  notes?: string;
+  updatedAt?: string;
+}
+
+export type LoanMovementKind = 'ALLOCATE_TO_LOCATION' | 'REPAY_FROM_LOCATION';
+
+export interface LoanMovement {
+  id: string;
+  loanId: string;
+  lenderName: string;
+  kind: LoanMovementKind;
+  date: string;
+  time: string;
+  createdAt?: string;
+  timestamp?: number;
+  location: MoneyLocation;
+  amount: number;
+  locationBefore?: number;
+  locationAfter?: number;
+  notes?: string;
+}
+
+export interface DailyCashLocationSnapshot {
+  DRAWER: number;
+  WALLET: number;
+  BANK: number;
+  total: number;
+}
+
+export interface DailyCashHistoryEntry {
+  date: string;
+  opening: DailyCashLocationSnapshot;
+  netChange: DailyCashLocationSnapshot;
+  closing: DailyCashLocationSnapshot;
+  isToday?: boolean;
 }
 
 export interface ProfitPayout {
   id: string;
   date: string;
   time: string;
+  createdAt?: string;
+  timestamp?: number;
   location: MoneyLocation;
   amount: number;
   description?: string;
@@ -183,6 +259,9 @@ export interface ProfitPayout {
 export interface ShrinkageLog {
   id: string;
   date: string;
+  time?: string;
+  createdAt?: string;
+  timestamp?: number;
   varietyId: string;
   varietyName: string;
   lostKg: number;

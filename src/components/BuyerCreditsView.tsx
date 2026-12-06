@@ -2,6 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { BuyerSale } from '../types';
 import { formatCurrency, formatWeight } from '../utils/tradingMath';
+import { roundMoney } from '../utils/treasuryMath';
+import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import { WhatsAppReminderModal } from './WhatsAppReminderModal';
 import { exportBuyerCreditsCSV } from '../utils/exportData';
 import {
@@ -37,7 +39,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
   const [selectedSaleForReminder, setSelectedSaleForReminder] = useState<BuyerSale | null>(null);
 
   // Payment modal state
-  const [paymentAmount, setPaymentAmount] = useState<number | ''>('');
+  const [paymentAmount, setPaymentAmount] = useState<string>('');
   const [paymentMode, setPaymentMode] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
   const [referenceNo, setReferenceNo] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
@@ -83,9 +85,9 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
 
   const handleOpenPayment = (sale: BuyerSale) => {
     const totalPaid = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
-    const remaining = sale.creditAmount - totalPaid;
+    const remaining = roundMoney(sale.creditAmount - totalPaid);
     setSelectedSaleForPayment(sale);
-    setPaymentAmount(remaining);
+    setPaymentAmount(remaining > 0 ? String(remaining) : '');
     setPaymentMode('CASH');
     setReferenceNo('');
     setPaymentNotes('');
@@ -96,7 +98,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
     e.preventDefault();
     if (!selectedSaleForPayment) return;
 
-    const amt = typeof paymentAmount === 'number' ? paymentAmount : 0;
+    const amt = roundMoney(parseFloat(paymentAmount) || 0);
     if (amt <= 0) {
       setPaymentError('Please enter a valid amount');
       return;
@@ -390,7 +392,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
               </button>
             </div>
 
-            <form onSubmit={handleRecordPaymentSubmit} className="mt-3 space-y-3">
+            <form onSubmit={handleRecordPaymentSubmit} onFocusCapture={handleFocusCenterScroll} className="mt-3 space-y-3">
               {paymentError && (
                 <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded text-rose-300 text-xs">
                   {paymentError}
@@ -404,10 +406,11 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                 <input
                   type="number"
                   inputMode="decimal"
-                  min="1"
+                  min="0"
+                  step="any"
                   required
                   value={paymentAmount}
-                  onChange={(e) => setPaymentAmount(e.target.value === '' ? '' : parseFloat(e.target.value) || 0)}
+                  onChange={(e) => setPaymentAmount(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
                 />
               </div>

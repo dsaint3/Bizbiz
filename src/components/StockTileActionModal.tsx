@@ -10,6 +10,7 @@ import {
   formatWeight,
   shiftLocalDateString,
 } from '../utils/tradingMath';
+import { roundMoney } from '../utils/treasuryMath';
 import {
   X,
   ShoppingBag,
@@ -150,9 +151,9 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
   const sellPricePerKg = parseFloat(sellPriceInput);
   const validSellPrice = Number.isFinite(sellPricePerKg) && sellPricePerKg > 0 ? sellPricePerKg : 0;
 
-  const totalToCollect = Math.round(sellWeightKg * validSellPrice);
-  const estimatedBatchCost = Math.round(sellWeightKg * tile.ratePerKg);
-  const estimatedNetProfit = totalToCollect - estimatedBatchCost;
+  const totalToCollect = roundMoney(sellWeightKg * validSellPrice);
+  const estimatedBatchCost = roundMoney(sellWeightKg * tile.ratePerKg);
+  const estimatedNetProfit = roundMoney(totalToCollect - estimatedBatchCost);
   const sellLastPriceHint = formatLastPriceHint(
     getLatestItemPriceHint(
       { varietyId: tile.varietyId, itemName: tile.itemName },
@@ -163,7 +164,7 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
   );
 
   const spoiledWeightKg = parseWeightToKg(spoiledInput, spoiledUnit);
-  const estimatedSpoilageLoss = Math.round(spoiledWeightKg * tile.ratePerKg);
+  const estimatedSpoilageLoss = roundMoney(spoiledWeightKg * tile.ratePerKg);
 
   const selectedSavedBuyer =
     customerMode === 'SAVED_OR_CREDIT' && selectedBuyerName !== '__CUSTOM__'
@@ -191,7 +192,7 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
       ? totalToCollect
       : creditPaymentType === 'FULL_CREDIT'
       ? 0
-      : Math.min(totalToCollect, Math.max(0, Math.round(parseFloat(splitCashInput) || 0)));
+      : Math.min(totalToCollect, Math.max(0, roundMoney(parseFloat(splitCashInput) || 0)));
 
   const remainingCreditOnSale = Math.max(0, totalToCollect - computedCashReceivedNow);
 
@@ -497,8 +498,8 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                           id="batch-sell-weight"
                           type="number"
                           inputMode="decimal"
-                          step={weightUnit === 'g' ? '1' : '0.001'}
-                          min={weightUnit === 'g' ? '1' : '0.001'}
+                          step="any"
+                          min="0"
                           required
                           value={weightInput}
                           onChange={(e) => {
@@ -561,8 +562,8 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                         id="batch-sell-price"
                         type="number"
                         inputMode="decimal"
-                        min="1"
-                        step="1"
+                        min="0"
+                        step="any"
                         required
                         placeholder="e.g. 600"
                         value={sellPriceInput}
@@ -738,6 +739,7 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                               <input
                                 type="number"
                                 inputMode="decimal"
+                                step="any"
                                 min="0"
                                 max={totalToCollect}
                                 value={splitCashInput}
@@ -888,8 +890,8 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                         id="batch-spoiled-weight"
                         type="number"
                         inputMode="decimal"
-                        step={spoiledUnit === 'g' ? '1' : '0.001'}
-                        min={spoiledUnit === 'g' ? '1' : '0.001'}
+                        step="any"
+                        min="0"
                         required
                         placeholder={spoiledUnit === 'g' ? 'e.g. 500' : 'e.g. 2.5'}
                         value={spoiledInput}

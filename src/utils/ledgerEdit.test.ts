@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPurchaseEdit, applySaleEdit, LedgerEditableState } from './ledgerEdit';
+import {
+  applyPurchaseEdit,
+  applySaleEdit,
+  applyDeletePurchase,
+  applyDeleteSale,
+  applyUpdateShrinkageLog,
+  applyDeleteShrinkageLog,
+  applyRecordMultiShrinkage,
+  LedgerEditableState,
+} from './ledgerEdit';
 import {
   INITIAL_VARIETIES,
   INITIAL_STOCK_LOTS,
@@ -427,4 +436,215 @@ test('applyPurchaseEdit supports Rs. 0/kg purchase rate without creating Rs. 0 c
   assert.equal(purTxs.length, 0);
   assert.equal(next.drawerCash, state.drawerCash + pur104.netCashPaidToFarmer);
 });
+
+test('applyDeletePurchase blocks deleting batches with sold stock and cleanly deletes unsold purchases', () => {
+  const state = createSampleState();
+  // Simulate partial sale on lot-mich-01 linked to pur-102
+  const partiallySoldState: LedgerEditableState = {
+    ...state,
+    stockLots: state.stockLots.map((l) =>
+      l.id === 'lot-mich-01' ? { ...l, remainingWeightKg: 200 } : l
+    ),
+  };
+  const blocked = applyDeletePurchase(partiallySoldState, 'pur-102');
+  assert.equal(blocked.success, false);
+
+  // pur-104 is untouched/unsold (1000 kg @ 510, cash paid 506,500)
+  const deleted = applyDeletePurchase(state, 'pur-104');
+  assert.equal(deleted.success, true);
+  const next = deleted.nextState!;
+  assert.equal(next.farmerPurchases.some((p) => p.id === 'pur-104'), false);
+  assert.equal(next.stockLots.some((l) => l.purchaseId === 'pur-104'), false);
+  assert.equal(next.drawerCash, state.drawerCash + 506500);
+  const wanni = next.varieties.find((v) => v.id === 'var-wanni')!;
+  assert.equal(wanni.netKgInStock, 3400); // 4400 - 1000
+});
+
+test('applyDeleteSale restores lot stock and reverses cash collected from Bank/Drawer/Wallet', () => {
+  const state = createSampleState();
+  // sale-204: MICH 600 kg sold from lot-mich-01, collected 396,000 into BANK_UPI
+  const deleted = applyDeleteSale(state, 'sale-204');
+  assert.equal(deleted.success, true);
+  const next = deleted.nextState!;
+  assert.equal(next.buyerSales.some((s) => s.id === 'sale-204'), false);
+  assert.equal(next.bankBalance, state.bankBalance - 396000);
+  const lotMich = next.stockLots.find((l) => l.id === 'lot-mich-01')!;
+  assert.equal(lotMich.remainingWeightKg, 1400); // 800 + 600 restored
+});
+
+test('applyUpdateShrinkageLog and applyDeleteShrinkageLog update/restore stock and cost loss without affecting cash', () => {
+  const state = createSampleState();
+  const shrinkageLogs = [
+    {
+      id: 'sh-1',
+      date: '2026-10-28',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      lostKg: 10,
+      reason: 'DRYING_MOISTURE_LOSS' as const,
+      estimatedCostLoss: 4750,
+      lotIds: ['lot-wanni-01'],
+      ratePerKg: 475,
+    },
+  ];
+  // Deduct 10kg from lot-wanni-01 (remaining 600 -> 590, rate 475)
+  const initialRemaining = state.stockLots.find((l) => l.id === 'lot-wanni-01')!.remainingWeightKg;
+  const lotsAfterLoss = state.stockLots.map((l) =>
+    l.id === 'lot-wanni-01' ? { ...l, remainingWeightKg: initialRemaining - 10 } : l
+  );
+  const varietiesAfterLoss = state.varieties.map((v) =>
+    summarizeVarietyStockFromLots(v, lotsAfterLoss)
+  );
+
+  // Edit shrinkage from 10 kg -> 4 kg (6 kg restored to lot-wanni-01)
+  const edited = applyUpdateShrinkageLog(
+    {
+      varieties: varietiesAfterLoss,
+      stockLots: lotsAfterLoss,
+      shrinkageLogs,
+    },
+    {
+      id: 'sh-1',
+      date: '2026-10-28',
+      lostKg: 4,
+      reason: 'DRYING_MOISTURE_LOSS',
+      notes: 'Re-weighed',
+    }
+  );
+  assert.equal(edited.success, true);
+  assert.equal(edited.nextState!.shrinkageLogs[0].lostKg, 4);
+  assert.equal(edited.nextState!.shrinkageLogs[0].estimatedCostLoss, 1900); // 4 * 475
+  assert.equal(
+    edited.nextState!.stockLots.find((l) => l.id === 'lot-wanni-01')!.remainingWeightKg,
+    initialRemaining - 4
+  );
+
+  // Delete shrinkage -> all 4 kg restored
+  const deleted = applyDeleteShrinkageLog(edited.nextState!, 'sh-1');
+  assert.equal(deleted.success, true);
+  assert.equal(deleted.nextState!.shrinkageLogs.length, 0);
+  assert.equal(
+    deleted.nextState!.stockLots.find((l) => l.id === 'lot-wanni-01')!.remainingWeightKg,
+    initialRemaining
+  );
+});
+
+test('applyPurchaseEdit defaults blank farmerName to Market Supplier', () => {
+  const state = createSampleState();
+  const pur104 = state.farmerPurchases.find((p) => p.id === 'pur-104')!;
+  const res = applyPurchaseEdit(state, {
+    id: 'pur-104',
+    date: pur104.date,
+    farmerName: '   ',
+    phone: '',
+    village: '',
+    varietyId: pur104.varietyId,
+    bagsCount: 0,
+    netWeightKg: pur104.netWeightKg,
+    ratePerKg: pur104.ratePerKg,
+    unloadingLaborFee: 0,
+    weighScaleFee: 0,
+    cashPaidTotal: pur104.netCashPaidToFarmer,
+    paymentMode: 'CASH_DRAWER',
+  });
+  assert.equal(res.success, true);
+  assert.equal(res.nextState!.farmerPurchases.find((p) => p.id === 'pur-104')!.farmerName, 'Market Supplier');
+});
+
+test('applyRecordMultiShrinkage logs multiple crops in one submission with FIFO cost deduction and cumulative validation', () => {
+  const state = createSampleState();
+  const initialWanniKg = state.varieties.find((v) => v.id === 'var-wanni')!.netKgInStock;
+  const initialMichKg = state.varieties.find((v) => v.id === 'var-mich')!.netKgInStock;
+
+  // Should reject cumulative over-stock for the same crop across two lines
+  const overRes = applyRecordMultiShrinkage(
+    {
+      varieties: state.varieties,
+      stockLots: state.stockLots,
+      shrinkageLogs: [],
+    },
+    {
+      items: [
+        { varietyId: 'var-wanni', lostKg: initialWanniKg - 1, reason: 'DRYING_MOISTURE_LOSS' },
+        { varietyId: 'var-wanni', lostKg: 5, reason: 'HANDLING_DAMAGE' },
+      ],
+      date: '2026-12-06',
+    }
+  );
+  assert.equal(overRes.success, false);
+
+  // Valid multi-crop moisture loss with .9 decimal kg
+  const okRes = applyRecordMultiShrinkage(
+    {
+      varieties: state.varieties,
+      stockLots: state.stockLots,
+      shrinkageLogs: [],
+    },
+    {
+      items: [
+        { varietyId: 'var-wanni', lostKg: 0.9, reason: 'DRYING_MOISTURE_LOSS', notes: 'Sun drying' },
+        { varietyId: 'var-mich', lostKg: 1.9, reason: 'SPOILAGE_LOSS', notes: 'Wet pods' },
+      ],
+      date: '2026-12-06',
+      time: '15:20',
+      idSeed: 9001,
+    }
+  );
+  assert.equal(okRes.success, true);
+  assert.equal(okRes.logs?.length, 2);
+  assert.equal(okRes.nextState!.shrinkageLogs.length, 2);
+  const afterWanniKg = okRes.nextState!.varieties.find((v) => v.id === 'var-wanni')!.netKgInStock;
+  const afterMichKg = okRes.nextState!.varieties.find((v) => v.id === 'var-mich')!.netKgInStock;
+  assert.equal(Math.round((initialWanniKg - afterWanniKg) * 1000) / 1000, 0.9);
+  assert.equal(Math.round((initialMichKg - afterMichKg) * 1000) / 1000, 1.9);
+});
+
+test('applyPurchaseEdit and applySaleEdit preserve .9 decimal weights and rates cleanly', () => {
+  const state = createSampleState();
+  const pur104 = state.farmerPurchases.find((p) => p.id === 'pur-104')!;
+  const pRes = applyPurchaseEdit(state, {
+    id: 'pur-104',
+    date: pur104.date,
+    farmerName: pur104.farmerName,
+    phone: pur104.phone,
+    village: pur104.village,
+    varietyId: pur104.varietyId,
+    bagsCount: 0,
+    netWeightKg: 10.9,
+    ratePerKg: 500,
+    unloadingLaborFee: 0,
+    weighScaleFee: 0,
+    cashPaidTotal: 5450,
+    paymentMode: 'CASH_DRAWER',
+  });
+  assert.equal(pRes.success, true);
+  const editedPur = pRes.nextState!.farmerPurchases.find((p) => p.id === 'pur-104')!;
+  assert.equal(editedPur.netWeightKg, 10.9);
+  assert.equal(editedPur.totalGrossAmount, 5450);
+
+  const sale204 = pRes.nextState!.buyerSales.find((s) => s.id === 'sale-204')!;
+  const sRes = applySaleEdit(pRes.nextState!, {
+    id: 'sale-204',
+    date: sale204.date,
+    buyerName: sale204.buyerName,
+    buyerPhone: sale204.buyerPhone,
+    items: [
+      {
+        varietyId: sale204.varietyId,
+        bagsCount: 0,
+        netWeightKg: 0.9,
+        ratePerKg: 650.5,
+      },
+    ],
+    cashPaidTotal: 585.45,
+    paymentMode: 'BANK_UPI',
+    dueDate: sale204.dueDate,
+  });
+  assert.equal(sRes.success, true);
+  const editedSale = sRes.nextState!.buyerSales.find((s) => s.id === 'sale-204')!;
+  assert.equal(editedSale.netWeightKg, 0.9);
+  assert.equal(editedSale.totalAmount, 585.45);
+  assert.equal(editedSale.cashReceivedNow, 585.45);
+});
+
 

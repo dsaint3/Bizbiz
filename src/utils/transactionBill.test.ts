@@ -7,9 +7,13 @@ import {
   computeBuyBillSummary,
   computeBuyLineTotal,
   computeSellBillSummary,
+  getExistingWarehouseStockKg,
   getRemainingAvailableForLotOnLine,
   groupResolvedSellLinesForSaleSubmission,
   groupSellLinesForSaleSubmission,
+  recalculateRowOnRateChange,
+  recalculateRowOnTotalChange,
+  recalculateRowOnWeightChange,
   resolveSellCartSummary,
 } from './transactionBill';
 import { ChiliVariety, StockLot } from '../types';
@@ -448,4 +452,155 @@ test('Buy Stock accepts Rs. 0/kg buying rate, produces Rs. 0 cash outflow, and m
   assert.equal(saleSummary.totalProfit, 3000);
   assert.equal(saleSummary.lines[0].buyRatePerKg, 0);
 });
+
+test('resolveSellCartSummary tracks depleted and partially used batches per row and excludes used stock from All Batches (FIFO)', () => {
+  const varieties: ChiliVariety[] = [
+    {
+      id: 'var-wanni',
+      name: 'Wanni',
+      localName: 'Wanni',
+      grade: 'Grade A (Fresh Green)',
+      bagsInStock: 2,
+      netKgInStock: 10,
+      avgCostPerKg: 509,
+      benchmarkMarketRate: 650,
+    },
+  ];
+  const lots: StockLot[] = [
+    {
+      id: 'lot-a',
+      invoiceNo: 'FP-201',
+      date: '2026-12-01',
+      farmerName: 'Farmer A',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 500,
+      initialBags: 1,
+      remainingBags: 1,
+      initialWeightKg: 5.5,
+      remainingWeightKg: 5.5,
+    },
+    {
+      id: 'lot-b',
+      invoiceNo: 'FP-202',
+      date: '2026-12-02',
+      farmerName: 'Farmer B',
+      varietyId: 'var-wanni',
+      varietyName: 'Wanni',
+      ratePerKg: 520,
+      initialBags: 1,
+      remainingBags: 1,
+      initialWeightKg: 4.5,
+      remainingWeightKg: 4.5,
+    },
+  ];
+  const catalog = buildSellCatalog(varieties, lots, false);
+
+  // Full depletion of lot-a (5.5 kg) in Row 1 -> Row 2 sees 0 kg on @500/kg and 4.5 kg FIFO @ 520/kg
+  const depletedSummary = resolveSellCartSummary(
+    [
+      {
+        rowId: 'r1',
+        varietyId: 'var-wanni',
+        selectionMode: 'PRICE_GROUP',
+        selectedBuyRate: 500,
+        weightKg: 5.5,
+        sellRatePerKg: 650,
+      },
+      {
+        rowId: 'r2',
+        varietyId: 'var-wanni',
+        selectionMode: 'ALL_FIFO',
+        weightKg: 0,
+        sellRatePerKg: 650,
+      },
+    ],
+    catalog.items
+  );
+
+  assert.equal(depletedSummary.lines[0].availableCropKgOnLine, 10);
+  assert.equal(depletedSummary.lines[1].availableCropKgOnLine, 4.5);
+  assert.equal(depletedSummary.lines[1].lotRemainingMapForLine['lot-a'], 0);
+  assert.equal(depletedSummary.lines[1].lotRemainingMapForLine['lot-b'], 4.5);
+  assert.equal(depletedSummary.lines[1].priceGroupsForLine[0].totalWeightKg, 0);
+  assert.equal(depletedSummary.lines[1].priceGroupsForLine[0].usedAboveKg, 5.5);
+  assert.equal(depletedSummary.lines[1].priceGroupsForLine[1].totalWeightKg, 4.5);
+  assert.equal(depletedSummary.lines[1].fifoAvgBuyRateForLine, 520);
+
+  // Partial use of lot-a (2 kg out of 5.5 kg) in Row 1 -> Row 2 keeps 3.5 kg selectable on lot-a
+  const partialSummary = resolveSellCartSummary(
+    [
+      {
+        rowId: 'r1',
+        varietyId: 'var-wanni',
+        selectionMode: 'PRICE_GROUP',
+        selectedBuyRate: 500,
+        weightKg: 2,
+        sellRatePerKg: 650,
+      },
+      {
+        rowId: 'r2',
+        varietyId: 'var-wanni',
+        selectionMode: 'PRICE_GROUP',
+        selectedBuyRate: 500,
+        weightKg: 1.5,
+        sellRatePerKg: 660,
+      },
+    ],
+    catalog.items
+  );
+
+  assert.equal(partialSummary.lines[1].lotRemainingMapForLine['lot-a'], 3.5);
+  assert.equal(partialSummary.lines[1].priceGroupsForLine[0].totalWeightKg, 3.5);
+  assert.equal(partialSummary.lines[1].availableSelectedKgOnLine, 3.5);
+  assert.equal(partialSummary.lines[1].availableCropKgOnLine, 8);
+  assert.equal(partialSummary.hasOverflow, false);
+
+  assert.equal(getExistingWarehouseStockKg({ varietyId: 'var-wanni', itemName: 'Wanni' }, varieties, lots), 10);
+  assert.equal(getExistingWarehouseStockKg({ itemName: 'Unknown Crop' }, varieties, lots), 0);
+});
+
+test('two-way Line Total calculator updates dependent field cleanly without mid-typing target flip', () => {
+  // 1. Editing Weight or Price computes Line Total
+  const r1 = recalculateRowOnWeightChange('0.9', '500');
+  assert.equal(r1.weightInput, '0.9');
+  assert.equal(r1.lineTotalInput, '450');
+  assert.equal(r1.lastEdited, 'weight');
+
+  const r2 = recalculateRowOnRateChange('2.5', '610.9');
+  assert.equal(r2.rateInput, '610.9');
+  assert.equal(r2.lineTotalInput, '1527.25');
+  assert.equal(r2.lastEdited, 'price');
+
+  // 2. Editing Line Total when Price > 0 computes Weight = lineTotal / price
+  const r3 = recalculateRowOnTotalChange('100', '', '500', 'weight', undefined);
+  assert.equal(r3.weightInput, '0.2');
+  assert.equal(r3.rateInput, '500');
+  assert.equal(r3.lineTotalInput, '100');
+  assert.equal(r3.lastEdited, 'total');
+  assert.equal(r3.totalSolveTarget, 'weight');
+
+  // Preserve partial trailing decimal while user is typing (e.g. "100.")
+  const r3Typing = recalculateRowOnTotalChange('100.', '0.2', '500', 'total', 'weight');
+  assert.equal(r3Typing.lineTotalInput, '100.');
+  assert.equal(r3Typing.weightInput, '0.2');
+
+  // 3. Editing Line Total when Weight > 0 and Price is empty calculates Price across multi-digit typing without changing Weight
+  const step1 = recalculateRowOnTotalChange('5', '10', '', 'weight', undefined);
+  assert.equal(step1.weightInput, '10');
+  assert.equal(step1.rateInput, '0.5');
+  assert.equal(step1.totalSolveTarget, 'price');
+  assert.equal(step1.rateDerivedFromTotal, true);
+
+  const step2 = recalculateRowOnTotalChange('50', step1.weightInput, step1.rateInput, step1.lastEdited, step1.totalSolveTarget);
+  assert.equal(step2.weightInput, '10');
+  assert.equal(step2.rateInput, '5');
+  assert.equal(step2.totalSolveTarget, 'price');
+
+  const step3 = recalculateRowOnTotalChange('5000', step2.weightInput, step2.rateInput, step2.lastEdited, step2.totalSolveTarget);
+  assert.equal(step3.weightInput, '10');
+  assert.equal(step3.rateInput, '500');
+  assert.equal(step3.totalSolveTarget, 'price');
+});
+
 

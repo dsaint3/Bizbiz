@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useChili } from '../context/ChiliContext';
-import { MoneyLocation } from '../types';
+import { MoneyLocation, MoneyTransfer } from '../types';
 import {
   ALL_MONEY_LOCATIONS,
   MONEY_LOCATION_LABELS,
+  roundMoney,
 } from '../utils/treasuryMath';
 import { formatCurrency } from '../utils/tradingMath';
+import { formatTime24h, formatTransferSnapshotLine, sortRecordsNewestFirst } from '../utils/recordsFeed';
+import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import {
   X,
   ArrowUpRight,
@@ -17,6 +20,8 @@ import {
   AlertCircle,
   CheckCircle2,
   History,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 
 interface MoneyLocationModalProps {
@@ -65,6 +70,8 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
     walletBalance,
     moneyTransfers,
     transferMoney,
+    updateMoneyTransfer,
+    deleteMoneyTransfer,
   } = useChili();
 
   const [mode, setMode] = useState<'SEND' | 'FILL'>(initialMode);
@@ -74,6 +81,15 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(
     null
   );
+
+  // Inline Edit & Delete state for Recent Transfers
+  const [editingTransfer, setEditingTransfer] = useState<MoneyTransfer | null>(null);
+  const [editFrom, setEditFrom] = useState<MoneyLocation>('DRAWER');
+  const [editTo, setEditTo] = useState<MoneyLocation>('BANK');
+  const [editAmount, setEditAmount] = useState<string>('');
+  const [editDate, setEditDate] = useState<string>('');
+  const [editDesc, setEditDesc] = useState<string>('');
+  const [deletingTransferId, setDeletingTransferId] = useState<string | null>(null);
 
   const balances: Record<MoneyLocation, number> = {
     DRAWER: drawerCash,
@@ -89,7 +105,17 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
     setAmountInput('');
     setDescription('');
     setFeedback(null);
+    setEditingTransfer(null);
+    setDeletingTransferId(null);
   }, [location, initialMode]);
+
+  const relatedTransfers = useMemo(() => {
+    if (!location) return [];
+    const list = moneyTransfers.filter(
+      (t) => t.fromLocation === location || t.toLocation === location
+    );
+    return sortRecordsNewestFirst(list);
+  }, [moneyTransfers, location]);
 
   if (!location) return null;
 
@@ -99,7 +125,6 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
     : otherLocations[0];
 
   const currentBalance = balances[location];
-  const counterpartyBalance = balances[safeCounterparty];
   const sourceLocation = mode === 'SEND' ? location : safeCounterparty;
   const destinationLocation = mode === 'SEND' ? safeCounterparty : location;
   const maxTransferable = balances[sourceLocation];
@@ -107,14 +132,10 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
   const locationMeta = LOCATION_STYLES[location];
   const LocationIcon = locationMeta.Icon;
 
-  const relatedTransfers = moneyTransfers.filter(
-    (t) => t.fromLocation === location || t.toLocation === location
-  );
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
-    const parsedAmount = Math.round(parseFloat(amountInput) || 0);
+    const parsedAmount = roundMoney(parseFloat(amountInput) || 0);
     const res = transferMoney(
       sourceLocation,
       destinationLocation,
@@ -131,6 +152,46 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
     setDescription('');
   };
 
+  const startEditTransfer = (trf: MoneyTransfer) => {
+    setDeletingTransferId(null);
+    setEditingTransfer(trf);
+    setEditFrom(trf.fromLocation);
+    setEditTo(trf.toLocation);
+    setEditAmount(String(trf.amount));
+    setEditDate(trf.date);
+    setEditDesc(trf.description || '');
+    setFeedback(null);
+  };
+
+  const handleSaveEditTransfer = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTransfer) return;
+    const amt = roundMoney(parseFloat(editAmount) || 0);
+    const res = updateMoneyTransfer({
+      id: editingTransfer.id,
+      fromLocation: editFrom,
+      toLocation: editTo,
+      amount: amt,
+      description: editDesc,
+      date: editDate,
+    });
+    if (!res.success) {
+      setFeedback({ type: 'error', message: res.message });
+      return;
+    }
+    setEditingTransfer(null);
+    setFeedback({ type: 'success', message: res.message });
+  };
+
+  const handleConfirmDeleteTransfer = (trfId: string) => {
+    const res = deleteMoneyTransfer(trfId);
+    setDeletingTransferId(null);
+    setFeedback({
+      type: res.success ? 'success' : 'error',
+      message: res.message,
+    });
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
@@ -138,7 +199,10 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
       aria-modal="true"
       aria-labelledby="money-location-modal-title"
     >
-      <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-4 sm:p-5 text-slate-100 shadow-2xl my-4 space-y-3.5">
+      <div
+        onFocusCapture={handleFocusCenterScroll}
+        className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-4 sm:p-5 text-slate-100 shadow-2xl my-4 space-y-3.5"
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 pb-2.5 border-b border-slate-800">
           <div className="flex items-center gap-2.5">
@@ -258,8 +322,8 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
               id="location-transfer-amount"
               type="number"
               inputMode="decimal"
-              min="1"
-              step="1"
+              min="0"
+              step="any"
               required
               placeholder="e.g. 25000"
               value={amountInput}
@@ -333,6 +397,94 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
           </div>
         </form>
 
+        {/* Inline Edit Transfer Panel */}
+        {editingTransfer && (
+          <form
+            onSubmit={handleSaveEditTransfer}
+            className="p-3 bg-slate-950 border border-cyan-700/60 rounded-xl space-y-2.5"
+          >
+            <div className="flex items-center justify-between text-xs font-bold text-cyan-300">
+              <span>Edit Transfer</span>
+              <button
+                type="button"
+                onClick={() => setEditingTransfer(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                aria-label="Edit transfer source"
+                value={editFrom}
+                onChange={(e) => setEditFrom(e.target.value as MoneyLocation)}
+                className="px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white"
+              >
+                {ALL_MONEY_LOCATIONS.map((loc) => (
+                  <option key={loc} value={loc}>
+                    From: {MONEY_LOCATION_LABELS[loc]}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Edit transfer destination"
+                value={editTo}
+                onChange={(e) => setEditTo(e.target.value as MoneyLocation)}
+                className="px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white"
+              >
+                {ALL_MONEY_LOCATIONS.map((loc) => (
+                  <option key={loc} value={loc}>
+                    To: {MONEY_LOCATION_LABELS[loc]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                required
+                aria-label="Edit transfer amount"
+                value={editAmount}
+                onChange={(e) => setEditAmount(e.target.value)}
+                className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white font-mono"
+              />
+              <input
+                type="date"
+                required
+                aria-label="Edit transfer date"
+                value={editDate}
+                onChange={(e) => setEditDate(e.target.value)}
+                className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white font-mono"
+              />
+            </div>
+            <input
+              type="text"
+              placeholder="Description"
+              value={editDesc}
+              onChange={(e) => setEditDesc(e.target.value)}
+              className="w-full px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingTransfer(null)}
+                className="px-3 py-1.5 bg-slate-800 text-slate-300 rounded text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs font-bold cursor-pointer"
+              >
+                Save Transfer
+              </button>
+            </div>
+          </form>
+        )}
+
         {/* Recent Transfers Involving This Location */}
         <div className="pt-3 border-t border-slate-800">
           <div className="flex items-center justify-between mb-2">
@@ -350,33 +502,91 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
               No transfers involving {MONEY_LOCATION_LABELS[location]} recorded yet.
             </p>
           ) : (
-            <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-              {relatedTransfers.slice(0, 6).map((trf) => {
+            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+              {relatedTransfers.slice(0, 8).map((trf) => {
                 const isSent = trf.fromLocation === location;
+                const time24 = formatTime24h(trf);
+                const isConfirmingDelete = deletingTransferId === trf.id;
+                const snapshotLine = formatTransferSnapshotLine(trf);
+
                 return (
                   <div
                     key={trf.id}
-                    className="flex items-center justify-between gap-2 bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2 text-xs"
+                    className="bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2 text-xs space-y-1.5"
                   >
-                    <div className="min-w-0">
-                      <div className="font-medium text-slate-200 truncate">
-                        {isSent
-                          ? `Sent to ${MONEY_LOCATION_LABELS[trf.toLocation]}`
-                          : `Filled from ${MONEY_LOCATION_LABELS[trf.fromLocation]}`}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-200 truncate">
+                          {isSent
+                            ? `Sent to ${MONEY_LOCATION_LABELS[trf.toLocation]}`
+                            : `Filled from ${MONEY_LOCATION_LABELS[trf.fromLocation]}`}
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono truncate">
+                          {trf.date}
+                          {time24 ? ` · ${time24}` : ''}
+                          {trf.description ? ` — ${trf.description}` : ''}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-slate-500 truncate">
-                        {trf.date} · {trf.time}
-                        {trf.description ? ` — ${trf.description}` : ''}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`font-mono font-bold ${
+                            isSent ? 'text-rose-400' : 'text-emerald-400'
+                          }`}
+                        >
+                          {isSent ? '-' : '+'}
+                          {formatCurrency(trf.amount)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => startEditTransfer(trf)}
+                          aria-label={`Edit transfer ${trf.id}`}
+                          className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeletingTransferId(isConfirmingDelete ? null : trf.id)
+                          }
+                          aria-label={`Delete transfer ${trf.id}`}
+                          className="p-1 rounded bg-slate-800 hover:bg-rose-950 text-slate-300 hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
                       </div>
                     </div>
-                    <span
-                      className={`font-mono font-bold shrink-0 ${
-                        isSent ? 'text-rose-400' : 'text-emerald-400'
-                      }`}
-                    >
-                      {isSent ? '-' : '+'}
-                      {formatCurrency(trf.amount)}
-                    </span>
+
+                    {snapshotLine && (
+                      <div
+                        data-testid={`transfer-modal-snapshot-${trf.id}`}
+                        className="text-[11px] font-mono text-cyan-300/95 bg-cyan-950/30 border border-cyan-900/50 rounded px-2 py-0.5 break-words"
+                      >
+                        {snapshotLine}
+                      </div>
+                    )}
+
+                    {isConfirmingDelete && (
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-[11px]">
+                        <span className="text-rose-300">Reverse &amp; delete transfer?</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setDeletingTransferId(null)}
+                            className="px-2 py-0.5 bg-slate-800 text-slate-300 rounded cursor-pointer"
+                          >
+                            Keep
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmDeleteTransfer(trf.id)}
+                            className="px-2 py-0.5 bg-rose-600 text-white font-bold rounded cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

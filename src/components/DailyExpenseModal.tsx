@@ -5,6 +5,7 @@ import {
   EXPENSE_CATEGORIES,
   channelToLocation,
   MONEY_LOCATION_LABELS,
+  roundMoney,
 } from '../utils/treasuryMath';
 import { formatCurrency } from '../utils/tradingMath';
 import { handleFocusCenterScroll } from '../utils/scrollHelpers';
@@ -108,7 +109,7 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
   const activePresetMeta =
     EXPENSE_CATEGORIES.find((c) => c.id === selectedPreset) || EXPENSE_CATEGORIES[0];
 
-  const parsedAmount = Math.round(parseFloat(amountInput) || 0);
+  const parsedAmount = roundMoney(parseFloat(amountInput) || 0);
 
   // Calculate available balance per channel (accounting for reversal when editing)
   const oldMode = editingExpense?.paymentMode;
@@ -250,8 +251,8 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
                 id="daily-expense-amount"
                 type="number"
                 inputMode="decimal"
-                min="1"
-                step="1"
+                min="0"
+                step="any"
                 required
                 placeholder="e.g. 1500"
                 value={amountInput}
@@ -350,7 +351,7 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
                 </div>
               </button>
             </div>
-            {exceedsSelectedBalance && (
+            {!isEditMode && exceedsSelectedBalance && (
               <p className="text-[11px] text-rose-400 mt-1">
                 Amount exceeds {selectedLocationLabel} balance ({formatCurrency(selectedBalance)} available).
               </p>

@@ -37,8 +37,17 @@ export const channelToLocation = (
   return 'WALLET';
 };
 
+export function roundMoney(amount: number): number {
+  return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : 0;
+}
+
 export function formatRupees(amount: number): string {
-  return `Rs. ${Math.round(amount).toLocaleString('en-LK')}`;
+  const num = roundMoney(amount);
+  const hasFraction = Math.abs(num % 1) > 0.001;
+  return `Rs. ${num.toLocaleString('en-LK', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: hasFraction ? 2 : 0,
+  })}`;
 }
 
 export interface RetainedProfitSummary {
@@ -69,16 +78,16 @@ export function calculateRetainedProfitSummary(
     0
   );
 
-  const totalEarnedNetProfit = Math.round(
+  const totalEarnedNetProfit = roundMoney(
     grossTradingProfit - operatingExpenses - shrinkageAndSpoilageLosses
   );
-  const totalPaidOut = Math.round(
+  const totalPaidOut = roundMoney(
     profitPayouts.reduce(
       (sum, payout) => sum + (Number.isFinite(payout.amount) ? payout.amount : 0),
       0
     )
   );
-  const availableRetainedProfit = totalEarnedNetProfit - totalPaidOut;
+  const availableRetainedProfit = roundMoney(totalEarnedNetProfit - totalPaidOut);
 
   return {
     totalEarnedNetProfit,
@@ -93,7 +102,7 @@ export function calculateRetainedProfitSummary(
 export function calculateDepositedBaseCapital(
   cashTransactions: Pick<CashTransaction, 'type' | 'category' | 'amount'>[]
 ): number {
-  return Math.round(
+  return roundMoney(
     cashTransactions
       .filter((tx) => tx.type === 'CAPITAL_IN' && tx.category === 'Capital Addition')
       .reduce(
@@ -294,7 +303,7 @@ export function applyMoneyTransfer(
   }
 ): TransferResult {
   const { fromLocation, toLocation, description, date, time } = input;
-  const amount = Math.round(input.amount);
+  const amount = roundMoney(input.amount);
 
   if (fromLocation === toLocation) {
     return {
@@ -310,8 +319,8 @@ export function applyMoneyTransfer(
     };
   }
 
-  const availableSource = state.balances[fromLocation] ?? 0;
-  if (amount > availableSource) {
+  const availableSource = roundMoney(state.balances[fromLocation] ?? 0);
+  if (amount > availableSource + 0.0001) {
     return {
       success: false,
       message: `Insufficient balance in ${MONEY_LOCATION_LABELS[fromLocation]} (${formatRupees(availableSource)} available).`,
@@ -319,17 +328,29 @@ export function applyMoneyTransfer(
   }
 
   const seed = input.idSeed ?? Date.now();
+  const createdAt = new Date(seed).toISOString();
   const cleanDescription = description?.trim() || undefined;
   const fromLabel = MONEY_LOCATION_LABELS[fromLocation];
   const toLabel = MONEY_LOCATION_LABELS[toLocation];
+
+  const fromBefore = availableSource;
+  const toBefore = roundMoney(state.balances[toLocation] ?? 0);
+  const fromAfter = roundMoney(fromBefore - amount);
+  const toAfter = roundMoney(toBefore + amount);
 
   const transfer: MoneyTransfer = {
     id: `trf-${seed}`,
     date,
     time,
+    createdAt,
+    timestamp: seed,
     fromLocation,
     toLocation,
     amount,
+    fromBefore,
+    fromAfter,
+    toBefore,
+    toAfter,
     description: cleanDescription,
   };
 
@@ -338,6 +359,8 @@ export function applyMoneyTransfer(
     id: `tx-${seed}`,
     date,
     time,
+    createdAt,
+    timestamp: seed,
     type: 'TRANSFER',
     category: 'Internal Cash Transfer',
     amount,
@@ -348,12 +371,16 @@ export function applyMoneyTransfer(
     relatedEntityId: transfer.id,
     fromLocation,
     toLocation,
+    fromBefore,
+    fromAfter,
+    toBefore,
+    toAfter,
   };
 
   const nextBalances: MoneyBalances = {
     ...state.balances,
-    [fromLocation]: state.balances[fromLocation] - amount,
-    [toLocation]: state.balances[toLocation] + amount,
+    [fromLocation]: fromAfter,
+    [toLocation]: toAfter,
   };
 
   return {
@@ -364,6 +391,207 @@ export function applyMoneyTransfer(
       balances: nextBalances,
       moneyTransfers: [transfer, ...state.moneyTransfers],
       cashTransactions: [tx, ...state.cashTransactions],
+    },
+  };
+}
+
+export function applyUpdateMoneyTransfer(
+  state: TransferState,
+  input: {
+    id: string;
+    fromLocation: MoneyLocation;
+    toLocation: MoneyLocation;
+    amount: number;
+    description?: string;
+    date: string;
+  }
+): TransferResult {
+  const newAmount = roundMoney(input.amount);
+  if (input.fromLocation === input.toLocation) {
+    return {
+      success: false,
+      message: 'Source and destination money locations cannot be the same.',
+    };
+  }
+  if (!Number.isFinite(newAmount) || newAmount <= 0) {
+    return {
+      success: false,
+      message: 'Transfer amount must be greater than zero.',
+    };
+  }
+  if (!input.date.trim()) {
+    return {
+      success: false,
+      message: 'Please select a valid transfer date.',
+    };
+  }
+
+  const txById = state.cashTransactions.find(
+    (t) => t.id === input.id && t.type === 'TRANSFER'
+  );
+  const resolvedTransferId = txById?.relatedEntityId || input.id;
+  const existingTransfer = state.moneyTransfers.find(
+    (t) => t.id === resolvedTransferId
+  );
+  const existingTx =
+    txById ||
+    state.cashTransactions.find(
+      (t) => t.type === 'TRANSFER' && t.relatedEntityId === resolvedTransferId
+    );
+
+  if (!existingTransfer && !existingTx) {
+    return { success: false, message: 'Transfer record not found.' };
+  }
+
+  const oldFrom: MoneyLocation =
+    existingTransfer?.fromLocation ||
+    existingTx?.fromLocation ||
+    channelToLocation(existingTx!.paymentMode);
+  const oldTo: MoneyLocation =
+    existingTransfer?.toLocation || existingTx?.toLocation || 'BANK';
+  const oldAmount = existingTransfer?.amount ?? existingTx?.amount ?? 0;
+
+  // Pure delta math: reverse old transfer effect and apply new transfer effect without blocking on intermediate balances
+  const nextBalances: MoneyBalances = { ...state.balances };
+  nextBalances[oldFrom] = roundMoney((nextBalances[oldFrom] ?? 0) + oldAmount);
+  nextBalances[oldTo] = roundMoney((nextBalances[oldTo] ?? 0) - oldAmount);
+  nextBalances[input.fromLocation] = roundMoney(
+    (nextBalances[input.fromLocation] ?? 0) - newAmount
+  );
+  nextBalances[input.toLocation] = roundMoney(
+    (nextBalances[input.toLocation] ?? 0) + newAmount
+  );
+
+  const samePair = oldFrom === input.fromLocation && oldTo === input.toLocation;
+  const prevFromBefore = existingTransfer?.fromBefore ?? existingTx?.fromBefore;
+  const prevToBefore = existingTransfer?.toBefore ?? existingTx?.toBefore;
+
+  const fromBefore =
+    samePair && typeof prevFromBefore === 'number'
+      ? prevFromBefore
+      : roundMoney(nextBalances[input.fromLocation] + newAmount);
+  const fromAfter = roundMoney(fromBefore - newAmount);
+  const toBefore =
+    samePair && typeof prevToBefore === 'number'
+      ? prevToBefore
+      : roundMoney(nextBalances[input.toLocation] - newAmount);
+  const toAfter = roundMoney(toBefore + newAmount);
+
+  const cleanDescription = input.description?.trim() || undefined;
+  const fromLabel = MONEY_LOCATION_LABELS[input.fromLocation];
+  const toLabel = MONEY_LOCATION_LABELS[input.toLocation];
+  const cleanDate = input.date.trim();
+
+  const updatedTransfer: MoneyTransfer = {
+    id: existingTransfer?.id || resolvedTransferId,
+    date: cleanDate,
+    time: existingTransfer?.time || existingTx?.time || '12:00',
+    createdAt: existingTransfer?.createdAt || existingTx?.createdAt,
+    timestamp: existingTransfer?.timestamp || existingTx?.timestamp,
+    fromLocation: input.fromLocation,
+    toLocation: input.toLocation,
+    amount: newAmount,
+    fromBefore,
+    fromAfter,
+    toBefore,
+    toAfter,
+    description: cleanDescription,
+  };
+
+  const txDescription = cleanDescription
+    ? `${fromLabel} → ${toLabel}: ${cleanDescription}`
+    : `Transferred from ${fromLabel} to ${toLabel}`;
+
+  const nextTransfers = existingTransfer
+    ? state.moneyTransfers.map((t) =>
+        t.id === existingTransfer.id ? updatedTransfer : t
+      )
+    : [updatedTransfer, ...state.moneyTransfers];
+
+  const nextTransactions = existingTx
+    ? state.cashTransactions.map((t) =>
+        t.id === existingTx.id
+          ? {
+              ...t,
+              date: cleanDate,
+              amount: newAmount,
+              description: txDescription,
+              paymentMode: locationToChannel(input.fromLocation),
+              fromLocation: input.fromLocation,
+              toLocation: input.toLocation,
+              fromBefore,
+              fromAfter,
+              toBefore,
+              toAfter,
+              relatedEntityId: updatedTransfer.id,
+            }
+          : t
+      )
+    : state.cashTransactions;
+
+  return {
+    success: true,
+    message: `Updated transfer to ${formatRupees(newAmount)} (${fromLabel} → ${toLabel}).`,
+    transfer: updatedTransfer,
+    nextState: {
+      balances: nextBalances,
+      moneyTransfers: nextTransfers,
+      cashTransactions: nextTransactions,
+    },
+  };
+}
+
+export function applyDeleteMoneyTransfer(
+  state: TransferState,
+  idOrTxId: string
+): TransferResult {
+  const txById = state.cashTransactions.find(
+    (t) => t.id === idOrTxId && t.type === 'TRANSFER'
+  );
+  const resolvedTransferId = txById?.relatedEntityId || idOrTxId;
+  const existingTransfer = state.moneyTransfers.find(
+    (t) => t.id === resolvedTransferId
+  );
+  const existingTx =
+    txById ||
+    state.cashTransactions.find(
+      (t) => t.type === 'TRANSFER' && t.relatedEntityId === resolvedTransferId
+    );
+
+  if (!existingTransfer && !existingTx) {
+    return { success: false, message: 'Transfer record not found.' };
+  }
+
+  const fromLoc: MoneyLocation =
+    existingTransfer?.fromLocation ||
+    existingTx?.fromLocation ||
+    channelToLocation(existingTx!.paymentMode);
+  const toLoc: MoneyLocation =
+    existingTransfer?.toLocation || existingTx?.toLocation || 'BANK';
+  const amount = existingTransfer?.amount ?? existingTx?.amount ?? 0;
+
+  const nextBalances: MoneyBalances = { ...state.balances };
+  nextBalances[fromLoc] = (nextBalances[fromLoc] ?? 0) + amount;
+  nextBalances[toLoc] = (nextBalances[toLoc] ?? 0) - amount;
+
+  return {
+    success: true,
+    message: `Deleted transfer of ${formatRupees(amount)} (${MONEY_LOCATION_LABELS[fromLoc]} → ${MONEY_LOCATION_LABELS[toLoc]}) and restored balances.`,
+    transfer: existingTransfer,
+    nextState: {
+      balances: nextBalances,
+      moneyTransfers: state.moneyTransfers.filter(
+        (t) => t.id !== resolvedTransferId
+      ),
+      cashTransactions: state.cashTransactions.filter(
+        (t) =>
+          !(
+            t.type === 'TRANSFER' &&
+            (t.id === idOrTxId ||
+              t.id === existingTx?.id ||
+              t.relatedEntityId === resolvedTransferId)
+          )
+      ),
     },
   };
 }
@@ -423,10 +651,10 @@ export function applyCreatePayout(
     date: string;
     time: string;
     description?: string;
-    idSeed?: number;
+  idSeed?: number;
   }
 ): PayoutMutationResult {
-  const amount = Math.round(input.amount);
+  const amount = roundMoney(input.amount);
   const summary = calculateRetainedProfitSummary(
     state.buyerSales,
     state.cashTransactions,
@@ -446,6 +674,7 @@ export function applyCreatePayout(
   }
 
   const seed = input.idSeed ?? Date.now();
+  const createdAt = new Date(seed).toISOString();
   const cleanDescription = input.description?.trim() || undefined;
   const locationLabel = MONEY_LOCATION_LABELS[input.location];
 
@@ -453,6 +682,8 @@ export function applyCreatePayout(
     id: `pay-${seed}`,
     date: input.date.trim(),
     time: input.time,
+    createdAt,
+    timestamp: seed,
     location: input.location,
     amount,
     description: cleanDescription,
@@ -462,6 +693,8 @@ export function applyCreatePayout(
     id: `tx-${seed}`,
     date: payout.date,
     time: payout.time,
+    createdAt,
+    timestamp: seed,
     type: 'PROFIT_PAYOUT',
     category: 'Owner Profit Payout',
     amount,
@@ -480,7 +713,7 @@ export function applyCreatePayout(
     nextState: {
       balances: {
         ...state.balances,
-        [input.location]: state.balances[input.location] - amount,
+        [input.location]: roundMoney(state.balances[input.location] - amount),
       },
       profitPayouts: [payout, ...state.profitPayouts],
       cashTransactions: [tx, ...state.cashTransactions],
@@ -504,34 +737,29 @@ export function applyUpdatePayout(
     return { success: false, message: 'Profit payout record not found.' };
   }
 
-  // Step 1: Reverse the previous payout's cash deduction & retained profit reduction first
-  const restoredBalances: MoneyBalances = {
-    ...state.balances,
-    [existing.location]: (state.balances[existing.location] ?? 0) + existing.amount,
-  };
-  const payoutsWithoutOld = state.profitPayouts.filter((p) => p.id !== existing.id);
+  const newAmount = roundMoney(input.amount);
+  if (!Number.isFinite(newAmount) || newAmount <= 0) {
+    return { success: false, message: 'Payout amount must be greater than zero.' };
+  }
+  if (!input.date.trim()) {
+    return { success: false, message: 'Please select a valid payout date.' };
+  }
+
+  // Safe delta math: never block historical edits due to intermediate balance or profit checks
+  const nextBalances: MoneyBalances = { ...state.balances };
+  if (existing.location === input.location) {
+    const delta = newAmount - existing.amount;
+    nextBalances[input.location] = (nextBalances[input.location] ?? 0) - delta;
+  } else {
+    nextBalances[existing.location] =
+      (nextBalances[existing.location] ?? 0) + existing.amount;
+    nextBalances[input.location] =
+      (nextBalances[input.location] ?? 0) - newAmount;
+  }
+
   const txsWithoutOld = state.cashTransactions.filter(
     (t) => !(t.type === 'PROFIT_PAYOUT' && t.relatedEntityId === existing.id)
   );
-
-  // Step 2: Recompute available retained profit after reversal and validate new payout
-  const restoredSummary = calculateRetainedProfitSummary(
-    state.buyerSales,
-    txsWithoutOld,
-    payoutsWithoutOld,
-    state.shrinkageLogs || []
-  );
-  const newAmount = Math.round(input.amount);
-  const error = validatePayoutRules(
-    restoredBalances,
-    restoredSummary.availableRetainedProfit,
-    input.location,
-    newAmount,
-    input.date
-  );
-  if (error) {
-    return { success: false, message: error };
-  }
 
   const cleanDescription = input.description?.trim() || undefined;
   const locationLabel = MONEY_LOCATION_LABELS[input.location];
@@ -581,10 +809,7 @@ export function applyUpdatePayout(
     message: `Updated profit payout to ${formatRupees(newAmount)} from ${locationLabel}.`,
     payout: updatedPayout,
     nextState: {
-      balances: {
-        ...restoredBalances,
-        [input.location]: restoredBalances[input.location] - newAmount,
-      },
+      balances: nextBalances,
       profitPayouts: nextPayouts,
       cashTransactions: nextTransactions,
     },
@@ -716,7 +941,7 @@ export function applyCreateExpense(
   }
 ): ExpenseMutationResult {
   const cleanCategory = input.category.trim();
-  const amount = Math.round(input.amount);
+  const amount = roundMoney(input.amount);
   const error = validateExpenseInput(
     state.balances,
     input.location,
@@ -729,6 +954,7 @@ export function applyCreateExpense(
   }
 
   const seed = input.idSeed ?? Date.now();
+  const createdAt = new Date(seed).toISOString();
   const cleanDescription = input.description?.trim() || cleanCategory;
   const locationLabel = MONEY_LOCATION_LABELS[input.location];
 
@@ -736,6 +962,8 @@ export function applyCreateExpense(
     id: `tx-exp-${seed}`,
     date: input.date.trim(),
     time: input.time,
+    createdAt,
+    timestamp: seed,
     type: 'OPERATING_EXPENSE',
     category: cleanCategory,
     amount,
@@ -750,7 +978,7 @@ export function applyCreateExpense(
     nextState: {
       balances: {
         ...state.balances,
-        [input.location]: state.balances[input.location] - amount,
+        [input.location]: roundMoney(state.balances[input.location] - amount),
       },
       cashTransactions: [tx, ...state.cashTransactions],
     },
@@ -775,23 +1003,26 @@ export function applyUpdateExpense(
     return { success: false, message: 'Expense record not found.' };
   }
 
-  const oldLocation = channelToLocation(existing.paymentMode);
-  const restoredBalances: MoneyBalances = {
-    ...state.balances,
-    [oldLocation]: (state.balances[oldLocation] ?? 0) + existing.amount,
-  };
-
   const cleanCategory = input.category.trim();
-  const newAmount = Math.round(input.amount);
-  const error = validateExpenseInput(
-    restoredBalances,
-    input.location,
-    cleanCategory,
-    newAmount,
-    input.date
-  );
-  if (error) {
-    return { success: false, message: error };
+  const newAmount = roundMoney(input.amount);
+  if (!cleanCategory) {
+    return { success: false, message: 'Please select or enter an expense category.' };
+  }
+  if (!Number.isFinite(newAmount) || newAmount <= 0) {
+    return { success: false, message: 'Expense amount must be greater than zero.' };
+  }
+  if (!input.date.trim()) {
+    return { success: false, message: 'Please select a valid expense date.' };
+  }
+
+  const oldLocation = channelToLocation(existing.paymentMode);
+  const nextBalances: MoneyBalances = { ...state.balances };
+  if (oldLocation === input.location) {
+    const delta = newAmount - existing.amount;
+    nextBalances[oldLocation] = roundMoney((nextBalances[oldLocation] ?? 0) - delta);
+  } else {
+    nextBalances[oldLocation] = roundMoney((nextBalances[oldLocation] ?? 0) + existing.amount);
+    nextBalances[input.location] = roundMoney((nextBalances[input.location] ?? 0) - newAmount);
   }
 
   const cleanDescription = input.description?.trim() || cleanCategory;
@@ -813,10 +1044,7 @@ export function applyUpdateExpense(
     message: `Updated ${cleanCategory} expense to ${formatRupees(newAmount)} (${MONEY_LOCATION_LABELS[input.location]}).`,
     expense: updatedTx,
     nextState: {
-      balances: {
-        ...restoredBalances,
-        [input.location]: restoredBalances[input.location] - newAmount,
-      },
+      balances: nextBalances,
       cashTransactions: nextTransactions,
     },
   };
@@ -836,7 +1064,7 @@ export function applyDeleteExpense(
   const location = channelToLocation(existing.paymentMode);
   const nextBalances: MoneyBalances = {
     ...state.balances,
-    [location]: (state.balances[location] ?? 0) + existing.amount,
+    [location]: roundMoney((state.balances[location] ?? 0) + existing.amount),
   };
 
   const nextTransactions = state.cashTransactions.filter((t) => t.id !== expenseId);
@@ -844,6 +1072,98 @@ export function applyDeleteExpense(
   return {
     success: true,
     message: `Deleted ${existing.category} expense (${formatRupees(existing.amount)}) and restored ${MONEY_LOCATION_LABELS[location]} & profit.`,
+    expense: existing,
+    nextState: {
+      balances: nextBalances,
+      cashTransactions: nextTransactions,
+    },
+  };
+}
+
+export function applyUpdateCapitalDeposit(
+  state: ExpenseState,
+  input: {
+    id: string;
+    amount: number;
+    description?: string;
+    location: MoneyLocation;
+    date: string;
+    category?: string;
+  }
+): ExpenseMutationResult {
+  const existing = state.cashTransactions.find(
+    (t) => t.id === input.id && t.type === 'CAPITAL_IN'
+  );
+  if (!existing) {
+    return { success: false, message: 'Capital deposit record not found.' };
+  }
+
+  const newAmount = roundMoney(input.amount);
+  if (!Number.isFinite(newAmount) || newAmount <= 0) {
+    return { success: false, message: 'Deposit amount must be greater than zero.' };
+  }
+  if (!input.date.trim()) {
+    return { success: false, message: 'Please select a valid deposit date.' };
+  }
+
+  const oldLocation = channelToLocation(existing.paymentMode);
+  const nextBalances: MoneyBalances = { ...state.balances };
+  if (oldLocation === input.location) {
+    const delta = newAmount - existing.amount;
+    nextBalances[oldLocation] = (nextBalances[oldLocation] ?? 0) + delta;
+  } else {
+    nextBalances[oldLocation] = (nextBalances[oldLocation] ?? 0) - existing.amount;
+    nextBalances[input.location] = (nextBalances[input.location] ?? 0) + newAmount;
+  }
+
+  const cleanCategory = input.category?.trim() || existing.category || 'Capital Addition';
+  const cleanDescription = input.description?.trim() || cleanCategory;
+  const updatedTx: CashTransaction = {
+    ...existing,
+    date: input.date.trim(),
+    category: cleanCategory,
+    amount: newAmount,
+    description: cleanDescription,
+    paymentMode: locationToChannel(input.location),
+  };
+
+  const nextTransactions = state.cashTransactions.map((t) =>
+    t.id === existing.id ? updatedTx : t
+  );
+
+  return {
+    success: true,
+    message: `Updated capital deposit to ${formatRupees(newAmount)} (${MONEY_LOCATION_LABELS[input.location]}).`,
+    expense: updatedTx,
+    nextState: {
+      balances: nextBalances,
+      cashTransactions: nextTransactions,
+    },
+  };
+}
+
+export function applyDeleteCapitalDeposit(
+  state: ExpenseState,
+  txId: string
+): ExpenseMutationResult {
+  const existing = state.cashTransactions.find(
+    (t) => t.id === txId && t.type === 'CAPITAL_IN'
+  );
+  if (!existing) {
+    return { success: false, message: 'Capital deposit record not found.' };
+  }
+
+  const location = channelToLocation(existing.paymentMode);
+  const nextBalances: MoneyBalances = {
+    ...state.balances,
+    [location]: (state.balances[location] ?? 0) - existing.amount,
+  };
+
+  const nextTransactions = state.cashTransactions.filter((t) => t.id !== txId);
+
+  return {
+    success: true,
+    message: `Deleted ${existing.category} (${formatRupees(existing.amount)}) and adjusted ${MONEY_LOCATION_LABELS[location]} & Base Capital.`,
     expense: existing,
     nextState: {
       balances: nextBalances,

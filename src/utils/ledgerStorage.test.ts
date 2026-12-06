@@ -281,5 +281,62 @@ test('older saved stock entries without newer fields normalize safely under chil
   assert.equal(loaded.stockLots[0].ratePerKg, 230);
   assert.equal(loaded.stockLots[0].remainingWeightKg, 85);
   assert.equal(loaded.stockLots[0].remainingBags, 0);
+  assert.deepEqual(loaded.loans, []);
+  assert.deepEqual(loaded.loanMovements, []);
+  assert.deepEqual(loaded.dailyCashHistory, []);
 });
+
+test('loans, loanMovements, and dailyCashHistory persist safely across round-trips', () => {
+  const mem = createMemoryStorage();
+  const defaults = makeSnapshot();
+  const snap = makeSnapshot({
+    updatedAt: 9500,
+    loans: [
+      {
+        id: 'loan-1',
+        date: '2026-12-06',
+        time: '10:15',
+        lenderName: 'Uncle Silva',
+        totalAmount: 50000,
+        unallocatedBalance: 20000,
+        allocatedAmount: 30000,
+        repaidAmount: 0,
+        remainingBalance: 50000,
+        status: 'ACTIVE',
+      },
+    ],
+    loanMovements: [
+      {
+        id: 'lmov-1',
+        loanId: 'loan-1',
+        lenderName: 'Uncle Silva',
+        date: '2026-12-06',
+        time: '10:20',
+        kind: 'ALLOCATE_TO_LOCATION',
+        location: 'WALLET',
+        amount: 30000,
+        locationBefore: 10000,
+        locationAfter: 40000,
+      },
+    ],
+    dailyCashHistory: [
+      {
+        date: '2026-12-06',
+        opening: { DRAWER: 10000, WALLET: 10000, BANK: 0, total: 20000 },
+        netChange: { DRAWER: 0, WALLET: 30000, BANK: 0, total: 30000 },
+        closing: { DRAWER: 10000, WALLET: 40000, BANK: 0, total: 50000 },
+      },
+    ],
+  });
+
+  assert.equal(writeSnapshotToLocalStorage(snap, mem), true);
+  const loaded = readSnapshotFromLocalStorage(defaults, mem);
+  assert.ok(loaded);
+  assert.equal(loaded.loans?.length, 1);
+  assert.equal(loaded.loanMovements?.length, 1);
+  assert.equal(loaded.loanMovements?.[0].locationBefore, 10000);
+  assert.equal(loaded.loanMovements?.[0].locationAfter, 40000);
+  assert.equal(loaded.dailyCashHistory?.length, 1);
+});
+
 

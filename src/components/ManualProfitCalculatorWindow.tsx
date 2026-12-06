@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ManualDailyProfitEntry, ManualProfitRow } from '../types';
 import { calculateManualDailyProfit, formatCurrency, formatWeight } from '../utils/tradingMath';
+import { roundMoney } from '../utils/treasuryMath';
 import { Calculator, Plus, Trash2, Save, RotateCcw, CheckCircle2, RefreshCw } from 'lucide-react';
 
 interface ManualProfitCalculatorWindowProps {
@@ -166,7 +167,7 @@ export const ManualProfitCalculatorWindow: React.FC<ManualProfitCalculatorWindow
           </div>
 
           {rows.map((row, idx) => {
-            const rowProfit = Math.round(
+            const rowProfit = roundMoney(
               Math.max(0, row.weightKg || 0) * (Number.isFinite(row.profitPerKg) ? row.profitPerKg : 0)
             );
 
@@ -197,7 +198,7 @@ export const ManualProfitCalculatorWindow: React.FC<ManualProfitCalculatorWindow
                     type="number"
                     inputMode="decimal"
                     min="0"
-                    step="0.5"
+                    step="any"
                     aria-label={`${row.label} weight in kg`}
                     value={row.weightKg === 0 ? '' : row.weightKg}
                     placeholder="0 kg"
@@ -223,7 +224,7 @@ export const ManualProfitCalculatorWindow: React.FC<ManualProfitCalculatorWindow
                     <input
                       type="number"
                       inputMode="decimal"
-                      step="1"
+                      step="any"
                       aria-label={`${row.label} manual profit per kg`}
                       value={row.profitPerKg === 0 ? '' : row.profitPerKg}
                       placeholder="e.g. 90"

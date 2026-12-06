@@ -276,7 +276,7 @@ export const TodayView: React.FC = () => {
               <span className="text-[11px] text-slate-400 font-semibold shrink-0">Rs.</span>
               <input
                 type="number"
-                step="0.01"
+                step="any"
                 min="0"
                 inputMode="decimal"
                 aria-label={`${item.itemName} buying rate Rs. per kg`}
@@ -307,7 +307,7 @@ export const TodayView: React.FC = () => {
               <span className="text-[11px] text-slate-400 font-semibold shrink-0">Rs.</span>
               <input
                 type="number"
-                step="0.01"
+                step="any"
                 min="0"
                 inputMode="decimal"
                 aria-label={`${item.itemName} default selling rate Rs. per kg`}

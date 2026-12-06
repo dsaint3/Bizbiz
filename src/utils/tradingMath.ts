@@ -184,9 +184,10 @@ export function reconcileCashDrawer(
  * Formats monetary amounts in Sri Lankan Rupees (Rs. / LKR, e.g., Rs. 150,000).
  */
 export function formatCurrency(amount: number, includeDecimals: boolean = false): string {
-  const num = isNaN(amount) ? 0 : amount;
+  const num = Number.isFinite(amount) ? Math.round(amount * 100) / 100 : 0;
+  const hasFraction = Math.abs(num % 1) > 0.001;
   const formattedNumber = new Intl.NumberFormat('en-LK', {
-    maximumFractionDigits: includeDecimals ? 2 : 0,
+    maximumFractionDigits: includeDecimals || hasFraction ? 2 : 0,
     minimumFractionDigits: includeDecimals ? 2 : 0,
   }).format(num);
   return `Rs. ${formattedNumber.trim()}`;
@@ -229,9 +230,9 @@ export function calculateLotSaleProfit(
     totalCostRaw += wt * buyRate;
   }
 
-  const totalRevenue = Math.round(totalWeightKg * validRate);
-  const totalCost = Math.round(totalCostRaw);
-  const grossProfit = totalRevenue - totalCost;
+  const totalRevenue = Math.round(totalWeightKg * validRate * 100) / 100;
+  const totalCost = Math.round(totalCostRaw * 100) / 100;
+  const grossProfit = Math.round((totalRevenue - totalCost) * 100) / 100;
   const weightedCostPerKg = totalWeightKg > 0 ? Math.round((totalCostRaw / totalWeightKg) * 100) / 100 : 0;
   const avgProfitPerKg = totalWeightKg > 0 ? Math.round((grossProfit / totalWeightKg) * 100) / 100 : 0;
 

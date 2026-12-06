@@ -5,7 +5,17 @@ import { formatCurrency, formatWeight, shiftLocalDateString } from '../utils/tra
 import { classifyStockItemKind, collectKnownOtherItemNames } from '../utils/stockDisplay';
 import { formatLastPriceHint, getLatestItemPriceHint } from '../utils/priceHistory';
 import { getSavedBuyingRateForItem } from '../utils/todayDashboard';
-import { computeBuyBillSummary, computeBuyLineTotal } from '../utils/transactionBill';
+import {
+  computeBuyBillSummary,
+  getExistingWarehouseStockKg,
+  LineFieldLastEdited,
+  LineTotalSolveTarget,
+  recalculateRowOnRateChange,
+  recalculateRowOnTotalChange,
+  recalculateRowOnWeightChange,
+  roundWeightKg,
+} from '../utils/transactionBill';
+import { roundMoney } from '../utils/treasuryMath';
 import { handleFocusCenterScroll, scrollElementIntoCenter } from '../utils/scrollHelpers';
 import {
   X,
@@ -30,6 +40,9 @@ interface BuyCartRow {
   customNameInput: string;
   weightInput: string;
   rateInput: string;
+  lineTotalInput: string;
+  lastEdited: LineFieldLastEdited;
+  totalSolveTarget?: LineTotalSolveTarget;
   rateManuallyEdited?: boolean;
 }
 
@@ -122,6 +135,9 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     customNameInput: '',
     weightInput: '',
     rateInput: getTodaySavedRateString(selection),
+    lineTotalInput: '',
+    lastEdited: 'weight',
+    totalSolveTarget: undefined,
     rateManuallyEdited: false,
   });
 
@@ -132,21 +148,39 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
 
   // Collapsed optional fields
   const [bagsCount, setBagsCount] = useState<number | ''>('');
-  const [unloadingLaborFee, setUnloadingLaborFee] = useState<number>(0);
-  const [weighScaleFee, setWeighScaleFee] = useState<number>(0);
+  const [unloadingLaborFeeInput, setUnloadingLaborFeeInput] = useState<string>('');
+  const [weighScaleFeeInput, setWeighScaleFeeInput] = useState<string>('');
   const [notes, setNotes] = useState('');
   const [showMoreDetails, setShowMoreDetails] = useState(false);
 
   // Payment terms
   const [paymentType, setPaymentType] = useState<'FULL_CASH' | 'PAY_LATER' | 'SPLIT'>('FULL_CASH');
-  const [advanceCashNow, setAdvanceCashNow] = useState<number | ''>('');
+  const [advanceCashNow, setAdvanceCashNow] = useState<string>('');
   const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
   const [dueDate, setDueDate] = useState<string>(() => shiftLocalDateString(3));
 
   const [error, setError] = useState<string | null>(null);
   const [successReceipt, setSuccessReceipt] = useState<BuyReceiptState | null>(null);
   const buyRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const weightInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const customNameInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const pendingScrollRowIdRef = useRef<string | null>(null);
+
+  const focusWeightInput = (rowId: string) => {
+    const existing = weightInputRefs.current[rowId];
+    if (existing) {
+      existing.focus();
+      existing.select?.();
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      const input = weightInputRefs.current[rowId];
+      if (input) {
+        input.focus();
+        input.select?.();
+      }
+    });
+  };
 
   useEffect(() => {
     if (isOpen && !successReceipt) {
@@ -154,14 +188,16 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
       setCartRows((prev) =>
         prev.map((row) => {
           const nextSelection = row.itemSelection || defaultFirstSelection;
-          if (row.rateManuallyEdited) {
+          if (row.rateManuallyEdited || row.lastEdited === 'total') {
             return nextSelection === row.itemSelection ? row : { ...row, itemSelection: nextSelection };
           }
           const prefilledRate = getTodaySavedRateString(nextSelection, row.customNameInput);
+          const calc = recalculateRowOnRateChange(row.weightInput, prefilledRate);
           return {
             ...row,
             itemSelection: nextSelection,
             rateInput: prefilledRate,
+            lineTotalInput: calc.lineTotalInput,
           };
         })
       );
@@ -212,6 +248,10 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     };
   };
 
+  const unloadingLaborFee = roundMoney(Math.max(0, parseFloat(unloadingLaborFeeInput) || 0));
+  const weighScaleFee = roundMoney(Math.max(0, parseFloat(weighScaleFeeInput) || 0));
+  const parsedAdvanceCashNow = roundMoney(Math.max(0, parseFloat(advanceCashNow) || 0));
+
   const billSummary = computeBuyBillSummary(
     cartRows.map((row, idx) => {
       const resolved = resolveRowItem(row);
@@ -229,7 +269,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     unloadingLaborFee,
     weighScaleFee,
     paymentType,
-    typeof advanceCashNow === 'number' ? advanceCashNow : 0
+    parsedAdvanceCashNow
   );
 
   const isCashInsufficient =
@@ -240,7 +280,6 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
       ? billSummary.actualCashPaid > bankBalance
       : billSummary.actualCashPaid > walletBalance);
 
-  const hasChilliInCart = cartRows.some((r) => resolveRowItem(r).isChilli);
   const hasValidCartRow = cartRows.some((row) => {
     const resolved = resolveRowItem(row);
     const wt = parseFloat(row.weightInput);
@@ -263,8 +302,54 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     setError(null);
   };
 
+  const getRowCropKey = (resolved: { varietyId?: string; itemName: string }): string =>
+    resolved.varietyId
+      ? `id:${resolved.varietyId}`
+      : `name:${resolved.itemName.trim().toLowerCase()}`;
+
+  const orderAddedByCrop = new Map<string, number>();
+  for (const r of cartRows) {
+    const resItem = resolveRowItem(r);
+    if (!resItem.itemName) continue;
+    const wt = parseFloat(r.weightInput);
+    if (!Number.isFinite(wt) || wt <= 0) continue;
+    const key = getRowCropKey(resItem);
+    orderAddedByCrop.set(key, roundWeightKg((orderAddedByCrop.get(key) || 0) + wt));
+  }
+
+  const handleSelectCrop = (rowId: string, nextSel: string) => {
+    if (!nextSel || nextSel === '__OTHER_PLACEHOLDER__') return;
+    if (nextSel === '__NEW__') {
+      pendingScrollRowIdRef.current = rowId;
+    }
+    const nextRate = getTodaySavedRateString(nextSel);
+    setCartRows((prev) =>
+      prev.map((r) => {
+        if (r.rowId !== rowId) return r;
+        const calc = recalculateRowOnRateChange(r.weightInput, nextRate);
+        return {
+          ...r,
+          itemSelection: nextSel,
+          customNameInput: '',
+          rateInput: nextRate,
+          lineTotalInput: calc.lineTotalInput,
+          lastEdited: r.weightInput.trim() ? 'price' : 'weight',
+          totalSolveTarget: undefined,
+          rateManuallyEdited: false,
+        };
+      })
+    );
+    setError(null);
+    if (nextSel === '__NEW__') {
+      window.setTimeout(() => {
+        customNameInputRefs.current[rowId]?.focus();
+      }, 40);
+    } else {
+      focusWeightInput(rowId);
+    }
+  };
+
   const handleAddRow = () => {
-    // Pick a sensible next default item so adding a 2nd item is super convenient
     const usedSelections = new Set(cartRows.map((r) => r.itemSelection));
     const allOptions = [
       ...chilliVarieties.map((v) => v.id),
@@ -276,6 +361,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     pendingScrollRowIdRef.current = newRow.rowId;
     setCartRows((prev) => [...prev, newRow]);
     setError(null);
+    focusWeightInput(newRow.rowId);
   };
 
   const handleRemoveRow = (rowId: string) => {
@@ -290,11 +376,6 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setError(null);
-
-    if (hasChilliInCart && !farmerName.trim()) {
-      setError('Farmer name is required');
-      return;
-    }
 
     const totalSacks = typeof bagsCount === 'number' && bagsCount > 0 ? Math.round(bagsCount) : 0;
     const payloadItems: Array<{
@@ -399,8 +480,8 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     setVillage('');
     setCartRows([makeEmptyRow(defaultFirstSelection)]);
     setBagsCount('');
-    setUnloadingLaborFee(0);
-    setWeighScaleFee(0);
+    setUnloadingLaborFeeInput('');
+    setWeighScaleFeeInput('');
     setShowMoreDetails(false);
     setPaymentType('FULL_CASH');
     setAdvanceCashNow('');
@@ -535,56 +616,21 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                 </div>
               )}
 
-              {/* Compact Farmer Name Input */}
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-0.5">
-                  <label htmlFor="buy-farmer-name" className="text-[11px] font-semibold text-slate-300">
-                    Farmer Name {hasChilliInCart ? '*' : ''}
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setFarmerName('Market Supplier')}
-                    className="text-[11px] font-semibold text-slate-400 hover:text-white cursor-pointer"
-                  >
-                    Use Market Supplier
-                  </button>
-                </div>
-                <input
-                  id="buy-farmer-name"
-                  data-testid="buy-farmer-name"
-                  type="text"
-                  list="recent-farmers-list"
-                  placeholder="e.g. K. Bandara"
-                  value={farmerName}
-                  onChange={(e) => {
-                    setFarmerName(e.target.value);
-                    setError(null);
-                  }}
-                  className="w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-sm font-medium text-white placeholder:text-slate-500 focus:outline-none focus:border-red-500"
-                />
-                <datalist id="recent-farmers-list">
-                  {recentFarmers.map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
-              </div>
-
-              {/* Multi-Item Calculator Bill Rows */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-300">
-                    Items ({cartRows.length})
-                  </span>
-                </div>
-
+              {/* Multi-Item Calculator Bill Rows (Core Fields in Foreground) */}
+              <div className="space-y-2.5">
                 {cartRows.map((row, idx) => {
                   const resolved = resolveRowItem(row);
-                  const wt = parseFloat(row.weightInput);
-                  const rate = parseFloat(row.rateInput);
-                  const lineTotal = computeBuyLineTotal(
-                    Number.isFinite(wt) ? wt : 0,
-                    Number.isFinite(rate) ? rate : 0
-                  );
+                  const baseWarehouseKg = resolved.itemName
+                    ? getExistingWarehouseStockKg(
+                        { varietyId: resolved.varietyId, itemName: resolved.itemName },
+                        varieties,
+                        stockLots
+                      )
+                    : 0;
+                  const orderAddedForCropKg = resolved.itemName
+                    ? orderAddedByCrop.get(getRowCropKey(resolved)) || 0
+                    : 0;
+                  const liveInStockKg = roundWeightKg(baseWarehouseKg + orderAddedForCropKg);
                   const priceHint = formatLastPriceHint(
                     getLatestItemPriceHint(
                       resolved.varietyId
@@ -595,235 +641,369 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                       manualMarketRates
                     )
                   );
+                  const activeTitle =
+                    resolved.itemName || (row.itemSelection === '__NEW__' ? 'New Item' : 'Select Crop');
+
+                  const isProduceSelected =
+                    row.itemSelection.startsWith('OTHER:') || row.itemSelection === '__NEW__';
+                  const produceDropdownValue = isProduceSelected
+                    ? row.itemSelection
+                    : '__OTHER_PLACEHOLDER__';
 
                   return (
-                    <div
-                      key={row.rowId}
-                      ref={(el) => {
-                        buyRowRefs.current[row.rowId] = el;
-                      }}
-                      data-testid={`buy-cart-row-${idx}`}
-                      className="bg-slate-950/90 border border-slate-700/80 rounded-xl p-3 space-y-2.5"
-                    >
-                      {/* Row Top: Item Picker + Remove */}
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1 min-w-0">
-                          <select
-                            aria-label={`Item ${idx + 1}`}
-                            data-testid={`buy-row-item-${idx}`}
-                            value={row.itemSelection}
-                            onChange={(e) => {
-                              const nextSel = e.target.value;
-                              if (nextSel === '__NEW__') {
-                                pendingScrollRowIdRef.current = row.rowId;
-                              }
-                              updateRow(row.rowId, {
-                                itemSelection: nextSel,
-                                customNameInput: '',
-                                rateInput: getTodaySavedRateString(nextSel),
-                                rateManuallyEdited: false,
-                              });
-                            }}
-                            className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-lg text-sm font-bold text-white cursor-pointer focus:outline-none focus:border-red-500"
-                          >
-                            {chilliVarieties.map((v) => (
-                              <option key={v.id} value={v.id}>
-                                {v.name} ({formatWeight(v.netKgInStock)} in stock)
-                              </option>
-                            ))}
-                            {knownOtherItems.map((name) => (
-                              <option key={name} value={`OTHER:${name}`}>
-                                {name}
-                              </option>
-                            ))}
-                            <option value="__NEW__">+ Add New Item...</option>
-                          </select>
+                    <React.Fragment key={row.rowId}>
+                      {idx > 0 && (
+                        <hr className="border-0 border-t-2 border-solid border-slate-500 my-4" />
+                      )}
+                      <div
+                        ref={(el) => {
+                          buyRowRefs.current[row.rowId] = el;
+                        }}
+                        data-testid={`buy-cart-row-${idx}`}
+                        className={`${
+                          idx % 2 === 0 ? 'bg-slate-900/95' : 'bg-slate-950/90'
+                        } border border-slate-800 rounded-xl p-3 sm:p-3.5 space-y-3`}
+                      >
+                        {/* Foreground Header: Item # Badge + Large Bold Active Crop Name + Remove */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-300 shrink-0">
+                              Item #{idx + 1}
+                            </span>
+                            <span
+                              data-testid={`buy-row-active-crop-${idx}`}
+                              className="text-lg sm:text-xl font-extrabold text-white tracking-tight truncate"
+                            >
+                              {activeTitle}
+                            </span>
+                          </div>
+                          {cartRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveRow(row.rowId)}
+                              aria-label={`Remove item ${idx + 1}`}
+                              data-testid={`buy-remove-row-${idx}`}
+                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-slate-800/80 hover:bg-rose-950/70 border border-slate-700 text-slate-400 hover:text-rose-300 cursor-pointer transition-colors shrink-0"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
 
-                        {cartRows.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveRow(row.rowId)}
-                            aria-label={`Remove item ${idx + 1}`}
-                            data-testid={`buy-remove-row-${idx}`}
-                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-slate-800 hover:bg-rose-950/70 border border-slate-700 text-slate-400 hover:text-rose-300 cursor-pointer transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
+                        {/* Quick-Tap Wanni / MICH Pills + Other Produce Selector */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {chilliVarieties.map((v) => {
+                            const isSelected = row.itemSelection === v.id;
+                            return (
+                              <button
+                                key={v.id}
+                                type="button"
+                                data-testid={`buy-row-pill-${idx}-${v.name.toLowerCase()}`}
+                                onClick={() => handleSelectCrop(row.rowId, v.id)}
+                                className={`min-h-[42px] px-3.5 py-2 rounded-lg border text-sm font-extrabold transition-colors cursor-pointer flex items-center gap-1.5 ${
+                                  isSelected
+                                    ? 'bg-white text-slate-950 border-white shadow-sm'
+                                    : 'bg-slate-800/80 border-slate-700 text-slate-200 hover:bg-slate-800 hover:border-slate-500'
+                                }`}
+                              >
+                                <span>{v.name}</span>
+                              </button>
+                            );
+                          })}
 
-                      {/* New Item Name Inline Input + Quick Produce Chips */}
-                      {row.itemSelection === '__NEW__' && (
-                        <div className="space-y-2 bg-slate-900/70 p-2.5 rounded-lg border border-slate-800">
-                          <input
-                            type="text"
-                            data-testid={`buy-row-new-name-${idx}`}
-                            placeholder="Type item name (e.g. Mango, Lady Fingers, Tomatoes, Lime)"
-                            value={row.customNameInput}
-                            onChange={(e) => {
-                              const nextTyped = e.target.value;
-                              updateRow(row.rowId, {
-                                customNameInput: nextTyped,
-                                ...(row.rateManuallyEdited
-                                  ? {}
-                                  : { rateInput: getTodaySavedRateString('__NEW__', nextTyped) }),
-                              });
-                            }}
-                            className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-lg text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-red-500"
-                          />
-                          <div className="flex flex-wrap gap-1.5">
-                            {PRODUCE_QUICK_SUGGESTIONS.map((preset) => {
-                              const existingMatch = knownOtherItems.find(
-                                (k) => k.toLowerCase() === preset.toLowerCase()
-                              );
-                              return (
-                                <button
-                                  key={preset}
-                                  type="button"
-                                  onClick={() => {
-                                    if (existingMatch) {
-                                      const nextSel = `OTHER:${existingMatch}`;
-                                      updateRow(row.rowId, {
-                                        itemSelection: nextSel,
-                                        customNameInput: '',
-                                        rateInput: getTodaySavedRateString(nextSel),
-                                        rateManuallyEdited: false,
-                                      });
-                                    } else {
-                                      updateRow(row.rowId, {
-                                        customNameInput: preset,
-                                        rateInput: getTodaySavedRateString('__NEW__', preset),
-                                        rateManuallyEdited: false,
-                                      });
-                                    }
-                                  }}
-                                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
-                                >
-                                  {existingMatch || preset}
-                                </button>
-                              );
-                            })}
+                          <div className="flex-1 min-w-[140px]">
+                            <select
+                              aria-label={`Item ${idx + 1}`}
+                              data-testid={`buy-row-item-${idx}`}
+                              value={produceDropdownValue}
+                              onChange={(e) => handleSelectCrop(row.rowId, e.target.value)}
+                              className={`w-full min-h-[42px] px-3 py-2 rounded-lg border text-xs sm:text-sm font-bold cursor-pointer focus:outline-none focus:border-white ${
+                                isProduceSelected
+                                  ? 'bg-slate-800 border-amber-400/80 text-white'
+                                  : 'bg-slate-900 border-slate-700 text-slate-300'
+                              }`}
+                            >
+                              <option value="__OTHER_PLACEHOLDER__" disabled>
+                                Other Produce...
+                              </option>
+                              {knownOtherItems.map((name) => (
+                                <option key={name} value={`OTHER:${name}`}>
+                                  {name}
+                                </option>
+                              ))}
+                              <option value="__NEW__">+ Add New Item...</option>
+                            </select>
                           </div>
                         </div>
-                      )}
 
-                      {/* Calculator Row: Weight (kg) × Unit Price (Rs./kg) = Rs. Line Total */}
-                      <div className="grid grid-cols-12 gap-2.5 items-end">
-                        <div className="col-span-6 sm:col-span-4">
-                          <label
-                            htmlFor={`buy-weight-${row.rowId}`}
-                            className="block text-[11px] font-semibold text-slate-300 mb-1"
-                          >
-                            Weight (kg)
-                          </label>
-                          <input
-                            id={`buy-weight-${row.rowId}`}
-                            data-testid={`buy-row-weight-${idx}`}
-                            type="number"
-                            inputMode="decimal"
-                            step="0.01"
-                            min="0.01"
-                            placeholder="0"
-                            value={row.weightInput}
-                            onChange={(e) =>
-                              updateRow(row.rowId, { weightInput: e.target.value })
-                            }
-                            className="w-full px-3 py-2 bg-slate-900 border border-slate-600 rounded-lg text-lg font-mono font-bold text-white tabular-nums focus:outline-none focus:border-red-400"
-                          />
-                        </div>
-
-                        <div className="col-span-6 sm:col-span-4">
-                          <label
-                            htmlFor={`buy-rate-${row.rowId}`}
-                            className="block text-[11px] font-semibold text-slate-300 mb-1"
-                          >
-                            Price (Rs./kg)
-                          </label>
-                          <input
-                            id={`buy-rate-${row.rowId}`}
-                            data-testid={`buy-row-rate-${idx}`}
-                            type="number"
-                            inputMode="decimal"
-                            step="any"
-                            min="0"
-                            placeholder="0"
-                            value={row.rateInput}
-                            onChange={(e) =>
-                              updateRow(row.rowId, {
-                                rateInput: e.target.value,
-                                rateManuallyEdited: true,
-                              })
-                            }
-                            className="w-full px-3 py-2 bg-slate-900 border border-slate-600 rounded-lg text-lg font-mono font-bold text-white tabular-nums focus:outline-none focus:border-red-400"
-                          />
-                        </div>
-
-                        <div className="col-span-12 sm:col-span-4 bg-slate-900/90 border border-slate-700/80 rounded-lg px-3 py-2 flex sm:flex-col items-center sm:items-end justify-between">
-                          <span className="text-[11px] font-medium text-slate-400">Line Total</span>
-                          <span
-                            data-testid={`buy-row-total-${idx}`}
-                            className="text-xl font-mono font-extrabold text-white tabular-nums"
-                          >
-                            = {formatCurrency(lineTotal)}
+                        {/* Compact Live Stock Helper Badge Below Crop Selection */}
+                        <div
+                          data-testid={`buy-row-stock-badge-${idx}`}
+                          className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-400 tabular-nums"
+                        >
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-950/80 border border-slate-800 text-slate-300">
+                            <span>In Stock:</span>
+                            <strong className="text-slate-100 font-semibold">
+                              {formatWeight(liveInStockKg)}
+                            </strong>
                           </span>
+                          {orderAddedForCropKg > 0.0005 && (
+                            <span className="text-[11px] text-emerald-400/90">
+                              (+{formatWeight(orderAddedForCropKg)} this order)
+                            </span>
+                          )}
                         </div>
-                      </div>
 
-                      {priceHint && (
-                        <p className="text-[11px] font-mono text-slate-400 tabular-nums">
-                          {priceHint}
-                        </p>
-                      )}
-                    </div>
+                        {/* New Item Name Inline Input + Quick Produce Chips */}
+                        {row.itemSelection === '__NEW__' && (
+                          <div className="space-y-2 bg-slate-900/70 p-2.5 rounded-lg border border-slate-800">
+                            <input
+                              ref={(el) => {
+                                customNameInputRefs.current[row.rowId] = el;
+                              }}
+                              type="text"
+                              data-testid={`buy-row-new-name-${idx}`}
+                              placeholder="Type item name (e.g. Mango, Lady Fingers, Tomatoes, Lime)"
+                              value={row.customNameInput}
+                              onChange={(e) => {
+                                const nextTyped = e.target.value;
+                                const nextPrefill = getTodaySavedRateString('__NEW__', nextTyped);
+                                updateRow(row.rowId, {
+                                  customNameInput: nextTyped,
+                                  ...(row.rateManuallyEdited || row.lastEdited === 'total'
+                                    ? {}
+                                    : recalculateRowOnRateChange(row.weightInput, nextPrefill)),
+                                });
+                              }}
+                              className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-lg text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-white"
+                            />
+                            <div className="flex flex-wrap gap-1.5">
+                              {PRODUCE_QUICK_SUGGESTIONS.map((preset) => {
+                                const existingMatch = knownOtherItems.find(
+                                  (k) => k.toLowerCase() === preset.toLowerCase()
+                                );
+                                return (
+                                  <button
+                                    key={preset}
+                                    type="button"
+                                    onClick={() => {
+                                      if (existingMatch) {
+                                        const nextSel = `OTHER:${existingMatch}`;
+                                        const nextRate = getTodaySavedRateString(nextSel);
+                                        const calc = recalculateRowOnRateChange(row.weightInput, nextRate);
+                                        updateRow(row.rowId, {
+                                          itemSelection: nextSel,
+                                          customNameInput: '',
+                                          rateInput: nextRate,
+                                          lineTotalInput: calc.lineTotalInput,
+                                          lastEdited: row.weightInput.trim() ? 'price' : 'weight',
+                                          totalSolveTarget: undefined,
+                                          rateManuallyEdited: false,
+                                        });
+                                      } else {
+                                        const nextRate = getTodaySavedRateString('__NEW__', preset);
+                                        const calc = recalculateRowOnRateChange(row.weightInput, nextRate);
+                                        updateRow(row.rowId, {
+                                          customNameInput: preset,
+                                          rateInput: nextRate,
+                                          lineTotalInput: calc.lineTotalInput,
+                                          lastEdited: row.weightInput.trim() ? 'price' : 'weight',
+                                          totalSolveTarget: undefined,
+                                          rateManuallyEdited: false,
+                                        });
+                                      }
+                                      focusWeightInput(row.rowId);
+                                    }}
+                                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
+                                  >
+                                    {existingMatch || preset}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Calculator Row: Weight (kg) × Price (Rs./kg) = Editable Line Total (Visual Foreground) */}
+                        <div className="grid grid-cols-12 gap-2.5 items-end">
+                          <div className="col-span-6 sm:col-span-4">
+                            <label
+                              htmlFor={`buy-weight-${row.rowId}`}
+                              className="block text-xs font-bold text-white mb-1"
+                            >
+                              Weight (kg)
+                            </label>
+                            <input
+                              ref={(el) => {
+                                weightInputRefs.current[row.rowId] = el;
+                              }}
+                              id={`buy-weight-${row.rowId}`}
+                              data-testid={`buy-row-weight-${idx}`}
+                              type="number"
+                              inputMode="decimal"
+                              step="any"
+                              min="0"
+                              placeholder="0"
+                              value={row.weightInput}
+                              onChange={(e) => {
+                                const calc = recalculateRowOnWeightChange(
+                                  e.target.value,
+                                  row.rateInput
+                                );
+                                updateRow(row.rowId, {
+                                  weightInput: calc.weightInput,
+                                  lineTotalInput: calc.lineTotalInput,
+                                  lastEdited: calc.lastEdited,
+                                  totalSolveTarget: undefined,
+                                });
+                              }}
+                              className="w-full px-3 py-2.5 bg-slate-900 border-2 border-slate-600 rounded-lg text-xl font-mono font-extrabold text-white tabular-nums focus:outline-none focus:border-white"
+                            />
+                          </div>
+
+                          <div className="col-span-6 sm:col-span-4">
+                            <label
+                              htmlFor={`buy-rate-${row.rowId}`}
+                              className="block text-xs font-bold text-white mb-1"
+                            >
+                              Price (Rs./kg)
+                            </label>
+                            <input
+                              id={`buy-rate-${row.rowId}`}
+                              data-testid={`buy-row-rate-${idx}`}
+                              type="number"
+                              inputMode="decimal"
+                              step="any"
+                              min="0"
+                              placeholder="0"
+                              value={row.rateInput}
+                              onChange={(e) => {
+                                const calc = recalculateRowOnRateChange(
+                                  row.weightInput,
+                                  e.target.value
+                                );
+                                updateRow(row.rowId, {
+                                  rateInput: calc.rateInput,
+                                  lineTotalInput: calc.lineTotalInput,
+                                  lastEdited: calc.lastEdited,
+                                  totalSolveTarget: undefined,
+                                  rateManuallyEdited: true,
+                                });
+                              }}
+                              className="w-full px-3 py-2.5 bg-slate-900 border-2 border-slate-600 rounded-lg text-xl font-mono font-extrabold text-white tabular-nums focus:outline-none focus:border-white"
+                            />
+                          </div>
+
+                          <div className="col-span-12 sm:col-span-4">
+                            <label
+                              htmlFor={`buy-total-${row.rowId}`}
+                              className="block text-xs font-bold text-white mb-1"
+                            >
+                              Line Total (Rs.)
+                            </label>
+                            <input
+                              id={`buy-total-${row.rowId}`}
+                              data-testid={`buy-row-total-${idx}`}
+                              type="number"
+                              inputMode="decimal"
+                              step="any"
+                              min="0"
+                              placeholder="0"
+                              value={row.lineTotalInput}
+                              onChange={(e) => {
+                                const calc = recalculateRowOnTotalChange(
+                                  e.target.value,
+                                  row.weightInput,
+                                  row.rateInput,
+                                  row.lastEdited,
+                                  row.totalSolveTarget
+                                );
+                                updateRow(row.rowId, {
+                                  weightInput: calc.weightInput,
+                                  rateInput: calc.rateInput,
+                                  lineTotalInput: calc.lineTotalInput,
+                                  lastEdited: calc.lastEdited,
+                                  totalSolveTarget: calc.totalSolveTarget,
+                                  ...(calc.rateDerivedFromTotal ? { rateManuallyEdited: true } : {}),
+                                });
+                              }}
+                              className="w-full px-3 py-2.5 bg-slate-900 border-2 border-slate-600 rounded-lg text-xl font-mono font-extrabold text-white tabular-nums focus:outline-none focus:border-white"
+                            />
+                          </div>
+                        </div>
+
+                        {priceHint && (
+                          <p className="text-[11px] font-mono text-slate-500 tabular-nums">
+                            {priceHint}
+                          </p>
+                        )}
+                      </div>
+                    </React.Fragment>
                   );
                 })}
+
+                <hr className="border-0 border-t-2 border-solid border-slate-500 my-4" />
 
                 <button
                   type="button"
                   data-testid="buy-add-item-btn"
                   onClick={handleAddRow}
-                  className="w-full py-2.5 px-3 rounded-xl border border-dashed border-slate-600 hover:border-red-500/70 bg-slate-950/60 hover:bg-slate-800/70 text-sm font-bold text-slate-200 hover:text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-3 rounded-xl border border-dashed border-slate-700 hover:border-slate-500 bg-slate-950/60 hover:bg-slate-800/70 text-sm font-bold text-slate-200 hover:text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <Plus className="w-4 h-4 text-red-400" />
+                  <Plus className="w-4 h-4 text-slate-300" />
                   <span>Add Item</span>
                 </button>
               </div>
 
-              {/* High-Contrast Grand Total Calculator Display */}
-              <div className="bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
-                <div>
-                  <span className="text-xs font-semibold text-slate-300 block">
-                    Grand Total
-                  </span>
-                  <span className="text-xs font-mono text-slate-400 tabular-nums">
-                    {formatWeight(billSummary.totalWeightKg)}
-                    {billSummary.totalFees > 0
-                      ? ` · Fees −${formatCurrency(billSummary.totalFees)}`
-                      : ''}
-                  </span>
+              {/* Optional Farmer Name Placed Below Items (Defaults to Market Supplier) */}
+              <div className="pt-0.5">
+                <div className="flex items-center justify-between gap-2 mb-0.5">
+                  <label htmlFor="buy-farmer-name" className="text-[11px] font-medium text-slate-400">
+                    Farmer Name (Optional)
+                  </label>
+                  {farmerName.trim() !== '' && (
+                    <button
+                      type="button"
+                      onClick={() => setFarmerName('')}
+                      className="text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Clear (Market Supplier)
+                    </button>
+                  )}
                 </div>
-                <span
-                  data-testid="buy-grand-total"
-                  className="text-2xl sm:text-3xl font-mono font-extrabold text-white tabular-nums"
-                >
-                  {formatCurrency(billSummary.netTotalPayable)}
-                </span>
+                <input
+                  id="buy-farmer-name"
+                  data-testid="buy-farmer-name"
+                  type="text"
+                  list="recent-farmers-list"
+                  placeholder="Market Supplier"
+                  value={farmerName}
+                  onChange={(e) => {
+                    setFarmerName(e.target.value);
+                    setError(null);
+                  }}
+                  className="w-full px-3 py-1.5 bg-slate-900/80 border border-slate-800 rounded-lg text-sm font-medium text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-slate-500"
+                />
+                <datalist id="recent-farmers-list">
+                  {recentFarmers.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
               </div>
 
-              {/* Compact Payment Terms & Money Location Pills */}
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5">
+              {/* Toned-Down Secondary Payment Terms & Money Location Controls */}
+              <div className="bg-slate-950/80 border border-slate-800/80 rounded-xl p-3 space-y-2.5">
                 <div className="space-y-1.5">
-                  <span className="block text-xs font-semibold text-slate-300">Payment Terms</span>
+                  <span className="block text-[11px] font-semibold text-slate-400">Payment Terms</span>
                   <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       data-testid="buy-payment-paid-now"
                       onClick={() => setPaymentType('FULL_CASH')}
-                      className={`py-2 px-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                      className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                         paymentType === 'FULL_CASH'
-                          ? 'bg-emerald-950/80 border-emerald-500 text-emerald-300'
-                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-slate-800 border-slate-400 text-white'
+                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       Paid Now
@@ -832,10 +1012,10 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                       type="button"
                       data-testid="buy-payment-pay-later"
                       onClick={() => setPaymentType('PAY_LATER')}
-                      className={`py-2 px-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                      className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                         paymentType === 'PAY_LATER'
-                          ? 'bg-amber-950/80 border-amber-500 text-amber-300'
-                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-slate-800 border-amber-500/70 text-amber-200'
+                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       Pay Later
@@ -844,10 +1024,10 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                       type="button"
                       data-testid="buy-payment-split"
                       onClick={() => setPaymentType('SPLIT')}
-                      className={`py-2 px-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                      className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                         paymentType === 'SPLIT'
-                          ? 'bg-blue-950/80 border-blue-500 text-blue-300'
-                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-slate-800 border-slate-400 text-white'
+                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       Split
@@ -865,14 +1045,13 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                         id="buy-advance-cash"
                         type="number"
                         inputMode="decimal"
+                        step="any"
                         min="0"
                         max={billSummary.netTotalPayable}
                         placeholder={`Max: ${billSummary.netTotalPayable}`}
                         value={advanceCashNow}
-                        onChange={(e) =>
-                          setAdvanceCashNow(e.target.value === '' ? '' : parseFloat(e.target.value))
-                        }
-                        className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white font-mono font-bold focus:outline-none focus:border-blue-500"
+                        onChange={(e) => setAdvanceCashNow(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white font-mono font-bold focus:outline-none focus:border-slate-400"
                       />
                     </div>
                     <div>
@@ -886,24 +1065,20 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
 
                 {paymentType !== 'PAY_LATER' && (
                   <div className="space-y-1.5 pt-0.5">
-                    <span className="block text-xs font-semibold text-slate-300">Money Location</span>
+                    <span className="block text-[11px] font-semibold text-slate-400">Money Location</span>
                     <div className="grid grid-cols-3 gap-2">
                       <button
                         type="button"
                         data-testid="buy-location-drawer"
                         onClick={() => setPaymentModeForCash('CASH')}
-                        className={`py-2 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
                           paymentModeForCash === 'CASH'
-                            ? 'bg-emerald-600 border-emerald-500 text-white font-bold'
-                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
+                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
+                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
                         }`}
                       >
                         <div className="text-xs leading-tight">Drawer</div>
-                        <div
-                          className={`text-[10px] font-mono tabular-nums mt-0.5 truncate ${
-                            paymentModeForCash === 'CASH' ? 'text-emerald-100' : 'text-slate-400'
-                          }`}
-                        >
+                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
                           {formatCurrency(drawerCash)}
                         </div>
                       </button>
@@ -911,18 +1086,14 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                         type="button"
                         data-testid="buy-location-bank"
                         onClick={() => setPaymentModeForCash('BANK_UPI')}
-                        className={`py-2 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
                           paymentModeForCash === 'BANK_UPI'
-                            ? 'bg-blue-600 border-blue-500 text-white font-bold'
-                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
+                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
+                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
                         }`}
                       >
                         <div className="text-xs leading-tight">Bank</div>
-                        <div
-                          className={`text-[10px] font-mono tabular-nums mt-0.5 truncate ${
-                            paymentModeForCash === 'BANK_UPI' ? 'text-blue-100' : 'text-slate-400'
-                          }`}
-                        >
+                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
                           {formatCurrency(bankBalance)}
                         </div>
                       </button>
@@ -930,18 +1101,14 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                         type="button"
                         data-testid="buy-location-wallet"
                         onClick={() => setPaymentModeForCash('WALLET')}
-                        className={`py-2 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
                           paymentModeForCash === 'WALLET'
-                            ? 'bg-violet-600 border-violet-500 text-white font-bold'
-                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
+                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
+                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
                         }`}
                       >
                         <div className="text-xs leading-tight">Wallet</div>
-                        <div
-                          className={`text-[10px] font-mono tabular-nums mt-0.5 truncate ${
-                            paymentModeForCash === 'WALLET' ? 'text-violet-100' : 'text-slate-400'
-                          }`}
-                        >
+                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
                           {formatCurrency(walletBalance)}
                         </div>
                       </button>
@@ -1080,10 +1247,11 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                           id="buy-unloading-fee"
                           type="number"
                           inputMode="decimal"
+                          step="any"
                           min="0"
-                          value={unloadingLaborFee || ''}
+                          value={unloadingLaborFeeInput}
                           placeholder="0"
-                          onChange={(e) => setUnloadingLaborFee(parseInt(e.target.value, 10) || 0)}
+                          onChange={(e) => setUnloadingLaborFeeInput(e.target.value)}
                           className="w-full px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white font-mono"
                         />
                       </div>
@@ -1095,10 +1263,11 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                           id="buy-scale-fee"
                           type="number"
                           inputMode="decimal"
+                          step="any"
                           min="0"
-                          value={weighScaleFee || ''}
+                          value={weighScaleFeeInput}
                           placeholder="0"
-                          onChange={(e) => setWeighScaleFee(parseInt(e.target.value, 10) || 0)}
+                          onChange={(e) => setWeighScaleFeeInput(e.target.value)}
                           className="w-full px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white font-mono"
                         />
                       </div>

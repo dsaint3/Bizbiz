@@ -11,6 +11,9 @@ import {
   MoneyTransfer,
   ProfitPayout,
   ManualMarketRateEntry,
+  LoanRecord,
+  LoanMovement,
+  DailyCashHistoryEntry,
 } from '../types';
 import { normalizeLegacyNamesInSnapshot } from './legacyNameCleanup';
 
@@ -42,6 +45,9 @@ export interface PersistedLedgerSnapshot {
   eodHistory: EodReconciliation[];
   buyerContacts: BuyerContact[];
   manualMarketRates?: ManualMarketRateEntry[];
+  loans?: LoanRecord[];
+  loanMovements?: LoanMovement[];
+  dailyCashHistory?: DailyCashHistoryEntry[];
 }
 
 export interface StorageLike {
@@ -66,6 +72,9 @@ const LEGACY_KEYS = [
   'eod',
   'buyerContacts',
   'manualMarketRates',
+  'loans',
+  'loanMovements',
+  'dailyCashHistory',
 ] as const;
 
 export function createEmptyLedgerSnapshot(
@@ -92,6 +101,9 @@ export function createEmptyLedgerSnapshot(
     eodHistory: [],
     buyerContacts: [],
     manualMarketRates: [],
+    loans: [],
+    loanMovements: [],
+    dailyCashHistory: [],
   };
 }
 
@@ -197,6 +209,9 @@ export function normalizeLedgerSnapshot(
     eodHistory: Array.isArray(raw.eodHistory) ? raw.eodHistory : [],
     buyerContacts: Array.isArray(raw.buyerContacts) ? raw.buyerContacts : [],
     manualMarketRates: Array.isArray(raw.manualMarketRates) ? raw.manualMarketRates : [],
+    loans: Array.isArray(raw.loans) ? raw.loans : [],
+    loanMovements: Array.isArray(raw.loanMovements) ? raw.loanMovements : [],
+    dailyCashHistory: Array.isArray(raw.dailyCashHistory) ? raw.dailyCashHistory : [],
   };
   return normalizeLegacyNamesInSnapshot(normalized);
 }
@@ -220,7 +235,10 @@ export function isValidLedgerSnapshot(data: unknown): data is PersistedLedgerSna
     (candidate.walletBalance === undefined || typeof candidate.walletBalance === 'number') &&
     (candidate.moneyTransfers === undefined || Array.isArray(candidate.moneyTransfers)) &&
     (candidate.profitPayouts === undefined || Array.isArray(candidate.profitPayouts)) &&
-    (candidate.manualMarketRates === undefined || Array.isArray(candidate.manualMarketRates))
+    (candidate.manualMarketRates === undefined || Array.isArray(candidate.manualMarketRates)) &&
+    (candidate.loans === undefined || Array.isArray(candidate.loans)) &&
+    (candidate.loanMovements === undefined || Array.isArray(candidate.loanMovements)) &&
+    (candidate.dailyCashHistory === undefined || Array.isArray(candidate.dailyCashHistory))
   );
 }
 
@@ -343,6 +361,9 @@ export function readSnapshotFromLocalStorage(
       eodHistory: readKey('eod', fallbackDefaults.eodHistory),
       buyerContacts: readKey('buyerContacts', fallbackDefaults.buyerContacts),
       manualMarketRates: readKey('manualMarketRates', fallbackDefaults.manualMarketRates ?? []),
+      loans: readKey('loans', fallbackDefaults.loans ?? []),
+      loanMovements: readKey('loanMovements', fallbackDefaults.loanMovements ?? []),
+      dailyCashHistory: readKey('dailyCashHistory', fallbackDefaults.dailyCashHistory ?? []),
     };
 
     return isValidLedgerSnapshot(assembled) ? normalizeLedgerSnapshot(assembled) : null;
@@ -377,6 +398,15 @@ export function writeSnapshotToLocalStorage(
     storage.setItem(
       `${LEGACY_STORAGE_PREFIX}_manualMarketRates`,
       JSON.stringify(snapshot.manualMarketRates ?? [])
+    );
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_loans`, JSON.stringify(snapshot.loans ?? []));
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_loanMovements`,
+      JSON.stringify(snapshot.loanMovements ?? [])
+    );
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_dailyCashHistory`,
+      JSON.stringify(snapshot.dailyCashHistory ?? [])
     );
     return true;
   } catch (err) {

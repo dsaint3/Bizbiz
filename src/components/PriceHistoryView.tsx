@@ -7,6 +7,7 @@ import {
   normalizePriceItemIdentity,
 } from '../utils/priceHistory';
 import { formatWeight } from '../utils/tradingMath';
+import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import {
   Plus,
   TrendingUp,
@@ -801,7 +802,7 @@ export const PriceHistoryView: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveMarketRate} className="p-4 space-y-3.5">
+            <form onSubmit={handleSaveMarketRate} onFocusCapture={handleFocusCenterScroll} className="p-4 space-y-3.5">
               {modalError && (
                 <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-800 text-rose-200 text-xs flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -898,8 +899,8 @@ export const PriceHistoryView: React.FC = () => {
                     id="market-rate-buy"
                     type="number"
                     inputMode="decimal"
-                    min="1"
-                    step="0.01"
+                    min="0"
+                    step="any"
                     placeholder="e.g. 850"
                     value={modalBuyRate}
                     onChange={(e) => setModalBuyRate(e.target.value)}
@@ -918,8 +919,8 @@ export const PriceHistoryView: React.FC = () => {
                     id="market-rate-sell"
                     type="number"
                     inputMode="decimal"
-                    min="1"
-                    step="0.01"
+                    min="0"
+                    step="any"
                     placeholder="e.g. 980"
                     value={modalSellRate}
                     onChange={(e) => setModalSellRate(e.target.value)}

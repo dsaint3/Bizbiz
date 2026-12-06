@@ -14,10 +14,16 @@ import {
   buildSellCatalog,
   buildSellPriceBatchGroups,
   groupResolvedSellLinesForSaleSubmission,
+  LineFieldLastEdited,
+  LineTotalSolveTarget,
+  recalculateRowOnRateChange,
+  recalculateRowOnTotalChange,
+  recalculateRowOnWeightChange,
   resolveSellCartSummary,
   roundWeightKg,
   SellBatchSelectionMode,
 } from '../utils/transactionBill';
+import { roundMoney } from '../utils/treasuryMath';
 import { downloadReceiptPNG, sendReceiptViaWhatsApp } from '../utils/receiptGenerator';
 import {
   X,
@@ -52,6 +58,9 @@ interface SellCartRow {
   selectedLotId?: string;
   weightInput: string;
   sellRateInput: string;
+  lineTotalInput: string;
+  lastEdited: LineFieldLastEdited;
+  totalSolveTarget?: LineTotalSolveTarget;
 }
 
 const RETAIL_WEIGHT_CHIPS: Array<{ label: string; kg: number; valueStr: string }> = [
@@ -91,7 +100,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
 
   // Payment terms
   const [paymentType, setPaymentType] = useState<'FULL_CASH' | 'SPLIT' | 'FULL_CREDIT'>('FULL_CASH');
-  const [cashReceivedNow, setCashReceivedNow] = useState<number | ''>('');
+  const [cashReceivedNow, setCashReceivedNow] = useState<string>('');
   const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
   const [dueDate, setDueDate] = useState<string>(() => shiftLocalDateString(2));
   const [notes, setNotes] = useState('');
@@ -99,7 +108,24 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [successReceipt, setSuccessReceipt] = useState<BuyerSale | null>(null);
   const sellRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const weightInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const pendingScrollRowIdRef = useRef<string | null>(null);
+
+  const focusWeightInput = (rowId: string) => {
+    const existing = weightInputRefs.current[rowId];
+    if (existing) {
+      existing.focus();
+      existing.select?.();
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      const input = weightInputRefs.current[rowId];
+      if (input) {
+        input.focus();
+        input.select?.();
+      }
+    });
+  };
 
   const catalog = useMemo(
     () => buildSellCatalog(varieties, stockLots, showEmptyBatches),
@@ -108,6 +134,18 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
 
   const activeCatalogItems = useMemo(
     () => catalog.items.filter((i) => !i.isEmpty),
+    [catalog]
+  );
+
+  const primaryChilliCatalogItems = useMemo(
+    () =>
+      catalog.items.filter((i) => classifyStockItemKind(i.variety.id, i.displayName) !== 'OTHER'),
+    [catalog]
+  );
+
+  const otherProduceCatalogItems = useMemo(
+    () =>
+      catalog.items.filter((i) => classifyStockItemKind(i.variety.id, i.displayName) === 'OTHER'),
     [catalog]
   );
 
@@ -138,6 +176,9 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
         selectionMode: 'ALL_FIFO',
         weightInput: '',
         sellRateInput: '',
+        lineTotalInput: '',
+        lastEdited: 'weight',
+        totalSolveTarget: undefined,
       };
     }
 
@@ -176,6 +217,9 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
         entry.displayName,
         entry.variety.benchmarkMarketRate || 0
       ),
+      lineTotalInput: '',
+      lastEdited: 'weight',
+      totalSolveTarget: undefined,
     };
   };
 
@@ -235,7 +279,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     }),
     catalog.items,
     paymentType,
-    typeof cashReceivedNow === 'number' ? cashReceivedNow : 0
+    roundMoney(Math.max(0, parseFloat(cashReceivedNow) || 0))
   );
 
   const marginPercent =
@@ -255,8 +299,11 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
   };
 
   const handleChangeRowVariety = (rowId: string, nextVarietyId: string) => {
+    if (!nextVarietyId || nextVarietyId === '__OTHER_PLACEHOLDER__' || nextVarietyId === '__NONE__') {
+      return;
+    }
     const entry = catalog.items.find((i) => i.variety.id === nextVarietyId);
-    if (!entry) return;
+    if (!entry || entry.isEmpty) return;
     const priceGroups = buildSellPriceBatchGroups(entry.activeLots);
     const suggestedRate = getSuggestedSellRate(
       entry.variety.id,
@@ -270,7 +317,11 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
       selectedLotId: undefined,
       weightInput: '',
       sellRateInput: suggestedRate,
+      lineTotalInput: '',
+      lastEdited: 'weight',
+      totalSolveTarget: undefined,
     });
+    focusWeightInput(rowId);
   };
 
   const handleAddRow = () => {
@@ -279,26 +330,80 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     let targetVarietyId = activeCatalogItems[0].variety.id;
     let targetBuyRate: number | undefined;
 
+    // Check remaining crop/group availability after existing rows
+    const usedByCrop = new Map<string, number>();
+    for (const r of sellRows) {
+      const wt = parseFloat(r.weightInput);
+      if (Number.isFinite(wt) && wt > 0) {
+        usedByCrop.set(r.varietyId, roundWeightKg((usedByCrop.get(r.varietyId) || 0) + wt));
+      }
+    }
+
     const unusedItem = activeCatalogItems.find(
-      (item) => !sellRows.some((r) => r.varietyId === item.variety.id)
+      (item) =>
+        !sellRows.some((r) => r.varietyId === item.variety.id) &&
+        item.totalAvailableKg - (usedByCrop.get(item.variety.id) || 0) > 0.0005
     );
     if (unusedItem) {
       targetVarietyId = unusedItem.variety.id;
     } else {
+      // Simulate availability for a hypothetical next row so depleted batches aren't picked
+      const probeRows = [
+        ...sellRows.map((row) => {
+          const wt = parseFloat(row.weightInput);
+          const rate = parseFloat(row.sellRateInput);
+          return {
+            rowId: row.rowId,
+            varietyId: row.varietyId,
+            selectionMode: row.selectionMode,
+            selectedBuyRate: row.selectedBuyRate,
+            selectedLotId: row.selectedLotId,
+            weightKg: Number.isFinite(wt) && wt > 0 ? roundWeightKg(wt) : 0,
+            sellRatePerKg: Number.isFinite(rate) && rate > 0 ? rate : 0,
+          };
+        }),
+      ];
+
+      let foundNonDepleted = false;
       for (const item of activeCatalogItems) {
-        const groups = buildSellPriceBatchGroups(item.activeLots);
-        const unusedGroup = groups.find(
+        const remCropKg = roundWeightKg(
+          item.totalAvailableKg - (usedByCrop.get(item.variety.id) || 0)
+        );
+        if (remCropKg <= 0.0005) continue;
+
+        const probeSummary = resolveSellCartSummary(
+          [
+            ...probeRows,
+            {
+              rowId: '__probe__',
+              varietyId: item.variety.id,
+              selectionMode: 'ALL_FIFO',
+              weightKg: 0,
+              sellRatePerKg: 0,
+            },
+          ],
+          catalog.items
+        );
+        const probeLine = probeSummary.lines[probeSummary.lines.length - 1];
+        const availableGroup = probeLine?.priceGroupsForLine.find(
           (g) =>
+            g.totalWeightKg > 0.0005 &&
             !sellRows.some(
               (r) =>
                 r.varietyId === item.variety.id &&
                 r.selectedBuyRate === g.ratePerKg
             )
         );
-        if (unusedGroup) {
+        if (availableGroup) {
           targetVarietyId = item.variety.id;
-          targetBuyRate = unusedGroup.ratePerKg;
+          targetBuyRate = availableGroup.ratePerKg;
+          foundNonDepleted = true;
           break;
+        }
+        if (!foundNonDepleted) {
+          targetVarietyId = item.variety.id;
+          targetBuyRate = undefined;
+          foundNonDepleted = true;
         }
       }
     }
@@ -307,6 +412,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     pendingScrollRowIdRef.current = newRow.rowId;
     setSellRows((prev) => [...prev, newRow]);
     setError(null);
+    focusWeightInput(newRow.rowId);
   };
 
   const handleRemoveRow = (rowId: string) => {
@@ -659,14 +765,28 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                       activeCatalogItems[0];
                     const activeLots = catItem?.activeLots || [];
                     const emptyLots = showEmptyBatches ? catItem?.emptyLots || [] : [];
-                    const priceGroups = buildSellPriceBatchGroups(activeLots);
 
                     const computedLine = billSummary.lines[idx];
+                    const priceGroups =
+                      computedLine?.priceGroupsForLine || buildSellPriceBatchGroups(activeLots);
                     const availableCropKg =
                       computedLine?.availableCropKgOnLine ??
                       (catItem ? Math.max(0, catItem.totalAvailableKg) : 0);
                     const availableSelectedKg =
                       computedLine?.availableSelectedKgOnLine ?? availableCropKg;
+
+                    const totalUsedInOrderForCrop = catItem
+                      ? sellRows.reduce((sum, r) => {
+                          if (r.varietyId !== catItem.variety.id) return sum;
+                          const rw = parseFloat(r.weightInput);
+                          return Number.isFinite(rw) && rw > 0
+                            ? roundWeightKg(sum + roundWeightKg(rw))
+                            : sum;
+                        }, 0)
+                      : 0;
+                    const liveRemainingInStockKg = catItem
+                      ? Math.max(0, roundWeightKg(catItem.totalAvailableKg - totalUsedInOrderForCrop))
+                      : 0;
 
                     const selectedGroup =
                       row.selectionMode !== 'ALL_FIFO' && row.selectedBuyRate !== undefined
@@ -676,7 +796,8 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                         : undefined;
 
                     const weightedCropAvgBuyRate =
-                      catItem && catItem.totalAvailableKg > 0 && activeLots.length > 0
+                      computedLine?.fifoAvgBuyRateForLine ??
+                      (catItem && catItem.totalAvailableKg > 0 && activeLots.length > 0
                         ? Math.round(
                             (activeLots.reduce(
                               (sum, l) => sum + l.remainingWeightKg * l.ratePerKg,
@@ -685,7 +806,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                               activeLots.reduce((sum, l) => sum + l.remainingWeightKg, 0)) *
                               100
                           ) / 100
-                        : catItem?.variety.avgCostPerKg || 0;
+                        : catItem?.variety.avgCostPerKg || 0);
 
                     const priceHint = catItem
                       ? formatLastPriceHint(
@@ -698,432 +819,627 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                         )
                       : null;
 
+                    const isOtherProduceSelected = Boolean(
+                      catItem &&
+                        classifyStockItemKind(catItem.variety.id, catItem.displayName) === 'OTHER'
+                    );
+                    const produceDropdownValue =
+                      isOtherProduceSelected && catItem ? catItem.variety.id : '__OTHER_PLACEHOLDER__';
+
                     return (
-                      <div
-                        key={row.rowId}
-                        ref={(el) => {
-                          sellRowRefs.current[row.rowId] = el;
-                        }}
-                        data-testid={`sell-cart-row-${idx}`}
-                        className={`bg-slate-950/90 border rounded-xl p-3 space-y-3 ${
-                          computedLine?.isOverAllocated
-                            ? 'border-rose-500/80'
-                            : 'border-slate-700/80'
-                        }`}
-                      >
-                        {/* Row Item Picker + Remove */}
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 min-w-0">
-                            <select
-                              aria-label={`Sell item ${idx + 1}`}
-                              data-testid={`sell-row-item-${idx}`}
-                              value={catItem?.variety.id || ''}
-                              onChange={(e) => handleChangeRowVariety(row.rowId, e.target.value)}
-                              className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-lg text-sm font-bold text-white cursor-pointer focus:outline-none focus:border-emerald-500"
-                            >
-                              {catalog.items.map((item) => (
-                                <option
-                                  key={item.variety.id}
-                                  value={item.variety.id}
-                                  disabled={item.isEmpty}
-                                >
-                                  {item.displayName} — {formatWeight(item.totalAvailableKg)}
-                                  {item.totalAvailableBags > 0 ? ` (${item.totalAvailableBags} bags)` : ''}
-                                  {item.isEmpty ? ' [Empty]' : ''}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          {sellRows.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveRow(row.rowId)}
-                              aria-label={`Remove item ${idx + 1}`}
-                              data-testid={`sell-remove-row-${idx}`}
-                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-slate-800 hover:bg-rose-950/70 border border-slate-700 text-slate-400 hover:text-rose-300 cursor-pointer transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Grouped Buy-Price Batch Cards + Optional Individual Voucher Selector */}
-                        {(priceGroups.length > 0 || emptyLots.length > 0) && (
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-400">
-                              <span>Purchase Batch</span>
-                              {catItem && priceGroups.length > 1 && (
-                                <span className="font-mono text-slate-300 tabular-nums">
-                                  Total: {formatWeight(catItem.totalAvailableKg)}
+                      <React.Fragment key={row.rowId}>
+                        {idx > 0 && (
+                          <hr className="border-0 border-t-2 border-solid border-slate-500 my-4" />
+                        )}
+                        <div
+                          ref={(el) => {
+                            sellRowRefs.current[row.rowId] = el;
+                          }}
+                          data-testid={`sell-cart-row-${idx}`}
+                          className={`${
+                            idx % 2 === 0 ? 'bg-slate-900/95' : 'bg-slate-950/90'
+                          } border rounded-xl p-3 sm:p-3.5 space-y-3 ${
+                            computedLine?.isOverAllocated
+                              ? 'border-rose-500/80'
+                              : 'border-slate-800'
+                          }`}
+                        >
+                          {/* Foreground Header: Item # Badge + Large Bold Active Crop Name + Stock + Remove */}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-300 shrink-0">
+                                Item #{idx + 1}
+                              </span>
+                              <span
+                                data-testid={`sell-row-active-crop-${idx}`}
+                                className="text-lg sm:text-xl font-extrabold text-white tracking-tight truncate"
+                              >
+                                {catItem?.displayName || 'Select Crop'}
+                              </span>
+                              {catItem && (
+                                <span className="text-xs font-mono text-slate-400 tabular-nums shrink-0">
+                                  ({formatWeight(catItem.totalAvailableKg)})
                                 </span>
                               )}
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {priceGroups.length > 1 && catItem && (
+                            {sellRows.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveRow(row.rowId)}
+                                aria-label={`Remove item ${idx + 1}`}
+                                data-testid={`sell-remove-row-${idx}`}
+                                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-slate-800/80 hover:bg-rose-950/70 border border-slate-700 text-slate-400 hover:text-rose-300 cursor-pointer transition-colors shrink-0"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Quick-Tap Wanni / MICH Pills + Active Produce Selector */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {primaryChilliCatalogItems.map((item) => {
+                              const isSelected = catItem?.variety.id === item.variety.id;
+                              return (
                                 <button
+                                  key={item.variety.id}
                                   type="button"
-                                  data-testid={`sell-batch-all-fifo-${idx}`}
-                                  onClick={() =>
-                                    updateRow(row.rowId, {
-                                      selectionMode: 'ALL_FIFO',
-                                      selectedBuyRate: undefined,
-                                      selectedLotId: undefined,
-                                    })
-                                  }
-                                  className={`sm:col-span-2 px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                                    row.selectionMode === 'ALL_FIFO'
-                                      ? 'bg-emerald-950/60 border-emerald-400 ring-1 ring-emerald-400/40'
-                                      : 'bg-slate-900 border-slate-700 hover:border-slate-500'
+                                  disabled={item.isEmpty}
+                                  data-testid={`sell-row-pill-${idx}-${item.displayName.toLowerCase()}`}
+                                  onClick={() => handleChangeRowVariety(row.rowId, item.variety.id)}
+                                  className={`min-h-[42px] px-3.5 py-2 rounded-lg border text-sm font-extrabold transition-colors flex items-center gap-1.5 ${
+                                    item.isEmpty
+                                      ? 'bg-slate-900/50 border-slate-800 text-slate-600 cursor-not-allowed'
+                                      : isSelected
+                                      ? 'bg-white text-slate-950 border-white shadow-sm cursor-pointer'
+                                      : 'bg-slate-800/80 border-slate-700 text-slate-200 hover:bg-slate-800 hover:border-slate-500 cursor-pointer'
                                   }`}
                                 >
-                                  <div>
-                                    <div
-                                      className={`text-xs sm:text-sm font-bold ${
-                                        row.selectionMode === 'ALL_FIFO'
-                                          ? 'text-emerald-300'
-                                          : 'text-slate-200'
-                                      }`}
-                                    >
-                                      All Batches (FIFO)
-                                    </div>
-                                    <div className="text-[11px] font-mono text-slate-400 tabular-nums">
-                                      Avg @ Rs. {weightedCropAvgBuyRate.toLocaleString('en-LK')}/kg · {priceGroups.length} buy prices
-                                    </div>
-                                  </div>
-                                  <div className="text-right shrink-0">
-                                    <div className="text-sm font-mono font-bold text-white tabular-nums">
-                                      {formatWeight(catItem.totalAvailableKg)}
-                                    </div>
-                                    {catItem.totalAvailableBags > 0 && (
-                                      <div className="text-[11px] font-mono text-slate-300 tabular-nums">
-                                        {catItem.totalAvailableBags} bags
-                                      </div>
-                                    )}
-                                  </div>
-                                </button>
-                              )}
-
-                              {priceGroups.map((group) => {
-                                const isGroupSelected =
-                                  (row.selectionMode === 'PRICE_GROUP' || row.selectionMode === 'LOT') &&
-                                  row.selectedBuyRate !== undefined &&
-                                  Math.abs(row.selectedBuyRate - group.ratePerKg) < 0.01;
-                                const singleLot = group.lots.length === 1 ? group.lots[0] : null;
-                                const isToday = singleLot?.date === todayDate;
-
-                                return (
-                                  <button
-                                    key={`pg-${group.ratePerKg}`}
-                                    type="button"
-                                    data-testid={`sell-batch-group-${idx}-${group.ratePerKg}`}
-                                    onClick={() =>
-                                      updateRow(row.rowId, {
-                                        selectionMode: 'PRICE_GROUP',
-                                        selectedBuyRate: group.ratePerKg,
-                                        selectedLotId: undefined,
-                                      })
-                                    }
-                                    className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                                      isGroupSelected
-                                        ? 'bg-emerald-950/60 border-emerald-400 ring-1 ring-emerald-400/40'
-                                        : 'bg-slate-900 border-slate-700 hover:border-slate-500'
+                                  <span>{item.displayName}</span>
+                                  <span
+                                    className={`text-[11px] font-mono tabular-nums ${
+                                      item.isEmpty
+                                        ? 'text-slate-600'
+                                        : isSelected
+                                        ? 'text-slate-700'
+                                        : 'text-slate-400'
                                     }`}
                                   >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <span
-                                        className={`text-sm font-mono font-extrabold tabular-nums ${
-                                          isGroupSelected ? 'text-emerald-300' : 'text-amber-300'
-                                        }`}
-                                      >
-                                        Bought @ Rs. {group.ratePerKg.toLocaleString('en-LK')}/kg
-                                      </span>
-                                      <span className="text-sm font-mono font-bold text-white tabular-nums shrink-0">
-                                        {formatWeight(group.totalWeightKg)}
-                                      </span>
-                                    </div>
-                                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400 mt-1">
-                                      <span className="truncate">
-                                        {singleLot
-                                          ? `${isToday ? 'Today' : singleLot.date} · ${singleLot.invoiceNo}${
-                                              singleLot.farmerName ? ` · ${singleLot.farmerName}` : ''
-                                            }`
-                                          : `${group.lots.length} batches combined`}
-                                      </span>
-                                      {group.totalBags > 0 && (
-                                        <span className="shrink-0 text-slate-300">
-                                          {group.totalBags} bags
-                                        </span>
-                                      )}
-                                    </div>
-                                  </button>
-                                );
-                              })}
+                                    {formatWeight(item.totalAvailableKg)}
+                                  </span>
+                                </button>
+                              );
+                            })}
 
-                              {emptyLots.map((lot) => (
-                                <div
-                                  key={lot.id}
-                                  data-testid={`sell-empty-batch-${lot.id}`}
-                                  className="px-3 py-2 rounded-xl border border-slate-800 bg-slate-900/40 opacity-55 text-left"
-                                >
-                                  <div className="flex items-center justify-between gap-2 text-xs font-mono">
-                                    <span className="font-bold text-slate-400">
-                                      Bought @ Rs. {lot.ratePerKg.toLocaleString('en-LK')}/kg
-                                    </span>
-                                    <span className="text-slate-500 font-bold">0 kg</span>
-                                  </div>
-                                  <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
-                                    {lot.date} · {lot.invoiceNo}
-                                  </div>
-                                </div>
-                              ))}
+                            <div className="flex-1 min-w-[140px]">
+                              <select
+                                aria-label={`Sell item ${idx + 1}`}
+                                data-testid={`sell-row-item-${idx}`}
+                                value={produceDropdownValue}
+                                onChange={(e) => handleChangeRowVariety(row.rowId, e.target.value)}
+                                className={`w-full min-h-[42px] px-3 py-2 rounded-lg border text-xs sm:text-sm font-bold cursor-pointer focus:outline-none focus:border-white ${
+                                  isOtherProduceSelected
+                                    ? 'bg-slate-800 border-emerald-400/70 text-white'
+                                    : 'bg-slate-900 border-slate-700 text-slate-300'
+                                }`}
+                              >
+                                <option value="__OTHER_PLACEHOLDER__" disabled>
+                                  Other Produce...
+                                </option>
+                                {otherProduceCatalogItems.length === 0 ? (
+                                  <option value="__NONE__" disabled>
+                                    No other produce in stock
+                                  </option>
+                                ) : (
+                                  otherProduceCatalogItems.map((item) => (
+                                    <option
+                                      key={item.variety.id}
+                                      value={item.variety.id}
+                                      disabled={item.isEmpty}
+                                    >
+                                      {item.displayName} — {formatWeight(item.totalAvailableKg)}
+                                      {item.totalAvailableBags > 0 ? ` (${item.totalAvailableBags} bags)` : ''}
+                                      {item.isEmpty ? ' [Empty]' : ''}
+                                    </option>
+                                  ))
+                                )}
+                              </select>
+                            </div>
+                          </div>
+
+                          {/* Compact Live Remaining Stock Badge Below Crop Selection */}
+                          <div
+                            data-testid={`sell-row-stock-badge-${idx}`}
+                            className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-400 tabular-nums"
+                          >
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-950/80 border border-slate-800 text-slate-300">
+                              <span>In Stock:</span>
+                              <strong className="text-slate-100 font-semibold">
+                                {formatWeight(liveRemainingInStockKg)}
+                              </strong>
+                            </span>
+                            {totalUsedInOrderForCrop > 0.0005 && (
+                              <span className="text-[11px] text-amber-400/90">
+                                ({formatWeight(totalUsedInOrderForCrop)} in order)
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Calculator Row: Weight (kg) × Price (Rs./kg) = Editable Line Total (Visual Foreground) */}
+                          <div className="grid grid-cols-12 gap-2.5 items-end">
+                            <div className="col-span-6 sm:col-span-4">
+                              <label
+                                htmlFor={`sell-weight-${row.rowId}`}
+                                className="block text-xs font-bold text-white mb-1"
+                              >
+                                Weight (kg)
+                              </label>
+                              <input
+                                ref={(el) => {
+                                  weightInputRefs.current[row.rowId] = el;
+                                }}
+                                id={`sell-weight-${row.rowId}`}
+                                data-testid={`sell-row-weight-${idx}`}
+                                type="number"
+                                inputMode="decimal"
+                                step="any"
+                                min="0"
+                                placeholder="0"
+                                value={row.weightInput}
+                                onChange={(e) => {
+                                  const calc = recalculateRowOnWeightChange(
+                                    e.target.value,
+                                    row.sellRateInput
+                                  );
+                                  updateRow(row.rowId, {
+                                    weightInput: calc.weightInput,
+                                    lineTotalInput: calc.lineTotalInput,
+                                    lastEdited: calc.lastEdited,
+                                    totalSolveTarget: undefined,
+                                  });
+                                }}
+                                className={`w-full px-3 py-2.5 bg-slate-900 border-2 rounded-lg text-xl font-mono font-extrabold text-white tabular-nums focus:outline-none ${
+                                  computedLine?.isOverAllocated
+                                    ? 'border-rose-500 focus:border-rose-400'
+                                    : 'border-slate-600 focus:border-white'
+                                }`}
+                              />
                             </div>
 
-                            {/* Individual Voucher Sub-Selector when a multi-batch price group is active */}
-                            {selectedGroup && selectedGroup.lots.length > 1 && (
-                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <div className="col-span-6 sm:col-span-4">
+                              <label
+                                htmlFor={`sell-rate-${row.rowId}`}
+                                className="block text-xs font-bold text-white mb-1"
+                              >
+                                Price (Rs./kg)
+                              </label>
+                              <input
+                                id={`sell-rate-${row.rowId}`}
+                                data-testid={`sell-row-rate-${idx}`}
+                                type="number"
+                                inputMode="decimal"
+                                step="any"
+                                min="0"
+                                placeholder="0"
+                                value={row.sellRateInput}
+                                onChange={(e) => {
+                                  const calc = recalculateRowOnRateChange(
+                                    row.weightInput,
+                                    e.target.value
+                                  );
+                                  updateRow(row.rowId, {
+                                    sellRateInput: calc.rateInput,
+                                    lineTotalInput: calc.lineTotalInput,
+                                    lastEdited: calc.lastEdited,
+                                    totalSolveTarget: undefined,
+                                  });
+                                }}
+                                className={`w-full px-3 py-2.5 bg-slate-900 border-2 rounded-lg text-xl font-mono font-extrabold text-white tabular-nums focus:outline-none ${
+                                  computedLine?.isMissingRate
+                                    ? 'border-amber-500 focus:border-amber-400'
+                                    : 'border-slate-600 focus:border-white'
+                                }`}
+                              />
+                            </div>
+
+                            <div className="col-span-12 sm:col-span-4">
+                              <label
+                                htmlFor={`sell-total-${row.rowId}`}
+                                className="block text-xs font-bold text-white mb-1"
+                              >
+                                Line Total (Rs.)
+                              </label>
+                              <input
+                                id={`sell-total-${row.rowId}`}
+                                data-testid={`sell-row-total-${idx}`}
+                                type="number"
+                                inputMode="decimal"
+                                step="any"
+                                min="0"
+                                placeholder="0"
+                                value={row.lineTotalInput}
+                                onChange={(e) => {
+                                  const calc = recalculateRowOnTotalChange(
+                                    e.target.value,
+                                    row.weightInput,
+                                    row.sellRateInput,
+                                    row.lastEdited,
+                                    row.totalSolveTarget
+                                  );
+                                  updateRow(row.rowId, {
+                                    weightInput: calc.weightInput,
+                                    sellRateInput: calc.rateInput,
+                                    lineTotalInput: calc.lineTotalInput,
+                                    lastEdited: calc.lastEdited,
+                                    totalSolveTarget: calc.totalSolveTarget,
+                                  });
+                                }}
+                                className="w-full px-3 py-2.5 bg-slate-900 border-2 border-slate-600 rounded-lg text-xl font-mono font-extrabold text-white tabular-nums focus:outline-none focus:border-white"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Quick Retail Weight Chips + Batch / "Sell All" Button */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {RETAIL_WEIGHT_CHIPS.map((chip) => {
+                              const exceeds = chip.kg > availableCropKg + 0.0005;
+                              const isActive =
+                                computedLine && Math.abs(computedLine.weightKg - chip.kg) < 0.0005;
+                              return (
                                 <button
+                                  key={chip.label}
                                   type="button"
-                                  data-testid={`sell-group-combined-${idx}`}
-                                  onClick={() =>
+                                  disabled={exceeds}
+                                  data-testid={`sell-row-chip-${idx}-${chip.label}`}
+                                  onClick={() => {
+                                    const calc = recalculateRowOnWeightChange(
+                                      chip.valueStr,
+                                      row.sellRateInput
+                                    );
                                     updateRow(row.rowId, {
-                                      selectionMode: 'PRICE_GROUP',
-                                      selectedBuyRate: selectedGroup.ratePerKg,
-                                      selectedLotId: undefined,
-                                    })
-                                  }
-                                  className={`px-2 py-1 rounded-md text-[11px] font-mono border cursor-pointer transition-colors ${
-                                    row.selectionMode === 'PRICE_GROUP'
-                                      ? 'bg-emerald-900/70 border-emerald-500 text-emerald-200 font-bold'
-                                      : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                      weightInput: calc.weightInput,
+                                      lineTotalInput: calc.lineTotalInput,
+                                      lastEdited: calc.lastEdited,
+                                      totalSolveTarget: undefined,
+                                    });
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold border transition-colors ${
+                                    exceeds
+                                      ? 'bg-slate-900 border-slate-800 text-slate-600 cursor-not-allowed'
+                                      : isActive
+                                      ? 'bg-slate-800 border-slate-300 text-white cursor-pointer'
+                                      : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:bg-slate-800 cursor-pointer'
                                   }`}
                                 >
-                                  Combined ({formatWeight(selectedGroup.totalWeightKg)})
+                                  {chip.label}
                                 </button>
-                                {selectedGroup.lots.map((lot) => {
-                                  const isLotSelected =
-                                    row.selectionMode === 'LOT' && row.selectedLotId === lot.id;
+                              );
+                            })}
+
+                            <div className="ml-auto flex items-center gap-1.5">
+                              {row.selectionMode !== 'ALL_FIFO' &&
+                                availableSelectedKg > 0 &&
+                                availableSelectedKg < availableCropKg - 0.005 && (
+                                  <button
+                                    type="button"
+                                    data-testid={`sell-row-batch-${idx}`}
+                                    onClick={() => {
+                                      const calc = recalculateRowOnWeightChange(
+                                        String(availableSelectedKg),
+                                        row.sellRateInput
+                                      );
+                                      updateRow(row.rowId, {
+                                        weightInput: calc.weightInput,
+                                        lineTotalInput: calc.lineTotalInput,
+                                        lastEdited: calc.lastEdited,
+                                        totalSolveTarget: undefined,
+                                      });
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg text-xs font-mono font-semibold border bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300 cursor-pointer transition-colors"
+                                  >
+                                    Batch ({formatWeight(availableSelectedKg)})
+                                  </button>
+                                )}
+
+                              <button
+                                type="button"
+                                disabled={availableCropKg <= 0}
+                                data-testid={`sell-row-all-${idx}`}
+                                onClick={() => {
+                                  const needsFifo =
+                                    row.selectionMode !== 'ALL_FIFO' &&
+                                    availableCropKg > availableSelectedKg + 0.0005;
+                                  const calc = recalculateRowOnWeightChange(
+                                    String(availableCropKg),
+                                    row.sellRateInput
+                                  );
+                                  updateRow(row.rowId, {
+                                    weightInput: calc.weightInput,
+                                    lineTotalInput: calc.lineTotalInput,
+                                    lastEdited: calc.lastEdited,
+                                    totalSolveTarget: undefined,
+                                    ...(needsFifo
+                                      ? {
+                                          selectionMode: 'ALL_FIFO',
+                                          selectedBuyRate: undefined,
+                                          selectedLotId: undefined,
+                                        }
+                                      : {}),
+                                  });
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-mono font-semibold border transition-colors ${
+                                  availableCropKg <= 0
+                                    ? 'bg-slate-900 border-slate-800 text-slate-600 cursor-not-allowed'
+                                    : 'bg-slate-800/90 hover:bg-slate-800 border-slate-600 text-slate-200 cursor-pointer'
+                                }`}
+                              >
+                                Sell All ({formatWeight(availableCropKg)})
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Toned-Down Grouped Buy-Price Batch Cards + Optional Individual Voucher Selector */}
+                          {(priceGroups.length > 0 || emptyLots.length > 0) && (
+                            <div className="space-y-1.5 pt-1 border-t border-slate-800/70">
+                              <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                                <span>Purchase Batch</span>
+                                {catItem && priceGroups.length > 1 && (
+                                  <span className="font-mono text-slate-400 tabular-nums">
+                                    Available: {formatWeight(availableCropKg)}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {priceGroups.length > 1 && catItem && (() => {
+                                  const activeGroupCount = priceGroups.filter(
+                                    (g) => g.totalWeightKg > 0.0005
+                                  ).length;
+                                  const isFifoDepleted = availableCropKg <= 0.0005;
                                   return (
                                     <button
-                                      key={lot.id}
                                       type="button"
-                                      data-testid={`sell-batch-card-${lot.id}`}
+                                      disabled={isFifoDepleted}
+                                      data-testid={`sell-batch-all-fifo-${idx}`}
                                       onClick={() =>
                                         updateRow(row.rowId, {
-                                          selectionMode: 'LOT',
-                                          selectedBuyRate: selectedGroup.ratePerKg,
-                                          selectedLotId: lot.id,
+                                          selectionMode: 'ALL_FIFO',
+                                          selectedBuyRate: undefined,
+                                          selectedLotId: undefined,
                                         })
                                       }
-                                      className={`px-2 py-1 rounded-md text-[11px] font-mono border cursor-pointer transition-colors ${
-                                        isLotSelected
-                                          ? 'bg-emerald-900/70 border-emerald-500 text-emerald-200 font-bold'
-                                          : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                      className={`sm:col-span-2 px-2.5 py-1.5 rounded-lg border text-left transition-all flex items-center justify-between gap-2 ${
+                                        isFifoDepleted
+                                          ? 'bg-slate-900/30 border-slate-800/70 text-slate-500 opacity-40 pointer-events-none cursor-not-allowed'
+                                          : row.selectionMode === 'ALL_FIFO'
+                                          ? 'bg-slate-800 border-slate-400 text-white cursor-pointer'
+                                          : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 cursor-pointer'
                                       }`}
                                     >
-                                      {lot.invoiceNo} ({formatWeight(lot.remainingWeightKg)})
+                                      <div>
+                                        <div className="text-xs font-semibold">
+                                          All Batches (FIFO)
+                                        </div>
+                                        <div className="text-[10px] font-mono text-slate-400 tabular-nums">
+                                          {isFifoDepleted
+                                            ? 'All batches allocated in order above'
+                                            : `Avg @ Rs. ${weightedCropAvgBuyRate.toLocaleString('en-LK')}/kg · ${activeGroupCount} buy ${activeGroupCount === 1 ? 'price' : 'prices'}`}
+                                        </div>
+                                      </div>
+                                      <div className="text-right shrink-0 text-xs font-mono font-semibold text-slate-300 tabular-nums">
+                                        {isFifoDepleted
+                                          ? '0 kg left · Used above'
+                                          : formatWeight(availableCropKg)}
+                                      </div>
+                                    </button>
+                                  );
+                                })()}
+
+                                {priceGroups.map((group) => {
+                                  const isGroupDepleted = group.totalWeightKg <= 0.0005;
+                                  const isGroupSelected =
+                                    !isGroupDepleted &&
+                                    (row.selectionMode === 'PRICE_GROUP' || row.selectionMode === 'LOT') &&
+                                    row.selectedBuyRate !== undefined &&
+                                    Math.abs(row.selectedBuyRate - group.ratePerKg) < 0.01;
+                                  const singleLot = group.lots.length === 1 ? group.lots[0] : null;
+                                  const isToday = singleLot?.date === todayDate;
+
+                                  return (
+                                    <button
+                                      key={`pg-${group.ratePerKg}`}
+                                      type="button"
+                                      disabled={isGroupDepleted}
+                                      data-testid={`sell-batch-group-${idx}-${group.ratePerKg}`}
+                                      onClick={() =>
+                                        updateRow(row.rowId, {
+                                          selectionMode: 'PRICE_GROUP',
+                                          selectedBuyRate: group.ratePerKg,
+                                          selectedLotId: undefined,
+                                        })
+                                      }
+                                      className={`px-2.5 py-1.5 rounded-lg border text-left transition-all ${
+                                        isGroupDepleted
+                                          ? 'bg-slate-900/30 border-slate-800/70 text-slate-500 opacity-40 pointer-events-none cursor-not-allowed'
+                                          : isGroupSelected
+                                          ? 'bg-slate-800 border-slate-400 text-white cursor-pointer'
+                                          : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 cursor-pointer'
+                                      }`}
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] sm:text-xs font-mono tabular-nums">
+                                        <span
+                                          className={`whitespace-nowrap ${
+                                            isGroupDepleted
+                                              ? 'text-slate-500'
+                                              : isGroupSelected
+                                              ? 'font-bold text-slate-100'
+                                              : 'text-slate-300'
+                                          }`}
+                                        >
+                                          Bought @ Rs. {group.ratePerKg.toLocaleString('en-LK')}/kg
+                                        </span>
+                                        <span
+                                          className={`font-semibold shrink-0 whitespace-nowrap ${
+                                            isGroupDepleted ? 'text-slate-500' : 'text-slate-200'
+                                          }`}
+                                        >
+                                          {isGroupDepleted
+                                            ? '0 kg left · Used above'
+                                            : formatWeight(group.totalWeightKg)}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-500 mt-0.5">
+                                        <span className="truncate">
+                                          {singleLot
+                                            ? `${isToday ? 'Today' : singleLot.date} · ${singleLot.invoiceNo}${
+                                                singleLot.farmerName ? ` · ${singleLot.farmerName}` : ''
+                                              }`
+                                            : `${group.lots.length} batches combined`}
+                                        </span>
+                                        {group.totalBags > 0 && !isGroupDepleted && (
+                                          <span className="shrink-0">
+                                            {group.totalBags} bags
+                                          </span>
+                                        )}
+                                      </div>
                                     </button>
                                   );
                                 })}
-                              </div>
-                            )}
-                          </div>
-                        )}
 
-                        {/* Quick Retail Weight Chips + Batch / "Sell All" Button */}
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {RETAIL_WEIGHT_CHIPS.map((chip) => {
-                            const exceeds = chip.kg > availableCropKg + 0.0005;
-                            const isActive =
-                              computedLine && Math.abs(computedLine.weightKg - chip.kg) < 0.0005;
-                            return (
-                              <button
-                                key={chip.label}
-                                type="button"
-                                disabled={exceeds}
-                                data-testid={`sell-row-chip-${idx}-${chip.label}`}
-                                onClick={() =>
-                                  updateRow(row.rowId, { weightInput: chip.valueStr })
-                                }
-                                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors ${
-                                  exceeds
-                                    ? 'bg-slate-900 border-slate-800 text-slate-600 cursor-not-allowed'
-                                    : isActive
-                                    ? 'bg-emerald-600 border-emerald-500 text-white cursor-pointer'
-                                    : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700 cursor-pointer'
+                                {emptyLots.map((lot) => (
+                                  <div
+                                    key={lot.id}
+                                    data-testid={`sell-empty-batch-${lot.id}`}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-800/70 bg-slate-900/30 opacity-50 text-left"
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                                      <span className="text-slate-400">
+                                        Bought @ Rs. {lot.ratePerKg.toLocaleString('en-LK')}/kg
+                                      </span>
+                                      <span className="text-slate-500">0 kg</span>
+                                    </div>
+                                    <div className="text-[10px] font-mono text-slate-500 mt-0.5 truncate">
+                                      {lot.date} · {lot.invoiceNo}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+
+                              {/* Individual Voucher Sub-Selector when a multi-batch price group is active */}
+                              {selectedGroup && selectedGroup.lots.length > 1 && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                  <button
+                                    type="button"
+                                    disabled={selectedGroup.totalWeightKg <= 0.0005}
+                                    data-testid={`sell-group-combined-${idx}`}
+                                    onClick={() =>
+                                      updateRow(row.rowId, {
+                                        selectionMode: 'PRICE_GROUP',
+                                        selectedBuyRate: selectedGroup.ratePerKg,
+                                        selectedLotId: undefined,
+                                      })
+                                    }
+                                    className={`px-2 py-1 rounded-md text-[11px] font-mono border transition-colors ${
+                                      selectedGroup.totalWeightKg <= 0.0005
+                                        ? 'bg-slate-900/30 border-slate-800 text-slate-500 opacity-40 pointer-events-none cursor-not-allowed'
+                                        : row.selectionMode === 'PRICE_GROUP'
+                                        ? 'bg-slate-800 border-slate-400 text-white font-semibold cursor-pointer'
+                                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700 cursor-pointer'
+                                    }`}
+                                  >
+                                    Combined ({formatWeight(selectedGroup.totalWeightKg)})
+                                  </button>
+                                  {selectedGroup.lots.map((lot) => {
+                                    const isLotDepleted = lot.remainingWeightKg <= 0.0005;
+                                    const isLotSelected =
+                                      !isLotDepleted &&
+                                      row.selectionMode === 'LOT' &&
+                                      row.selectedLotId === lot.id;
+                                    return (
+                                      <button
+                                        key={lot.id}
+                                        type="button"
+                                        disabled={isLotDepleted}
+                                        data-testid={`sell-batch-card-${lot.id}`}
+                                        onClick={() =>
+                                          updateRow(row.rowId, {
+                                            selectionMode: 'LOT',
+                                            selectedBuyRate: selectedGroup.ratePerKg,
+                                            selectedLotId: lot.id,
+                                          })
+                                        }
+                                        className={`px-2 py-1 rounded-md text-[11px] font-mono border transition-colors ${
+                                          isLotDepleted
+                                            ? 'bg-slate-900/30 border-slate-800 text-slate-500 opacity-40 pointer-events-none cursor-not-allowed'
+                                            : isLotSelected
+                                            ? 'bg-slate-800 border-slate-400 text-white font-semibold cursor-pointer'
+                                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700 cursor-pointer'
+                                        }`}
+                                      >
+                                        {isLotDepleted
+                                          ? `${lot.invoiceNo} (0 kg left · Used above)`
+                                          : `${lot.invoiceNo} (${formatWeight(lot.remainingWeightKg)})`}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Line Status / Margin / Validation */}
+                          {computedLine?.isOverAllocated ? (
+                            <div className="text-xs text-rose-400 flex items-center gap-1.5">
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                Exceeds total available stock ({formatWeight(availableCropKg)} available).
+                              </span>
+                            </div>
+                          ) : computedLine && computedLine.weightKg > 0 && computedLine.sellRatePerKg > 0 ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono pt-1 border-t border-slate-800/60">
+                              <span className="text-slate-400 tabular-nums">
+                                {computedLine.usedMultiBatchSpillover || computedLine.lotAllocations.length > 1
+                                  ? `FIFO Avg Buy @ Rs. ${computedLine.buyRatePerKg.toLocaleString('en-LK')}/kg (${computedLine.lotAllocations.length} batches)`
+                                  : `Buy @ Rs. ${computedLine.buyRatePerKg.toLocaleString('en-LK')}/kg`}
+                              </span>
+                              <span
+                                className={`font-bold tabular-nums ${
+                                  computedLine.lineProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
                                 }`}
                               >
-                                {chip.label}
-                              </button>
-                            );
-                          })}
-
-                          <div className="ml-auto flex items-center gap-1.5">
-                            {row.selectionMode !== 'ALL_FIFO' &&
-                              availableSelectedKg > 0 &&
-                              availableSelectedKg < availableCropKg - 0.005 && (
-                                <button
-                                  type="button"
-                                  data-testid={`sell-row-batch-${idx}`}
-                                  onClick={() =>
-                                    updateRow(row.rowId, {
-                                      weightInput: String(availableSelectedKg),
-                                    })
-                                  }
-                                  className="px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-200 cursor-pointer transition-colors"
-                                >
-                                  Batch ({formatWeight(availableSelectedKg)})
-                                </button>
-                              )}
-
-                            <button
-                              type="button"
-                              disabled={availableCropKg <= 0}
-                              data-testid={`sell-row-all-${idx}`}
-                              onClick={() => {
-                                const needsFifo =
-                                  row.selectionMode !== 'ALL_FIFO' &&
-                                  availableCropKg > availableSelectedKg + 0.0005;
-                                updateRow(row.rowId, {
-                                  weightInput: String(availableCropKg),
-                                  ...(needsFifo
-                                    ? {
-                                        selectionMode: 'ALL_FIFO',
-                                        selectedBuyRate: undefined,
-                                        selectedLotId: undefined,
-                                      }
-                                    : {}),
-                                });
-                              }}
-                              className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors ${
-                                availableCropKg <= 0
-                                  ? 'bg-slate-900 border-slate-800 text-slate-600 cursor-not-allowed'
-                                  : 'bg-emerald-950/80 hover:bg-emerald-900 border-emerald-500/70 text-emerald-300 cursor-pointer'
-                              }`}
-                            >
-                              Sell All ({formatWeight(availableCropKg)})
-                            </button>
-                          </div>
+                                Profit: {computedLine.lineProfit >= 0 ? '+' : ''}
+                                {formatCurrency(computedLine.lineProfit)}
+                              </span>
+                            </div>
+                          ) : (
+                            priceHint && (
+                              <p className="text-[11px] font-mono text-slate-500 tabular-nums">
+                                {priceHint}
+                              </p>
+                            )
+                          )}
                         </div>
-
-                        {/* Calculator Row: Weight (kg) × Unit Price (Rs./kg) = Rs. Line Total */}
-                        <div className="grid grid-cols-12 gap-2.5 items-end">
-                          <div className="col-span-6 sm:col-span-4">
-                            <label
-                              htmlFor={`sell-weight-${row.rowId}`}
-                              className="block text-[11px] font-semibold text-slate-300 mb-1"
-                            >
-                              Weight (kg)
-                            </label>
-                            <input
-                              id={`sell-weight-${row.rowId}`}
-                              data-testid={`sell-row-weight-${idx}`}
-                              type="number"
-                              inputMode="decimal"
-                              step="0.001"
-                              min="0"
-                              placeholder="0"
-                              value={row.weightInput}
-                              onChange={(e) =>
-                                updateRow(row.rowId, { weightInput: e.target.value })
-                              }
-                              className={`w-full px-3 py-2 bg-slate-900 border rounded-lg text-lg font-mono font-bold text-white tabular-nums focus:outline-none ${
-                                computedLine?.isOverAllocated
-                                  ? 'border-rose-500 focus:border-rose-400'
-                                  : 'border-slate-600 focus:border-emerald-400'
-                              }`}
-                            />
-                          </div>
-
-                          <div className="col-span-6 sm:col-span-4">
-                            <label
-                              htmlFor={`sell-rate-${row.rowId}`}
-                              className="block text-[11px] font-semibold text-emerald-300 mb-1"
-                            >
-                              Price (Rs./kg)
-                            </label>
-                            <input
-                              id={`sell-rate-${row.rowId}`}
-                              data-testid={`sell-row-rate-${idx}`}
-                              type="number"
-                              inputMode="decimal"
-                              step="1"
-                              min="1"
-                              placeholder="0"
-                              value={row.sellRateInput}
-                              onChange={(e) =>
-                                updateRow(row.rowId, { sellRateInput: e.target.value })
-                              }
-                              className={`w-full px-3 py-2 bg-slate-900 border rounded-lg text-lg font-mono font-bold text-white tabular-nums focus:outline-none ${
-                                computedLine?.isMissingRate
-                                  ? 'border-amber-500 focus:border-amber-400'
-                                  : 'border-slate-600 focus:border-emerald-400'
-                              }`}
-                            />
-                          </div>
-
-                          <div className="col-span-12 sm:col-span-4 bg-slate-900/90 border border-slate-700/80 rounded-lg px-3 py-2 flex sm:flex-col items-center sm:items-end justify-between">
-                            <span className="text-[11px] font-medium text-slate-400">Line Total</span>
-                            <span
-                              data-testid={`sell-row-total-${idx}`}
-                              className="text-xl font-mono font-extrabold text-white tabular-nums"
-                            >
-                              = {formatCurrency(computedLine?.lineTotal || 0)}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Line Status / Margin / Validation */}
-                        {computedLine?.isOverAllocated ? (
-                          <div className="text-xs text-rose-400 flex items-center gap-1.5">
-                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              Exceeds total available stock ({formatWeight(availableCropKg)} available).
-                            </span>
-                          </div>
-                        ) : computedLine && computedLine.weightKg > 0 && computedLine.sellRatePerKg > 0 ? (
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono pt-1 border-t border-slate-800/70">
-                            <span className="text-slate-400 tabular-nums">
-                              {computedLine.usedMultiBatchSpillover || computedLine.lotAllocations.length > 1
-                                ? `FIFO Avg Buy @ Rs. ${computedLine.buyRatePerKg.toLocaleString('en-LK')}/kg (${computedLine.lotAllocations.length} batches)`
-                                : `Buy @ Rs. ${computedLine.buyRatePerKg.toLocaleString('en-LK')}/kg`}
-                            </span>
-                            <span
-                              className={`font-bold tabular-nums ${
-                                computedLine.lineProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                              }`}
-                            >
-                              Profit: {computedLine.lineProfit >= 0 ? '+' : ''}
-                              {formatCurrency(computedLine.lineProfit)}
-                            </span>
-                          </div>
-                        ) : (
-                          priceHint && (
-                            <p className="text-[11px] font-mono text-slate-400 tabular-nums">
-                              {priceHint}
-                            </p>
-                          )
-                        )}
-                      </div>
+                      </React.Fragment>
                     );
                   })}
+
+                  <hr className="border-0 border-t-2 border-solid border-slate-500 my-4" />
 
                   <button
                     type="button"
                     data-testid="sell-add-item-btn"
                     onClick={handleAddRow}
-                    className="w-full py-2.5 px-3 rounded-xl border border-dashed border-slate-600 hover:border-emerald-500/70 bg-slate-950/60 hover:bg-slate-800/70 text-sm font-bold text-slate-200 hover:text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    className="w-full py-2.5 px-3 rounded-xl border border-dashed border-slate-700 hover:border-slate-500 bg-slate-950/60 hover:bg-slate-800/70 text-sm font-bold text-slate-200 hover:text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <Plus className="w-4 h-4 text-emerald-400" />
+                    <Plus className="w-4 h-4 text-slate-300" />
                     <span>Add Item</span>
                   </button>
                 </div>
               )}
 
-              {/* High-Contrast Grand Total & Profit Calculator Display */}
+              {/* Grand Total & Profit Calculator Display */}
               <div className="bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
-                <div>
+                <div className="min-w-0">
                   <span className="text-xs font-semibold text-slate-300 block">
                     Grand Total
                   </span>
@@ -1144,25 +1460,25 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                 </div>
                 <span
                   data-testid="sell-live-total"
-                  className="text-2xl sm:text-3xl font-mono font-extrabold text-white tabular-nums"
+                  className="text-xl sm:text-3xl font-mono font-extrabold text-white tabular-nums whitespace-nowrap shrink-0"
                 >
                   {formatCurrency(billSummary.totalAmount)}
                 </span>
               </div>
 
-              {/* Compact Payment Terms & Money Location Pills */}
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5">
+              {/* Toned-Down Secondary Payment Terms & Money Location Controls */}
+              <div className="bg-slate-950/80 border border-slate-800/80 rounded-xl p-3 space-y-2.5">
                 <div className="space-y-1.5">
-                  <span className="block text-xs font-semibold text-slate-300">Payment Terms</span>
+                  <span className="block text-[11px] font-semibold text-slate-400">Payment Terms</span>
                   <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       data-testid="sell-payment-paid-now"
                       onClick={() => setPaymentType('FULL_CASH')}
-                      className={`py-2 px-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                      className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                         paymentType === 'FULL_CASH'
-                          ? 'bg-emerald-950/80 border-emerald-500 text-emerald-300'
-                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-slate-800 border-slate-400 text-white'
+                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       Paid Now
@@ -1171,10 +1487,10 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                       type="button"
                       data-testid="sell-payment-pay-later"
                       onClick={() => setPaymentType('FULL_CREDIT')}
-                      className={`py-2 px-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                      className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                         paymentType === 'FULL_CREDIT'
-                          ? 'bg-amber-950/80 border-amber-500 text-amber-300'
-                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-slate-800 border-amber-500/70 text-amber-200'
+                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       Pay Later
@@ -1183,10 +1499,10 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                       type="button"
                       data-testid="sell-payment-split"
                       onClick={() => setPaymentType('SPLIT')}
-                      className={`py-2 px-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                      className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                         paymentType === 'SPLIT'
-                          ? 'bg-blue-950/80 border-blue-500 text-blue-300'
-                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                          ? 'bg-slate-800 border-slate-400 text-white'
+                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       Split
@@ -1204,14 +1520,13 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                         id="sell-split-cash"
                         type="number"
                         inputMode="decimal"
+                        step="any"
                         min="0"
                         max={billSummary.totalAmount}
                         placeholder="0"
                         value={cashReceivedNow}
-                        onChange={(e) =>
-                          setCashReceivedNow(e.target.value === '' ? '' : parseFloat(e.target.value) || 0)
-                        }
-                        className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white font-mono font-bold focus:outline-none focus:border-blue-500"
+                        onChange={(e) => setCashReceivedNow(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white font-mono font-bold focus:outline-none focus:border-slate-400"
                       />
                     </div>
                     <div>
@@ -1225,24 +1540,20 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
 
                 {paymentType !== 'FULL_CREDIT' && (
                   <div className="space-y-1.5 pt-0.5">
-                    <span className="block text-xs font-semibold text-slate-300">Money Location</span>
+                    <span className="block text-[11px] font-semibold text-slate-400">Money Location</span>
                     <div className="grid grid-cols-3 gap-2">
                       <button
                         type="button"
                         data-testid="sell-location-drawer"
                         onClick={() => setPaymentModeForCash('CASH')}
-                        className={`py-2 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
                           paymentModeForCash === 'CASH'
-                            ? 'bg-emerald-600 border-emerald-500 text-white font-bold'
-                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
+                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
+                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
                         }`}
                       >
                         <div className="text-xs leading-tight">Drawer</div>
-                        <div
-                          className={`text-[10px] font-mono tabular-nums mt-0.5 truncate ${
-                            paymentModeForCash === 'CASH' ? 'text-emerald-100' : 'text-slate-400'
-                          }`}
-                        >
+                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
                           {formatCurrency(drawerCash)}
                         </div>
                       </button>
@@ -1250,18 +1561,14 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                         type="button"
                         data-testid="sell-location-bank"
                         onClick={() => setPaymentModeForCash('BANK_UPI')}
-                        className={`py-2 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
                           paymentModeForCash === 'BANK_UPI'
-                            ? 'bg-blue-600 border-blue-500 text-white font-bold'
-                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
+                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
+                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
                         }`}
                       >
                         <div className="text-xs leading-tight">Bank</div>
-                        <div
-                          className={`text-[10px] font-mono tabular-nums mt-0.5 truncate ${
-                            paymentModeForCash === 'BANK_UPI' ? 'text-blue-100' : 'text-slate-400'
-                          }`}
-                        >
+                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
                           {formatCurrency(bankBalance)}
                         </div>
                       </button>
@@ -1269,18 +1576,14 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                         type="button"
                         data-testid="sell-location-wallet"
                         onClick={() => setPaymentModeForCash('WALLET')}
-                        className={`py-2 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
                           paymentModeForCash === 'WALLET'
-                            ? 'bg-violet-600 border-violet-500 text-white font-bold'
-                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600'
+                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
+                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
                         }`}
                       >
                         <div className="text-xs leading-tight">Wallet</div>
-                        <div
-                          className={`text-[10px] font-mono tabular-nums mt-0.5 truncate ${
-                            paymentModeForCash === 'WALLET' ? 'text-violet-100' : 'text-slate-400'
-                          }`}
-                        >
+                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
                           {formatCurrency(walletBalance)}
                         </div>
                       </button>

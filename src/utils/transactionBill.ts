@@ -1,5 +1,6 @@
 import { ChiliVariety, StockLot } from '../types';
 import { classifyStockItemKind } from './stockDisplay';
+import { roundMoney } from './treasuryMath';
 
 export interface BuyBillLineInput {
   rowId: string;
@@ -86,6 +87,26 @@ export interface SellBillSummary {
   hasMissingRate: boolean;
 }
 
+export type LineFieldLastEdited = 'weight' | 'price' | 'total';
+export type LineTotalSolveTarget = 'weight' | 'price';
+
+export interface TwoWayRowCalculationResult {
+  weightInput: string;
+  rateInput: string;
+  lineTotalInput: string;
+  lastEdited: LineFieldLastEdited;
+  totalSolveTarget?: LineTotalSolveTarget;
+  rateDerivedFromTotal?: boolean;
+}
+
+export function formatEditableDecimal(val: number, maxDecimals: number = 2): string {
+  if (!Number.isFinite(val)) return '';
+  const factor = Math.pow(10, maxDecimals);
+  const rounded = Math.round(val * factor) / factor;
+  if (Object.is(rounded, -0) || rounded === 0) return '0';
+  return String(rounded);
+}
+
 export function roundWeightKg(val: number): number {
   if (!Number.isFinite(val) || val <= 0) return 0;
   return Math.round(val * 1000) / 1000;
@@ -94,8 +115,152 @@ export function roundWeightKg(val: number): number {
 export function computeBuyLineTotal(weightKg: number, ratePerKg: number): number {
   const wt = roundWeightKg(weightKg);
   const rate = Number.isFinite(ratePerKg) && ratePerKg >= 0 ? ratePerKg : 0;
-  return Math.round(wt * rate);
+  return roundMoney(wt * rate);
 }
+
+/**
+ * Two-way line calculator: editing Weight (kg) computes Line Total = weight * price
+ * without altering the raw Weight input string mid-typing.
+ */
+export function recalculateRowOnWeightChange(
+  nextWeightInput: string,
+  currentRateInput: string
+): TwoWayRowCalculationResult {
+  const wt = parseFloat(nextWeightInput);
+  const rate = parseFloat(currentRateInput);
+  const hasWeight = nextWeightInput.trim() !== '' && Number.isFinite(wt) && wt > 0;
+  const hasRate = currentRateInput.trim() !== '' && Number.isFinite(rate) && rate >= 0;
+
+  const lineTotalInput =
+    hasWeight && hasRate ? formatEditableDecimal(roundMoney(roundWeightKg(wt) * rate), 2) : '';
+
+  return {
+    weightInput: nextWeightInput,
+    rateInput: currentRateInput,
+    lineTotalInput,
+    lastEdited: 'weight',
+    totalSolveTarget: undefined,
+  };
+}
+
+/**
+ * Two-way line calculator: editing Price (Rs./kg) computes Line Total = weight * price
+ * without altering the raw Price input string mid-typing.
+ */
+export function recalculateRowOnRateChange(
+  currentWeightInput: string,
+  nextRateInput: string
+): TwoWayRowCalculationResult {
+  const wt = parseFloat(currentWeightInput);
+  const rate = parseFloat(nextRateInput);
+  const hasWeight = currentWeightInput.trim() !== '' && Number.isFinite(wt) && wt > 0;
+  const hasRate = nextRateInput.trim() !== '' && Number.isFinite(rate) && rate >= 0;
+
+  const lineTotalInput =
+    hasWeight && hasRate ? formatEditableDecimal(roundMoney(roundWeightKg(wt) * rate), 2) : '';
+
+  return {
+    weightInput: currentWeightInput,
+    rateInput: nextRateInput,
+    lineTotalInput,
+    lastEdited: 'price',
+    totalSolveTarget: undefined,
+  };
+}
+
+/**
+ * Two-way line calculator: editing Line Total (Rs.) solves for Weight (when Price > 0)
+ * or solves for Price (when Weight > 0 and Price is empty/0), tracking totalSolveTarget
+ * so multi-digit typing in Line Total never swaps targets mid-typing.
+ */
+export function recalculateRowOnTotalChange(
+  nextLineTotalInput: string,
+  currentWeightInput: string,
+  currentRateInput: string,
+  prevLastEdited?: LineFieldLastEdited,
+  prevSolveTarget?: LineTotalSolveTarget
+): TwoWayRowCalculationResult {
+  const wt = parseFloat(currentWeightInput);
+  const rate = parseFloat(currentRateInput);
+  const total = parseFloat(nextLineTotalInput);
+
+  let solveTarget: LineTotalSolveTarget | undefined =
+    prevLastEdited === 'total' ? prevSolveTarget : undefined;
+
+  if (!solveTarget) {
+    if (Number.isFinite(rate) && rate > 0) {
+      solveTarget = 'weight';
+    } else if (Number.isFinite(wt) && wt > 0) {
+      solveTarget = 'price';
+    }
+  }
+
+  if (nextLineTotalInput.trim() === '' || !Number.isFinite(total) || total < 0) {
+    return {
+      weightInput: solveTarget === 'weight' ? '' : currentWeightInput,
+      rateInput: solveTarget === 'price' ? '' : currentRateInput,
+      lineTotalInput: nextLineTotalInput,
+      lastEdited: 'total',
+      totalSolveTarget: solveTarget,
+    };
+  }
+
+  if (solveTarget === 'weight' && Number.isFinite(rate) && rate > 0) {
+    const computedWeight = total === 0 ? 0 : roundWeightKg(total / rate);
+    return {
+      weightInput: total === 0 ? '0' : computedWeight > 0 ? String(computedWeight) : '',
+      rateInput: currentRateInput,
+      lineTotalInput: nextLineTotalInput,
+      lastEdited: 'total',
+      totalSolveTarget: 'weight',
+    };
+  }
+
+  if (solveTarget === 'price' && Number.isFinite(wt) && wt > 0) {
+    const computedRate = roundMoney(total / wt);
+    return {
+      weightInput: currentWeightInput,
+      rateInput: formatEditableDecimal(computedRate, 2),
+      lineTotalInput: nextLineTotalInput,
+      lastEdited: 'total',
+      totalSolveTarget: 'price',
+      rateDerivedFromTotal: true,
+    };
+  }
+
+  return {
+    weightInput: currentWeightInput,
+    rateInput: currentRateInput,
+    lineTotalInput: nextLineTotalInput,
+    lastEdited: 'total',
+    totalSolveTarget: solveTarget,
+  };
+}
+
+/**
+ * Returns current warehouse stock (kg) for a crop identified by varietyId or itemName.
+ */
+export function getExistingWarehouseStockKg(
+  target: { varietyId?: string; itemName: string },
+  varieties: ChiliVariety[],
+  stockLots: StockLot[]
+): number {
+  const cleanName = target.itemName.trim().toLowerCase();
+  const matchedVariety =
+    (target.varietyId ? varieties.find((v) => v.id === target.varietyId) : undefined) ||
+    (cleanName ? varieties.find((v) => v.name.trim().toLowerCase() === cleanName) : undefined);
+
+  if (!matchedVariety) return 0;
+
+  const activeLots = stockLots.filter(
+    (l) => l.varietyId === matchedVariety.id && l.remainingWeightKg > 0.0005
+  );
+  if (activeLots.length > 0) {
+    return roundWeightKg(activeLots.reduce((acc, l) => acc + l.remainingWeightKg, 0));
+  }
+  return roundWeightKg(matchedVariety.netKgInStock);
+}
+
 
 /**
  * Computes multi-item Buy Stock bill summary including fees and cash/pay-later split.
@@ -110,7 +275,7 @@ export function computeBuyBillSummary(
   const lines: BuyBillLineComputed[] = items.map((item) => {
     const netWeightKg = roundWeightKg(item.weightKg);
     const rate = Number.isFinite(item.ratePerKg) && item.ratePerKg >= 0 ? item.ratePerKg : 0;
-    const lineTotal = Math.round(netWeightKg * rate);
+    const lineTotal = roundMoney(netWeightKg * rate);
     return {
       ...item,
       weightKg: netWeightKg,
@@ -123,11 +288,11 @@ export function computeBuyBillSummary(
 
   const totalWeightKg = roundWeightKg(lines.reduce((acc, l) => acc + l.netWeightKg, 0));
   const totalBagsCount = lines.reduce((acc, l) => acc + (l.bagsCount || 0), 0);
-  const subtotalGross = lines.reduce((acc, l) => acc + l.lineTotal, 0);
-  const cleanLabor = Math.max(0, Math.round(Number.isFinite(unloadingLaborFee) ? unloadingLaborFee : 0));
-  const cleanScale = Math.max(0, Math.round(Number.isFinite(weighScaleFee) ? weighScaleFee : 0));
-  const totalFees = cleanLabor + cleanScale;
-  const netTotalPayable = Math.max(0, subtotalGross - totalFees);
+  const subtotalGross = roundMoney(lines.reduce((acc, l) => acc + l.lineTotal, 0));
+  const cleanLabor = Math.max(0, roundMoney(Number.isFinite(unloadingLaborFee) ? unloadingLaborFee : 0));
+  const cleanScale = Math.max(0, roundMoney(Number.isFinite(weighScaleFee) ? weighScaleFee : 0));
+  const totalFees = roundMoney(cleanLabor + cleanScale);
+  const netTotalPayable = Math.max(0, roundMoney(subtotalGross - totalFees));
 
   let actualCashPaid = 0;
   let unpaidPayable = 0;
@@ -140,8 +305,8 @@ export function computeBuyBillSummary(
     unpaidPayable = netTotalPayable;
   } else {
     const cleanCash = Number.isFinite(cashPaidNow) && cashPaidNow > 0 ? cashPaidNow : 0;
-    actualCashPaid = Math.min(netTotalPayable, Math.round(cleanCash));
-    unpaidPayable = Math.max(0, netTotalPayable - actualCashPaid);
+    actualCashPaid = Math.min(netTotalPayable, roundMoney(cleanCash));
+    unpaidPayable = Math.max(0, roundMoney(netTotalPayable - actualCashPaid));
   }
 
   return {
@@ -380,9 +545,9 @@ export function computeSellBillSummary(
     const sellRate = Number.isFinite(line.sellRatePerKg) && line.sellRatePerKg > 0 ? line.sellRatePerKg : 0;
     const buyRate = Number.isFinite(line.buyRatePerKg) && line.buyRatePerKg > 0 ? line.buyRatePerKg : 0;
 
-    const lineTotal = Math.round(wt * sellRate);
-    const lineCost = Math.round(wt * buyRate);
-    const lineProfit = lineTotal - lineCost;
+    const lineTotal = roundMoney(wt * sellRate);
+    const lineCost = roundMoney(wt * buyRate);
+    const lineProfit = roundMoney(lineTotal - lineCost);
 
     const cumulativeLotWeight = line.lotId ? lotTotalUsed.get(line.lotId) || 0 : wt;
     const isOverAllocated =
@@ -413,9 +578,9 @@ export function computeSellBillSummary(
     (acc, l) => acc + (l.weightKg > 0 ? l.bagsCount || 0 : 0),
     0
   );
-  const totalAmount = computedLines.reduce((acc, l) => acc + l.lineTotal, 0);
-  const totalCost = computedLines.reduce((acc, l) => acc + l.lineCost, 0);
-  const totalProfit = totalAmount - totalCost;
+  const totalAmount = roundMoney(computedLines.reduce((acc, l) => acc + l.lineTotal, 0));
+  const totalCost = roundMoney(computedLines.reduce((acc, l) => acc + l.lineCost, 0));
+  const totalProfit = roundMoney(totalAmount - totalCost);
   const marginPercent =
     totalCost > 0 ? Math.round((totalProfit / totalCost) * 1000) / 10 : 0;
 
@@ -429,8 +594,8 @@ export function computeSellBillSummary(
     creditAmount = totalAmount;
   } else {
     const cleanCash = Number.isFinite(cashReceivedNow) && cashReceivedNow > 0 ? cashReceivedNow : 0;
-    actualCashReceived = Math.min(totalAmount, Math.round(cleanCash));
-    creditAmount = Math.max(0, totalAmount - actualCashReceived);
+    actualCashReceived = Math.min(totalAmount, roundMoney(cleanCash));
+    creditAmount = Math.max(0, roundMoney(totalAmount - actualCashReceived));
   }
 
   return {
@@ -520,6 +685,8 @@ export function groupSellLinesForSaleSubmission(
 export interface SellPriceBatchGroup {
   ratePerKg: number;
   totalWeightKg: number;
+  originalWeightKg?: number;
+  usedAboveKg?: number;
   totalBags: number;
   lots: StockLot[];
   lotIds: string[];
@@ -594,6 +761,9 @@ export interface ResolvedSellCartLine {
   lineProfit: number;
   availableCropKgOnLine: number;
   availableSelectedKgOnLine: number;
+  lotRemainingMapForLine: Record<string, number>;
+  priceGroupsForLine: SellPriceBatchGroup[];
+  fifoAvgBuyRateForLine: number;
   usedMultiBatchSpillover: boolean;
   isOverAllocated: boolean;
   isMissingRate: boolean;
@@ -704,6 +874,123 @@ export function resolveSellCartSummary(
     return roundWeightKg(Math.max(0, neededKg - takeKg));
   };
 
+  // Helper: computes remaining lot pools for a target row after subtracting all OTHER rows' allocations
+  const runPoolsForOtherRows = (targetRowIdx: number) => {
+    const localLotPools = new Map<string, { lot: StockLot; remKg: number; remBags: number }>();
+    const localFallbackPool = new Map<string, number>();
+
+    for (const item of catalogItems) {
+      for (const lot of item.activeLots) {
+        if (lot.remainingWeightKg > 0.0005) {
+          localLotPools.set(lot.id, {
+            lot,
+            remKg: roundWeightKg(lot.remainingWeightKg),
+            remBags: Math.max(0, lot.remainingBags || 0),
+          });
+        }
+      }
+      if (item.activeLots.length === 0 && item.totalAvailableKg > 0.0005) {
+        localFallbackPool.set(item.variety.id, item.totalAvailableKg);
+      }
+    }
+
+    for (const otherIdx of orderedIndices) {
+      if (otherIdx === targetRowIdx) continue;
+      const otherRow = rows[otherIdx];
+      const otherWt = roundWeightKg(otherRow.weightKg);
+      if (otherWt <= 0) continue;
+
+      const otherVarietyPools = Array.from(localLotPools.values())
+        .filter((p) => p.lot.varietyId === otherRow.varietyId && p.remKg > 0.0005)
+        .sort(
+          (a, b) => a.lot.date.localeCompare(b.lot.date) || a.lot.id.localeCompare(b.lot.id)
+        );
+
+      let remToTake = otherWt;
+      const scratchAllocs: ResolvedLotAllocation[] = [];
+
+      if (otherVarietyPools.length > 0) {
+        if (otherRow.selectionMode === 'LOT' && otherRow.selectedLotId) {
+          const tp = localLotPools.get(otherRow.selectedLotId);
+          if (tp && tp.lot.varietyId === otherRow.varietyId) {
+            remToTake = consumeFromPool(tp, remToTake, scratchAllocs);
+          }
+        } else if (otherRow.selectionMode === 'PRICE_GROUP' && otherRow.selectedBuyRate !== undefined) {
+          const targetRate = Math.round(otherRow.selectedBuyRate * 100) / 100;
+          for (const pool of otherVarietyPools) {
+            if (remToTake <= 0.0005) break;
+            if (Math.round(pool.lot.ratePerKg * 100) / 100 === targetRate) {
+              remToTake = consumeFromPool(pool, remToTake, scratchAllocs);
+            }
+          }
+        }
+        if (remToTake > 0.0005) {
+          for (const pool of otherVarietyPools) {
+            if (remToTake <= 0.0005) break;
+            remToTake = consumeFromPool(pool, remToTake, scratchAllocs);
+          }
+        }
+      } else {
+        const fbRem = localFallbackPool.get(otherRow.varietyId) || 0;
+        const takeFb = Math.min(fbRem, remToTake);
+        localFallbackPool.set(otherRow.varietyId, roundWeightKg(fbRem - takeFb));
+      }
+    }
+
+    return { localLotPools, localFallbackPool };
+  };
+
+  const perRowAvailability = rows.map((row, rowIdx) => {
+    const catItem = catalogByVariety.get(row.varietyId);
+    const { localLotPools } = runPoolsForOtherRows(rowIdx);
+    const lotRemainingMapForLine: Record<string, number> = {};
+    const activeLots = catItem?.activeLots || [];
+    for (const lot of activeLots) {
+      const pool = localLotPools.get(lot.id);
+      lotRemainingMapForLine[lot.id] = pool ? roundWeightKg(pool.remKg) : 0;
+    }
+
+    // Preserve all original price groups (even if depleted to 0 kg) so cards stay visible in disabled state
+    const baseGroups = buildSellPriceBatchGroups(activeLots);
+    const priceGroupsForLine: SellPriceBatchGroup[] = baseGroups.map((group) => {
+      const updatedLots = group.lots.map((lot) => ({
+        ...lot,
+        remainingWeightKg: lotRemainingMapForLine[lot.id] ?? 0,
+      }));
+      const remainingGroupKg = roundWeightKg(
+        updatedLots.reduce((acc, l) => acc + l.remainingWeightKg, 0)
+      );
+      const originalWeightKg = group.totalWeightKg;
+      const usedAboveKg = Math.max(0, roundWeightKg(originalWeightKg - remainingGroupKg));
+      return {
+        ...group,
+        totalWeightKg: remainingGroupKg,
+        originalWeightKg,
+        usedAboveKg,
+        lots: updatedLots,
+      };
+    });
+
+    const remVarietyLots = activeLots
+      .map((l) => ({ lot: l, remKg: lotRemainingMapForLine[l.id] ?? 0 }))
+      .filter((x) => x.remKg > 0.0005);
+    const remVarietyTotalKg = roundWeightKg(remVarietyLots.reduce((s, x) => s + x.remKg, 0));
+    const remVarietyTotalCost = remVarietyLots.reduce(
+      (s, x) => s + x.remKg * x.lot.ratePerKg,
+      0
+    );
+    const fifoAvgBuyRateForLine =
+      remVarietyTotalKg > 0
+        ? Math.round((remVarietyTotalCost / remVarietyTotalKg) * 100) / 100
+        : catItem?.variety.avgCostPerKg || 0;
+
+    return {
+      lotRemainingMapForLine,
+      priceGroupsForLine,
+      fifoAvgBuyRateForLine,
+    };
+  });
+
   for (const idx of orderedIndices) {
     const row = rows[idx];
     const catItem = catalogByVariety.get(row.varietyId);
@@ -724,21 +1011,20 @@ export function resolveSellCartSummary(
       );
 
     // Determine availableSelectedKgOnLine BEFORE deducting this row
+    const availSnap = perRowAvailability[idx];
     let availableSelectedKgOnLine = availableCropKgOnLine;
     if (row.selectionMode === 'LOT' && row.selectedLotId) {
-      const targetPool = lotPools.get(row.selectedLotId);
-      availableSelectedKgOnLine = Math.min(
-        availableCropKgOnLine,
-        targetPool ? targetPool.remKg : 0
-      );
+      const remForLot = availSnap.lotRemainingMapForLine[row.selectedLotId] ?? 0;
+      availableSelectedKgOnLine = Math.min(availableCropKgOnLine, remForLot);
     } else if (row.selectionMode === 'PRICE_GROUP' && row.selectedBuyRate !== undefined) {
       const targetRate = Math.round(row.selectedBuyRate * 100) / 100;
-      const groupSum = roundWeightKg(
-        varietyPools
-          .filter((p) => Math.round(p.lot.ratePerKg * 100) / 100 === targetRate)
-          .reduce((acc, p) => acc + p.remKg, 0)
+      const matchedGroup = availSnap.priceGroupsForLine.find(
+        (g) => Math.round(g.ratePerKg * 100) / 100 === targetRate
       );
-      availableSelectedKgOnLine = Math.min(availableCropKgOnLine, groupSum);
+      availableSelectedKgOnLine = Math.min(
+        availableCropKgOnLine,
+        matchedGroup ? matchedGroup.totalWeightKg : 0
+      );
     }
 
     const allocations: ResolvedLotAllocation[] = [];
@@ -802,7 +1088,7 @@ export function resolveSellCartSummary(
     const isOverAllocated = wt > 0 && remainingToAllocate > 0.005;
     const isMissingRate = wt > 0 && sellRate <= 0;
 
-    let buyRatePerKg = catItem?.variety.avgCostPerKg || 0;
+    let buyRatePerKg = availSnap.fifoAvgBuyRateForLine;
     let lineCost = 0;
     let bagsCount = 0;
 
@@ -815,7 +1101,7 @@ export function resolveSellCartSummary(
       const weightedRate = allocatedWt > 0 ? rawAllocatedCost / allocatedWt : buyRatePerKg;
       buyRatePerKg = Math.round(weightedRate * 100) / 100;
       // Include any overflow weight at weighted/avg rate for display consistency
-      lineCost = Math.round(rawAllocatedCost + remainingToAllocate * buyRatePerKg);
+      lineCost = roundMoney(rawAllocatedCost + remainingToAllocate * buyRatePerKg);
       bagsCount = allocations.reduce((s, a) => s + a.bagsCount, 0);
     } else {
       if (row.selectionMode === 'LOT' && row.selectedLotId) {
@@ -823,11 +1109,11 @@ export function resolveSellCartSummary(
       } else if (row.selectionMode === 'PRICE_GROUP' && row.selectedBuyRate !== undefined) {
         buyRatePerKg = row.selectedBuyRate;
       }
-      lineCost = Math.round(wt * buyRatePerKg);
+      lineCost = roundMoney(wt * buyRatePerKg);
     }
 
-    const lineTotal = Math.round(wt * sellRate);
-    const lineProfit = lineTotal - lineCost;
+    const lineTotal = roundMoney(wt * sellRate);
+    const lineProfit = roundMoney(lineTotal - lineCost);
 
     resolvedByIndex[idx] = {
       rowId: row.rowId,
@@ -842,6 +1128,9 @@ export function resolveSellCartSummary(
       lineProfit,
       availableCropKgOnLine,
       availableSelectedKgOnLine,
+      lotRemainingMapForLine: availSnap.lotRemainingMapForLine,
+      priceGroupsForLine: availSnap.priceGroupsForLine,
+      fifoAvgBuyRateForLine: availSnap.fifoAvgBuyRateForLine,
       usedMultiBatchSpillover: usedSpillover,
       isOverAllocated,
       isMissingRate,
@@ -858,9 +1147,9 @@ export function resolveSellCartSummary(
     (acc, l) => acc + (l.weightKg > 0 ? l.bagsCount : 0),
     0
   );
-  const totalAmount = resolvedByIndex.reduce((acc, l) => acc + l.lineTotal, 0);
-  const totalCost = resolvedByIndex.reduce((acc, l) => acc + l.lineCost, 0);
-  const totalProfit = totalAmount - totalCost;
+  const totalAmount = roundMoney(resolvedByIndex.reduce((acc, l) => acc + l.lineTotal, 0));
+  const totalCost = roundMoney(resolvedByIndex.reduce((acc, l) => acc + l.lineCost, 0));
+  const totalProfit = roundMoney(totalAmount - totalCost);
   const marginPercent =
     totalCost > 0 ? Math.round((totalProfit / totalCost) * 1000) / 10 : 0;
 
@@ -874,8 +1163,8 @@ export function resolveSellCartSummary(
     creditAmount = totalAmount;
   } else {
     const cleanCash = Number.isFinite(cashReceivedNow) && cashReceivedNow > 0 ? cashReceivedNow : 0;
-    actualCashReceived = Math.min(totalAmount, Math.round(cleanCash));
-    creditAmount = Math.max(0, totalAmount - actualCashReceived);
+    actualCashReceived = Math.min(totalAmount, roundMoney(cleanCash));
+    creditAmount = Math.max(0, roundMoney(totalAmount - actualCashReceived));
   }
 
   return {

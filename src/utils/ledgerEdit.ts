@@ -6,10 +6,12 @@ import {
   FarmerPurchase,
   LotAllocation,
   SaleItem,
+  ShrinkageLog,
   StockLot,
 } from '../types';
 import {
   allocateFifoFromStockLots,
+  allocateFromSpecificLotIds,
   calculateLotSaleProfit,
   deductFromStockLots,
   getSalePaymentTotals,
@@ -169,9 +171,7 @@ export function applyPurchaseEdit(
     return { success: false, message: 'Purchase record not found.' };
   }
 
-  if (!input.farmerName.trim()) {
-    return { success: false, message: 'Farmer name is required.' };
-  }
+  const cleanFarmerName = input.farmerName.trim() || 'Market Supplier';
   if (!input.date.trim()) {
     return { success: false, message: 'Purchase date is required.' };
   }
@@ -181,11 +181,11 @@ export function applyPurchaseEdit(
     return { success: false, message: 'Selected chilli variety was not found.' };
   }
 
-  const cleanWeightKg = Math.round(Math.max(0, input.netWeightKg) * 100) / 100;
+  const cleanWeightKg = Math.round(Math.max(0, input.netWeightKg) * 1000) / 1000;
   const cleanRate = Math.max(0, input.ratePerKg);
   const cleanBags = Math.max(0, Math.round(input.bagsCount || 0));
-  const cleanLabor = Math.max(0, Math.round(input.unloadingLaborFee || 0));
-  const cleanScale = Math.max(0, Math.round(input.weighScaleFee || 0));
+  const cleanLabor = Math.max(0, Math.round((input.unloadingLaborFee || 0) * 100) / 100);
+  const cleanScale = Math.max(0, Math.round((input.weighScaleFee || 0) * 100) / 100);
 
   if (cleanWeightKg <= 0) {
     return { success: false, message: 'Weight (kg) must be greater than zero.' };
@@ -194,9 +194,9 @@ export function applyPurchaseEdit(
     return { success: false, message: 'Rate per kg must be 0 or greater.' };
   }
 
-  const totalGrossAmount = Math.round(cleanWeightKg * cleanRate);
-  const netTotalPayable = Math.max(0, totalGrossAmount - cleanLabor - cleanScale);
-  const actualCashPaid = Math.min(netTotalPayable, Math.max(0, Math.round(input.cashPaidTotal || 0)));
+  const totalGrossAmount = Math.round(cleanWeightKg * cleanRate * 100) / 100;
+  const netTotalPayable = Math.max(0, Math.round((totalGrossAmount - cleanLabor - cleanScale) * 100) / 100);
+  const actualCashPaid = Math.min(netTotalPayable, Math.max(0, Math.round((input.cashPaidTotal || 0) * 100) / 100));
   const unpaidPayable = Math.max(0, netTotalPayable - actualCashPaid);
   const paymentStatus: FarmerPurchase['paymentStatus'] =
     unpaidPayable === 0 ? 'PAID' : actualCashPaid > 0 ? 'PARTIAL' : 'PAY_LATER';
@@ -237,7 +237,7 @@ export function applyPurchaseEdit(
     const updatedLot: StockLot = {
       ...linkedLot,
       date: input.date,
-      farmerName: input.farmerName.trim(),
+      farmerName: cleanFarmerName,
       varietyId: targetVariety.id,
       varietyName: targetVariety.name,
       ratePerKg: cleanRate,
@@ -269,7 +269,7 @@ export function applyPurchaseEdit(
           invoiceNo: oldPurchase.invoiceNo,
           date: input.date,
           time: makeTimeLabel(),
-          farmerName: input.farmerName.trim(),
+          farmerName: cleanFarmerName,
           varietyId: targetVariety.id,
           varietyName: targetVariety.name,
           ratePerKg: cleanRate,
@@ -323,7 +323,7 @@ export function applyPurchaseEdit(
           invoiceNo: oldPurchase.invoiceNo,
           date: input.date,
           time: makeTimeLabel(),
-          farmerName: input.farmerName.trim(),
+          farmerName: cleanFarmerName,
           varietyId: targetVariety.id,
           varietyName: targetVariety.name,
           ratePerKg: cleanRate,
@@ -363,7 +363,7 @@ export function applyPurchaseEdit(
   let nextCashTransactions = [...state.cashTransactions];
 
   const bagsNote = cleanBags > 0 ? `${cleanBags} sacks / ` : '';
-  const updatedDesc = `Farmer purchase payout to ${input.farmerName.trim()} (${bagsNote}${cleanWeightKg} kg ${targetVariety.name} · ${oldPurchase.invoiceNo})`;
+  const updatedDesc = `Farmer purchase payout to ${cleanFarmerName} (${bagsNote}${cleanWeightKg} kg ${targetVariety.name} · ${oldPurchase.invoiceNo})`;
 
   if (relatedTxs.length > 1 && totalRelatedPaid === oldPaid) {
     const needsReconcile = cashDelta !== 0 || oldMode !== input.paymentMode;
@@ -413,14 +413,8 @@ export function applyPurchaseEdit(
       }
       balances[input.paymentMode] = Math.max(0, balances[input.paymentMode] - actualCashPaid);
     } else {
-      if (cashDelta > 0 && cashDelta > balances[input.paymentMode]) {
-        return {
-          success: false,
-          message: `Insufficient ${locationLabels[input.paymentMode]} balance for additional Rs. ${cashDelta.toLocaleString('en-LK')} payout (Available: Rs. ${balances[input.paymentMode].toLocaleString('en-LK')}).`,
-        };
-      }
       if (cashDelta !== 0) {
-        balances[input.paymentMode] = Math.max(0, balances[input.paymentMode] - cashDelta);
+        balances[input.paymentMode] = balances[input.paymentMode] - cashDelta;
       }
     }
 
@@ -465,7 +459,7 @@ export function applyPurchaseEdit(
           type: cashDelta > 0 ? 'FARMER_PAYOUT' : 'CAPITAL_IN',
           category: cashDelta > 0 ? 'Purchase Edit Payout' : 'Purchase Edit Refund',
           amount: Math.abs(cashDelta),
-          description: `${cashDelta > 0 ? 'Additional payout' : 'Refund'} on editing ${oldPurchase.invoiceNo} (${input.farmerName.trim()})`,
+          description: `${cashDelta > 0 ? 'Additional payout' : 'Refund'} on editing ${oldPurchase.invoiceNo} (${cleanFarmerName})`,
           paymentMode: input.paymentMode,
           relatedEntityId: oldPurchase.id,
         },
@@ -481,7 +475,7 @@ export function applyPurchaseEdit(
   const updatedPurchase: FarmerPurchase = {
     ...oldPurchase,
     date: input.date,
-    farmerName: input.farmerName.trim(),
+    farmerName: cleanFarmerName,
     phone: input.phone.trim(),
     village: input.village.trim(),
     varietyId: targetVariety.id,
@@ -620,7 +614,7 @@ export function applySaleEdit(
 
   for (const rawItem of input.items) {
     const v = state.varieties.find((varObj) => varObj.id === rawItem.varietyId)!;
-    const reqKg = Math.round(rawItem.netWeightKg * 100) / 100;
+    const reqKg = Math.round(rawItem.netWeightKg * 1000) / 1000;
     const reqBags = Math.max(0, Math.round(rawItem.bagsCount || 0));
     const reqRate = rawItem.ratePerKg;
 
@@ -633,14 +627,14 @@ export function applySaleEdit(
           : v.avgCostPerKg;
       const usedLegacyKg = Math.min(legacyPool.remainingKg, reqKg);
       const usedLegacyBags = Math.min(legacyPool.remainingBags, reqBags);
-      legacyPool.remainingKg = Math.round((legacyPool.remainingKg - usedLegacyKg) * 100) / 100;
+      legacyPool.remainingKg = Math.round((legacyPool.remainingKg - usedLegacyKg) * 1000) / 1000;
       legacyPool.remainingBags = Math.max(0, legacyPool.remainingBags - usedLegacyBags);
       legacyPool.weightedCostSum = Math.max(
         0,
         legacyPool.weightedCostSum - usedLegacyKg * legacyAvgCost
       );
 
-      const extraKg = Math.round((reqKg - usedLegacyKg) * 100) / 100;
+      const extraKg = Math.round((reqKg - usedLegacyKg) * 1000) / 1000;
       const extraBags = Math.max(0, reqBags - usedLegacyBags);
 
       let extraCost = 0;
@@ -650,7 +644,7 @@ export function applySaleEdit(
         const availInLots = workingLots
           .filter((l) => l.varietyId === v.id && l.remainingWeightKg > 0)
           .reduce((acc, l) => acc + l.remainingWeightKg, 0);
-        if (availInLots < extraKg - 0.01) {
+        if (availInLots < extraKg - 0.001) {
           return {
             success: false,
             message: `Insufficient ${v.name} stock: need ${extraKg} additional kg, only ${availInLots} kg available.`,
@@ -661,9 +655,9 @@ export function applySaleEdit(
         extraCost = extraAllocs.reduce((acc, a) => acc + a.weightKg * a.purchaseRatePerKg, 0);
       }
 
-      const lineTotal = Math.round(reqKg * reqRate);
-      const totalLineCost = Math.round(usedLegacyKg * legacyAvgCost + extraCost);
-      const lineGrossProfit = lineTotal - totalLineCost;
+      const lineTotal = Math.round(reqKg * reqRate * 100) / 100;
+      const totalLineCost = Math.round((usedLegacyKg * legacyAvgCost + extraCost) * 100) / 100;
+      const lineGrossProfit = Math.round((lineTotal - totalLineCost) * 100) / 100;
       const costBasisPerKg =
         reqKg > 0 ? Math.round((totalLineCost / reqKg) * 100) / 100 : legacyAvgCost;
 
@@ -802,24 +796,24 @@ export function applySaleEdit(
   }
 
   // 4. Aggregate sale totals
-  const totalAmount = computedItems.reduce((acc, it) => acc + it.lineTotal, 0);
-  const grossProfit = computedItems.reduce((acc, it) => acc + it.lineGrossProfit, 0);
+  const totalAmount = Math.round(computedItems.reduce((acc, it) => acc + it.lineTotal, 0) * 100) / 100;
+  const grossProfit = Math.round(computedItems.reduce((acc, it) => acc + it.lineGrossProfit, 0) * 100) / 100;
   const totalBags = computedItems.reduce((acc, it) => acc + it.bagsCount, 0);
-  const totalNetKg = Math.round(computedItems.reduce((acc, it) => acc + it.netWeightKg, 0) * 100) / 100;
+  const totalNetKg = Math.round(computedItems.reduce((acc, it) => acc + it.netWeightKg, 0) * 1000) / 1000;
 
   const uniqueNames = Array.from(new Set(computedItems.map((it) => it.varietyName)));
   const uniqueIds = Array.from(new Set(computedItems.map((it) => it.varietyId)));
   const varietyName =
     uniqueNames.length === 1 ? uniqueNames[0] : `${uniqueNames.join(' & ')} (Both)`;
   const varietyId = uniqueIds.length === 1 ? uniqueIds[0] : 'var-multi';
-  const effectiveRate = totalNetKg > 0 ? Math.round(totalAmount / totalNetKg) : 0;
+  const effectiveRate = totalNetKg > 0 ? Math.round((totalAmount / totalNetKg) * 100) / 100 : 0;
   const effectiveCostBasis =
     totalNetKg > 0 ? Math.round(((totalAmount - grossProfit) / totalNetKg) * 100) / 100 : 0;
 
   // 5. Payment & cash/bank/wallet reconciliation (supports switching deposit location)
   const oldPaidTotal = getSalePaymentTotals(oldSale).totalPaid;
-  const newPaidTotal = Math.min(totalAmount, Math.max(0, Math.round(input.cashPaidTotal || 0)));
-  const cashDelta = newPaidTotal - oldPaidTotal;
+  const newPaidTotal = Math.min(totalAmount, Math.max(0, Math.round((input.cashPaidTotal || 0) * 100) / 100));
+  const cashDelta = Math.round((newPaidTotal - oldPaidTotal) * 100) / 100;
 
   const balances: Record<'CASH' | 'BANK_UPI' | 'WALLET', number> = {
     CASH: state.drawerCash,
@@ -1021,3 +1015,693 @@ export function applySaleEdit(
     },
   };
 }
+
+export function applyDeletePurchase(
+  state: LedgerEditableState,
+  purchaseId: string
+): LedgerEditResult {
+  const existing = state.farmerPurchases.find((p) => p.id === purchaseId);
+  if (!existing) {
+    return { success: false, message: 'Purchase record not found.' };
+  }
+
+  const linkedLot = state.stockLots.find((l) => l.purchaseId === existing.id);
+  let nextStockLots = [...state.stockLots];
+
+  if (linkedLot) {
+    const soldWeight =
+      Math.round((linkedLot.initialWeightKg - linkedLot.remainingWeightKg) * 100) / 100;
+    if (soldWeight > 0.01) {
+      return {
+        success: false,
+        message: `Cannot delete ${existing.invoiceNo} because ${soldWeight} kg from this batch has already been sold or deducted.`,
+      };
+    }
+    nextStockLots = nextStockLots.filter((l) => l.id !== linkedLot.id);
+  } else if (existing.netWeightKg > 0) {
+    const availKg = nextStockLots
+      .filter((l) => l.varietyId === existing.varietyId && l.remainingWeightKg > 0)
+      .reduce((sum, l) => sum + l.remainingWeightKg, 0);
+    if (availKg < existing.netWeightKg - 0.01) {
+      return {
+        success: false,
+        message: `Cannot delete ${existing.invoiceNo} because only ${availKg} kg of ${existing.varietyName} remains in stock.`,
+      };
+    }
+    const allocs = allocateFifoFromStockLots(
+      nextStockLots,
+      existing.varietyId,
+      existing.netWeightKg,
+      existing.bagsCount || 0
+    );
+    nextStockLots = deductFromStockLots(nextStockLots, allocs);
+  }
+
+  const balances: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
+    CASH_DRAWER: state.drawerCash,
+    BANK_UPI: state.bankBalance,
+    WALLET: state.walletBalance,
+  };
+
+  const relatedPayoutTxs = state.cashTransactions.filter(
+    (t) =>
+      t.relatedEntityId === existing.id &&
+      (t.type === 'FARMER_PAYOUT' || t.type === 'CAPITAL_IN')
+  );
+
+  let netRefundApplied = 0;
+  for (const tx of relatedPayoutTxs) {
+    if (tx.type === 'FARMER_PAYOUT') {
+      balances[tx.paymentMode] += tx.amount;
+      netRefundApplied += tx.amount;
+    } else if (tx.type === 'CAPITAL_IN') {
+      balances[tx.paymentMode] -= tx.amount;
+      netRefundApplied -= tx.amount;
+    }
+  }
+
+  const residualPaid = (existing.netCashPaidToFarmer || 0) - netRefundApplied;
+  if (residualPaid > 0 && relatedPayoutTxs.length === 0) {
+    balances.CASH_DRAWER += residualPaid;
+  }
+
+  const nextCashTransactions = state.cashTransactions.filter(
+    (t) => t.relatedEntityId !== existing.id
+  );
+  const nextFarmerPurchases = state.farmerPurchases.filter(
+    (p) => p.id !== existing.id
+  );
+  const nextVarieties = state.varieties.map((v) =>
+    summarizeVarietyStockFromLots(v, nextStockLots)
+  );
+
+  return {
+    success: true,
+    message: `Deleted purchase ${existing.invoiceNo} and restored stock & cash balances.`,
+    nextState: {
+      varieties: nextVarieties,
+      stockLots: nextStockLots,
+      farmerPurchases: nextFarmerPurchases,
+      buyerSales: state.buyerSales,
+      cashTransactions: nextCashTransactions,
+      drawerCash: balances.CASH_DRAWER,
+      bankBalance: balances.BANK_UPI,
+      walletBalance: balances.WALLET,
+    },
+  };
+}
+
+export function applyDeleteSale(
+  state: LedgerEditableState,
+  saleId: string
+): LedgerEditResult {
+  const existing = state.buyerSales.find((s) => s.id === saleId);
+  if (!existing) {
+    return { success: false, message: 'Sale record not found.' };
+  }
+
+  const saleItems: SaleItem[] =
+    existing.items && existing.items.length > 0
+      ? existing.items
+      : [
+          {
+            varietyId: existing.varietyId,
+            varietyName: existing.varietyName,
+            bagsCount: existing.bagsCount,
+            netWeightKg: existing.netWeightKg,
+            ratePerKg: existing.ratePerKg,
+            costBasisPerKg: existing.costBasisPerKg,
+            lineTotal: existing.totalAmount,
+            lineGrossProfit: existing.grossProfit,
+          },
+        ];
+
+  let nextStockLots = [...state.stockLots];
+  const allocationsToRestore: Array<{
+    lotId: string;
+    weightKg: number;
+    bagsCount: number;
+  }> = [];
+
+  for (const item of saleItems) {
+    if (item.lotAllocations && item.lotAllocations.length > 0) {
+      for (const alloc of item.lotAllocations) {
+        allocationsToRestore.push({
+          lotId: alloc.lotId,
+          weightKg: alloc.weightKg,
+          bagsCount: alloc.bagsCount || 0,
+        });
+      }
+    } else if (item.netWeightKg > 0) {
+      const existingLot = nextStockLots.find(
+        (l) => l.varietyId === item.varietyId
+      );
+      if (existingLot) {
+        allocationsToRestore.push({
+          lotId: existingLot.id,
+          weightKg: item.netWeightKg,
+          bagsCount: item.bagsCount || 0,
+        });
+      } else {
+        const variety = state.varieties.find((v) => v.id === item.varietyId);
+        nextStockLots = [
+          {
+            id: `lot-restored-${Date.now()}-${item.varietyId}`,
+            invoiceNo: `RESTORED-${existing.invoiceNo}`,
+            date: existing.date,
+            time: makeTimeLabel(),
+            farmerName: 'Returned from Deleted Sale',
+            varietyId: item.varietyId,
+            varietyName: variety?.name || item.varietyName,
+            ratePerKg: item.costBasisPerKg || variety?.avgCostPerKg || 0,
+            initialBags: item.bagsCount || 0,
+            remainingBags: item.bagsCount || 0,
+            initialWeightKg: item.netWeightKg,
+            remainingWeightKg: item.netWeightKg,
+          },
+          ...nextStockLots,
+        ];
+      }
+    }
+  }
+
+  if (allocationsToRestore.length > 0) {
+    nextStockLots = addBackToStockLots(nextStockLots, allocationsToRestore);
+  }
+
+  const balances: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
+    CASH_DRAWER: state.drawerCash,
+    BANK_UPI: state.bankBalance,
+    WALLET: state.walletBalance,
+  };
+
+  const relatedTxs = state.cashTransactions.filter(
+    (t) =>
+      t.relatedEntityId === existing.id &&
+      (t.type === 'BUYER_CASH_SALE' ||
+        t.type === 'CREDIT_COLLECTION' ||
+        t.type === 'CAPITAL_OUT')
+  );
+
+  if (relatedTxs.length > 0) {
+    for (const tx of relatedTxs) {
+      if (tx.type === 'CAPITAL_OUT') {
+        balances[tx.paymentMode] += tx.amount;
+      } else {
+        balances[tx.paymentMode] -= tx.amount;
+      }
+    }
+  } else {
+    for (const pay of existing.paymentHistory || []) {
+      const mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' =
+        pay.paymentMode === 'CASH'
+          ? 'CASH_DRAWER'
+          : pay.paymentMode === 'WALLET'
+          ? 'WALLET'
+          : 'BANK_UPI';
+      balances[mode] -= pay.amount;
+    }
+  }
+
+  const nextCashTransactions = state.cashTransactions.filter(
+    (t) => t.relatedEntityId !== existing.id
+  );
+  const nextBuyerSales = state.buyerSales.filter((s) => s.id !== existing.id);
+  const nextVarieties = state.varieties.map((v) =>
+    summarizeVarietyStockFromLots(v, nextStockLots)
+  );
+
+  return {
+    success: true,
+    message: `Deleted sale ${existing.invoiceNo} and restored stock & cash balances.`,
+    nextState: {
+      varieties: nextVarieties,
+      stockLots: nextStockLots,
+      farmerPurchases: state.farmerPurchases,
+      buyerSales: nextBuyerSales,
+      cashTransactions: nextCashTransactions,
+      drawerCash: balances.CASH_DRAWER,
+      bankBalance: balances.BANK_UPI,
+      walletBalance: balances.WALLET,
+    },
+  };
+}
+
+export interface ShrinkageEditableState {
+  varieties: ChiliVariety[];
+  stockLots: StockLot[];
+  shrinkageLogs: ShrinkageLog[];
+}
+
+export interface ShrinkageEditResult {
+  success: boolean;
+  message: string;
+  nextState?: ShrinkageEditableState;
+}
+
+function restoreShrinkageWeight(
+  varieties: ChiliVariety[],
+  stockLots: StockLot[],
+  log: ShrinkageLog
+): { varieties: ChiliVariety[]; stockLots: StockLot[] } {
+  const lostKg = Math.max(0, Math.round((log.lostKg || 0) * 1000) / 1000);
+  if (lostKg <= 0) return { varieties, stockLots };
+
+  let nextStockLots = [...stockLots];
+  const targetLotIds = log.lotIds || [];
+  const hasMatchingLots =
+    targetLotIds.length > 0 &&
+    nextStockLots.some((l) => targetLotIds.includes(l.id));
+
+  if (hasMatchingLots) {
+    let remainingToRestore = lostKg;
+    // First pass: restore back into lots up to each lot's depleted capacity (initialWeightKg - remainingWeightKg)
+    nextStockLots = nextStockLots.map((lot) => {
+      if (!targetLotIds.includes(lot.id) || remainingToRestore <= 0) return lot;
+      const capacity = Math.max(
+        0,
+        Math.round((lot.initialWeightKg - lot.remainingWeightKg) * 1000) / 1000
+      );
+      if (capacity <= 0) return lot;
+      const addKg = Math.min(capacity, remainingToRestore);
+      remainingToRestore =
+        Math.round((remainingToRestore - addKg) * 1000) / 1000;
+      return {
+        ...lot,
+        remainingWeightKg:
+          Math.round((lot.remainingWeightKg + addKg) * 1000) / 1000,
+      };
+    });
+
+    // Second pass: if any weight still remains, add onto the first matching lot
+    if (remainingToRestore > 0.0005) {
+      let applied = false;
+      nextStockLots = nextStockLots.map((lot) => {
+        if (!applied && targetLotIds.includes(lot.id)) {
+          applied = true;
+          const nextRem =
+            Math.round((lot.remainingWeightKg + remainingToRestore) * 1000) /
+            1000;
+          return {
+            ...lot,
+            remainingWeightKg: nextRem,
+            initialWeightKg: Math.max(lot.initialWeightKg, nextRem),
+          };
+        }
+        return lot;
+      });
+    }
+
+    const nextVarieties = varieties.map((v) =>
+      summarizeVarietyStockFromLots(v, nextStockLots)
+    );
+    return { varieties: nextVarieties, stockLots: nextStockLots };
+  }
+
+  // Fallback: restore onto most recent lot of that variety, or variety stock directly
+  const matchingVarietyLot = nextStockLots.find(
+    (l) => l.varietyId === log.varietyId
+  );
+  if (matchingVarietyLot) {
+    nextStockLots = nextStockLots.map((lot) => {
+      if (lot.id !== matchingVarietyLot.id) return lot;
+      const nextRem =
+        Math.round((lot.remainingWeightKg + lostKg) * 1000) / 1000;
+      return {
+        ...lot,
+        remainingWeightKg: nextRem,
+        initialWeightKg: Math.max(lot.initialWeightKg, nextRem),
+      };
+    });
+    const nextVarieties = varieties.map((v) =>
+      summarizeVarietyStockFromLots(v, nextStockLots)
+    );
+    return { varieties: nextVarieties, stockLots: nextStockLots };
+  }
+
+  const nextVarieties = varieties.map((v) =>
+    v.id === log.varietyId
+      ? {
+          ...v,
+          netKgInStock: Math.round((v.netKgInStock + lostKg) * 1000) / 1000,
+        }
+      : v
+  );
+  return { varieties: nextVarieties, stockLots: nextStockLots };
+}
+
+export function applyUpdateShrinkageLog(
+  state: ShrinkageEditableState,
+  input: {
+    id: string;
+    date: string;
+    lostKg: number;
+    reason: ShrinkageLog['reason'];
+    notes?: string;
+  }
+): ShrinkageEditResult {
+  const existing = state.shrinkageLogs.find((s) => s.id === input.id);
+  if (!existing) {
+    return { success: false, message: 'Moisture loss / shrinkage record not found.' };
+  }
+
+  const cleanLostKg = Math.round(input.lostKg * 1000) / 1000;
+  if (!Number.isFinite(cleanLostKg) || cleanLostKg <= 0) {
+    return { success: false, message: 'Weight lost (kg) must be greater than zero.' };
+  }
+  if (!input.date.trim()) {
+    return { success: false, message: 'Date is required.' };
+  }
+
+  // 1. Restore old lostKg back to stock lots / variety
+  const restored = restoreShrinkageWeight(
+    state.varieties,
+    state.stockLots,
+    existing
+  );
+  const targetVariety = restored.varieties.find(
+    (v) => v.id === existing.varietyId
+  );
+  let nextStockLots = restored.stockLots;
+  let nextVarieties = restored.varieties;
+
+  const matchingLotIds = (existing.lotIds || []).filter((id) =>
+    nextStockLots.some((l) => l.id === id && l.remainingWeightKg > 0)
+  );
+  const availVarietyKg = nextStockLots
+    .filter((l) => l.varietyId === existing.varietyId && l.remainingWeightKg > 0)
+    .reduce((sum, l) => sum + l.remainingWeightKg, 0);
+
+  let updatedCostLoss = 0;
+  let updatedLotIds: string[] | undefined = existing.lotIds;
+
+  if (matchingLotIds.length > 0 || availVarietyKg > 0) {
+    const totalAvailableForDeduction =
+      matchingLotIds.length > 0
+        ? Math.max(
+            availVarietyKg,
+            nextStockLots
+              .filter((l) => matchingLotIds.includes(l.id))
+              .reduce((s, l) => s + l.remainingWeightKg, 0)
+          )
+        : availVarietyKg;
+
+    if (cleanLostKg > totalAvailableForDeduction + 0.0005) {
+      return {
+        success: false,
+        message: `Updated loss (${cleanLostKg} kg) exceeds available ${existing.varietyName} stock (${Math.round(totalAvailableForDeduction * 100) / 100} kg).`,
+      };
+    }
+
+    const specificAllocs =
+      matchingLotIds.length > 0
+        ? allocateFromSpecificLotIds(nextStockLots, matchingLotIds, cleanLostKg, 0)
+        : [];
+    const allocatedFromSpecificKg = specificAllocs.reduce(
+      (s, a) => s + a.weightKg,
+      0
+    );
+    const remainingNeededKg =
+      Math.round((cleanLostKg - allocatedFromSpecificKg) * 1000) / 1000;
+
+    nextStockLots = deductFromStockLots(
+      nextStockLots,
+      specificAllocs.map((a) => ({
+        lotId: a.lotId,
+        weightKg: a.weightKg,
+        bagsCount: 0,
+      }))
+    );
+
+    const fifoAllocs =
+      remainingNeededKg > 0.0005
+        ? allocateFifoFromStockLots(
+            nextStockLots,
+            existing.varietyId,
+            remainingNeededKg,
+            0
+          )
+        : [];
+    nextStockLots = deductFromStockLots(
+      nextStockLots,
+      fifoAllocs.map((a) => ({
+        lotId: a.lotId,
+        weightKg: a.weightKg,
+        bagsCount: 0,
+      }))
+    );
+
+    const allAllocs = [...specificAllocs, ...fifoAllocs];
+    updatedCostLoss = Math.round(
+      allAllocs.reduce((sum, a) => sum + a.weightKg * a.purchaseRatePerKg, 0) * 100
+    ) / 100;
+    updatedLotIds =
+      allAllocs.length > 0
+        ? Array.from(new Set(allAllocs.map((a) => a.lotId)))
+        : undefined;
+    nextVarieties = nextVarieties.map((v) =>
+      v.id === existing.varietyId
+        ? summarizeVarietyStockFromLots(v, nextStockLots)
+        : v
+    );
+  } else if (targetVariety) {
+    if (cleanLostKg > targetVariety.netKgInStock + 0.0005) {
+      return {
+        success: false,
+        message: `Updated loss (${cleanLostKg} kg) exceeds available ${existing.varietyName} stock (${targetVariety.netKgInStock} kg).`,
+      };
+    }
+    const rate =
+      typeof existing.ratePerKg === 'number' && existing.ratePerKg >= 0
+        ? existing.ratePerKg
+        : targetVariety.avgCostPerKg;
+    updatedCostLoss = Math.round(cleanLostKg * rate * 100) / 100;
+    const nextKg = Math.max(
+      0,
+      Math.round((targetVariety.netKgInStock - cleanLostKg) * 1000) / 1000
+    );
+    nextVarieties = nextVarieties.map((v) =>
+      v.id === targetVariety.id
+        ? {
+            ...v,
+            netKgInStock: nextKg,
+            bagsInStock: nextKg <= 0 ? 0 : v.bagsInStock,
+          }
+        : v
+    );
+  } else {
+    const unitRate =
+      existing.lostKg > 0
+        ? existing.estimatedCostLoss / existing.lostKg
+        : existing.ratePerKg || 0;
+    updatedCostLoss = Math.round(cleanLostKg * unitRate * 100) / 100;
+  }
+
+  const updatedLog: ShrinkageLog = {
+    ...existing,
+    date: input.date.trim(),
+    lostKg: cleanLostKg,
+    reason: input.reason,
+    estimatedCostLoss: updatedCostLoss,
+    lotIds: updatedLotIds,
+    notes: input.notes?.trim() || undefined,
+  };
+
+  return {
+    success: true,
+    message: `Updated ${existing.varietyName} loss to ${cleanLostKg} kg (Rs. ${updatedCostLoss.toLocaleString('en-LK')}).`,
+    nextState: {
+      varieties: nextVarieties,
+      stockLots: nextStockLots,
+      shrinkageLogs: state.shrinkageLogs.map((s) =>
+        s.id === existing.id ? updatedLog : s
+      ),
+    },
+  };
+}
+
+export function applyDeleteShrinkageLog(
+  state: ShrinkageEditableState,
+  logId: string
+): ShrinkageEditResult {
+  const existing = state.shrinkageLogs.find((s) => s.id === logId);
+  if (!existing) {
+    return { success: false, message: 'Moisture loss / shrinkage record not found.' };
+  }
+
+  const restored = restoreShrinkageWeight(
+    state.varieties,
+    state.stockLots,
+    existing
+  );
+
+  return {
+    success: true,
+    message: `Deleted ${existing.varietyName} loss (${existing.lostKg} kg) and restored stock & net profit.`,
+    nextState: {
+      varieties: restored.varieties,
+      stockLots: restored.stockLots,
+      shrinkageLogs: state.shrinkageLogs.filter((s) => s.id !== logId),
+    },
+  };
+}
+
+export interface MultiShrinkageItemInput {
+  varietyId: string;
+  lostKg: number;
+  reason: ShrinkageLog['reason'];
+  notes?: string;
+}
+
+export interface MultiShrinkageResult {
+  success: boolean;
+  message: string;
+  logs?: ShrinkageLog[];
+  nextState?: ShrinkageEditableState;
+}
+
+/**
+ * Atomically logs moisture loss / shrinkage across multiple crops in a single submission.
+ * Validates cumulative kg per variety, deducts FIFO from stock lots, and preserves exact cost loss
+ * without touching Drawer cash or Base Capital.
+ */
+export function applyRecordMultiShrinkage(
+  state: ShrinkageEditableState,
+  input: {
+    items: MultiShrinkageItemInput[];
+    date: string;
+    time?: string;
+    idSeed?: number;
+  }
+): MultiShrinkageResult {
+  const rawItems = (input.items || []).filter(
+    (it) => it.varietyId && Number.isFinite(it.lostKg) && it.lostKg > 0
+  );
+  if (rawItems.length === 0) {
+    return { success: false, message: 'Please add at least one crop with weight lost greater than zero.' };
+  }
+
+  const cleanDate = (input.date || '').trim();
+  if (!cleanDate) {
+    return { success: false, message: 'Date is required.' };
+  }
+
+  // Validate cumulative requested loss per variety against live available stock
+  const requestedByVariety = new Map<string, number>();
+  for (const item of rawItems) {
+    const v = state.varieties.find((varObj) => varObj.id === item.varietyId);
+    if (!v) {
+      return { success: false, message: 'Selected produce variety was not found.' };
+    }
+    const cleanKg = Math.round(item.lostKg * 1000) / 1000;
+    if (!(cleanKg > 0)) {
+      return { success: false, message: `Weight lost (kg) for ${v.name} must be greater than zero.` };
+    }
+    requestedByVariety.set(v.id, roundKg3((requestedByVariety.get(v.id) || 0) + cleanKg));
+  }
+
+  for (const [varId, totalReqKg] of requestedByVariety.entries()) {
+    const v = state.varieties.find((varObj) => varObj.id === varId)!;
+    const lotAvail = state.stockLots
+      .filter((l) => l.varietyId === varId && l.remainingWeightKg > 0)
+      .reduce((acc, l) => acc + l.remainingWeightKg, 0);
+    const maxAvail = lotAvail > 0 ? lotAvail : v.netKgInStock;
+    if (totalReqKg > maxAvail + 0.0005) {
+      return {
+        success: false,
+        message: `Total loss for ${v.name} (${totalReqKg} kg) exceeds available stock (${Math.round(maxAvail * 1000) / 1000} kg).`,
+      };
+    }
+  }
+
+  const seed = input.idSeed ?? Date.now();
+  const baseCreatedIso = new Date(seed).toISOString();
+  const timeLabel = input.time || makeTimeLabel();
+
+  let workingLots = [...state.stockLots];
+  let workingVarieties = [...state.varieties];
+  const createdLogs: ShrinkageLog[] = [];
+
+  for (let idx = 0; idx < rawItems.length; idx++) {
+    const item = rawItems[idx];
+    const v = workingVarieties.find((varObj) => varObj.id === item.varietyId)!;
+    const cleanKg = Math.round(item.lostKg * 1000) / 1000;
+
+    const varLotsAvail = workingLots
+      .filter((l) => l.varietyId === v.id && l.remainingWeightKg > 0)
+      .reduce((acc, l) => acc + l.remainingWeightKg, 0);
+
+    let costLoss = 0;
+    let lotIds: string[] | undefined;
+    let weightedRate = v.avgCostPerKg;
+
+    if (varLotsAvail > 0) {
+      const fifoAllocs = allocateFifoFromStockLots(workingLots, v.id, cleanKg, 0);
+      workingLots = deductFromStockLots(
+        workingLots,
+        fifoAllocs.map((a) => ({ lotId: a.lotId, weightKg: a.weightKg, bagsCount: 0 }))
+      );
+      costLoss =
+        Math.round(
+          fifoAllocs.reduce((sum, a) => sum + a.weightKg * a.purchaseRatePerKg, 0) * 100
+        ) / 100;
+      weightedRate =
+        cleanKg > 0 ? Math.round((costLoss / cleanKg) * 100) / 100 : v.avgCostPerKg;
+      lotIds = fifoAllocs.length > 0 ? Array.from(new Set(fifoAllocs.map((a) => a.lotId))) : undefined;
+      workingVarieties = workingVarieties.map((varObj) =>
+        varObj.id === v.id ? summarizeVarietyStockFromLots(varObj, workingLots) : varObj
+      );
+    } else {
+      costLoss = Math.round(cleanKg * v.avgCostPerKg * 100) / 100;
+      const nextKg = Math.max(0, Math.round((v.netKgInStock - cleanKg) * 1000) / 1000);
+      workingVarieties = workingVarieties.map((varObj) =>
+        varObj.id === v.id
+          ? {
+              ...varObj,
+              netKgInStock: nextKg,
+              bagsInStock: nextKg <= 0 ? 0 : varObj.bagsInStock,
+            }
+          : varObj
+      );
+    }
+
+    const itemTs = seed + idx;
+    createdLogs.push({
+      id: `sh-${seed}-${idx}`,
+      date: cleanDate,
+      time: timeLabel,
+      createdAt: baseCreatedIso,
+      timestamp: itemTs,
+      varietyId: v.id,
+      varietyName: v.name,
+      lostKg: cleanKg,
+      reason: item.reason,
+      estimatedCostLoss: costLoss,
+      lotIds,
+      ratePerKg: weightedRate,
+      notes: item.notes?.trim() || undefined,
+    });
+  }
+
+  const totalKg = createdLogs.reduce((acc, l) => acc + l.lostKg, 0);
+  const totalLoss = Math.round(createdLogs.reduce((acc, l) => acc + l.estimatedCostLoss, 0) * 100) / 100;
+
+  return {
+    success: true,
+    message:
+      createdLogs.length === 1
+        ? `Recorded ${createdLogs[0].lostKg} kg loss on ${createdLogs[0].varietyName} (Rs. ${totalLoss.toLocaleString('en-LK')}).`
+        : `Recorded ${createdLogs.length} shrinkage items totaling ${Math.round(totalKg * 1000) / 1000} kg (Rs. ${totalLoss.toLocaleString('en-LK')}).`,
+    logs: createdLogs,
+    nextState: {
+      varieties: workingVarieties,
+      stockLots: workingLots,
+      shrinkageLogs: [...createdLogs.slice().reverse(), ...state.shrinkageLogs],
+    },
+  };
+}
+
+function roundKg3(val: number): number {
+  return Math.round(val * 1000) / 1000;
+}
+

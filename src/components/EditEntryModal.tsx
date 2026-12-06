@@ -1,13 +1,38 @@
 import React, { useState, useEffect } from 'react';
-import { FarmerPurchase, BuyerSale } from '../types';
+import {
+  FarmerPurchase,
+  BuyerSale,
+  CashTransaction,
+  MoneyTransfer,
+  ShrinkageLog,
+  ProfitPayout,
+  MoneyLocation,
+  LoanRecord,
+  LoanMovement,
+} from '../types';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency, formatWeight, getSalePaymentTotals } from '../utils/tradingMath';
+import {
+  ALL_MONEY_LOCATIONS,
+  EXPENSE_CATEGORIES,
+  MONEY_LOCATION_LABELS,
+  channelToLocation,
+  locationToChannel,
+  roundMoney,
+} from '../utils/treasuryMath';
 import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import { X, AlertCircle, Pencil, Save, Banknote, Plus, Trash2 } from 'lucide-react';
 
 export type EditableLedgerEntry =
   | { kind: 'PURCHASE'; purchase: FarmerPurchase }
-  | { kind: 'SALE'; sale: BuyerSale };
+  | { kind: 'SALE'; sale: BuyerSale }
+  | { kind: 'OPERATING_EXPENSE'; expense: CashTransaction }
+  | { kind: 'CAPITAL_IN'; capitalTx: CashTransaction }
+  | { kind: 'TRANSFER'; transfer: MoneyTransfer }
+  | { kind: 'MOISTURE_LOSS'; shrinkage: ShrinkageLog }
+  | { kind: 'PROFIT_PAYOUT'; payout: ProfitPayout }
+  | { kind: 'LOAN'; loan: LoanRecord }
+  | { kind: 'LOAN_MOVEMENT'; loanMovement: LoanMovement };
 
 interface EditEntryModalProps {
   isOpen: boolean;
@@ -19,10 +44,22 @@ interface EditEntryModalProps {
 interface EditableSaleLine {
   key: string;
   varietyId: string;
-  netWeightKg: number | '';
+  netWeightKg: string;
   bagsCount: number | '';
-  ratePerKg: number | '';
+  ratePerKg: string;
 }
+
+const SHRINKAGE_REASON_OPTIONS: Array<{ value: ShrinkageLog['reason']; label: string }> = [
+  { value: 'DRYING_MOISTURE_LOSS', label: 'Drying / Moisture Loss' },
+  { value: 'SPOILAGE_LOSS', label: 'Batch Spoilage' },
+  { value: 'HANDLING_DAMAGE', label: 'Handling Damage' },
+  { value: 'STORAGE_INSPECTION', label: 'Storage Shrinkage' },
+];
+
+const parseNum = (val: string): number => {
+  const n = parseFloat(val);
+  return Number.isFinite(n) ? n : 0;
+};
 
 export const EditEntryModal: React.FC<EditEntryModalProps> = ({
   isOpen,
@@ -30,7 +67,19 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
   onClose,
   onSaved,
 }) => {
-  const { varieties, cashTransactions, updateFarmerPurchase, updateBuyerSale } = useChili();
+  const {
+    varieties,
+    cashTransactions,
+    updateFarmerPurchase,
+    updateBuyerSale,
+    updateCashExpense,
+    updateCapitalDeposit,
+    updateMoneyTransfer,
+    updateShrinkageLog,
+    updateProfitPayout,
+    updateLoan,
+    updateLoanMovement,
+  } = useChili();
 
   // Shared fields
   const [date, setDate] = useState('');
@@ -42,13 +91,13 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
   const [phone, setPhone] = useState('');
   const [village, setVillage] = useState('');
   const [purchaseVarietyId, setPurchaseVarietyId] = useState('');
-  const [purchaseWeightKg, setPurchaseWeightKg] = useState<number | ''>('');
+  const [purchaseWeightKg, setPurchaseWeightKg] = useState<string>('');
   const [purchaseBags, setPurchaseBags] = useState<number | ''>('');
-  const [purchaseRate, setPurchaseRate] = useState<number | ''>('');
-  const [laborFee, setLaborFee] = useState<number | ''>(0);
-  const [scaleFee, setScaleFee] = useState<number | ''>(0);
+  const [purchaseRate, setPurchaseRate] = useState<string>('');
+  const [laborFee, setLaborFee] = useState<string>('0');
+  const [scaleFee, setScaleFee] = useState<string>('0');
   const [purchasePayType, setPurchasePayType] = useState<'FULL_CASH' | 'PAY_LATER' | 'SPLIT'>('FULL_CASH');
-  const [purchaseCashPaid, setPurchaseCashPaid] = useState<number | ''>('');
+  const [purchaseCashPaid, setPurchaseCashPaid] = useState<string>('');
   const [purchasePayMode, setPurchasePayMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET'>('CASH_DRAWER');
   const [purchaseDueDate, setPurchaseDueDate] = useState('');
 
@@ -57,9 +106,24 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
   const [buyerPhone, setBuyerPhone] = useState('');
   const [saleLines, setSaleLines] = useState<EditableSaleLine[]>([]);
   const [salePayType, setSalePayType] = useState<'FULL_CASH' | 'FULL_CREDIT' | 'SPLIT'>('FULL_CASH');
-  const [saleCashPaid, setSaleCashPaid] = useState<number | ''>('');
+  const [saleCashPaid, setSaleCashPaid] = useState<string>('');
   const [salePayMode, setSalePayMode] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
   const [saleDueDate, setSaleDueDate] = useState('');
+
+  // Expense, Capital, Payout & Loan state
+  const [txCategory, setTxCategory] = useState('');
+  const [txAmount, setTxAmount] = useState<string>('');
+  const [txLocation, setTxLocation] = useState<MoneyLocation>('DRAWER');
+  const [loanLenderName, setLoanLenderName] = useState('');
+
+  // Transfer state
+  const [trfFrom, setTrfFrom] = useState<MoneyLocation>('DRAWER');
+  const [trfTo, setTrfTo] = useState<MoneyLocation>('BANK');
+  const [trfAmount, setTrfAmount] = useState<string>('');
+
+  // Moisture Loss state
+  const [shrinkLostKg, setShrinkLostKg] = useState<string>('');
+  const [shrinkReason, setShrinkReason] = useState<ShrinkageLog['reason']>('DRYING_MOISTURE_LOSS');
 
   useEffect(() => {
     if (!isOpen || !entry) return;
@@ -72,11 +136,11 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       setPhone(p.phone || '');
       setVillage(p.village || '');
       setPurchaseVarietyId(p.varietyId);
-      setPurchaseWeightKg(p.netWeightKg);
+      setPurchaseWeightKg(String(p.netWeightKg));
       setPurchaseBags(p.bagsCount > 0 ? p.bagsCount : '');
-      setPurchaseRate(p.ratePerKg);
-      setLaborFee(p.unloadingLaborFee || 0);
-      setScaleFee(p.weighScaleFee || 0);
+      setPurchaseRate(String(p.ratePerKg));
+      setLaborFee(String(p.unloadingLaborFee || 0));
+      setScaleFee(String(p.weighScaleFee || 0));
 
       const unpaid = p.unpaidPayableToFarmer || 0;
       const paid = p.netCashPaidToFarmer || 0;
@@ -87,7 +151,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       } else {
         setPurchasePayType('SPLIT');
       }
-      setPurchaseCashPaid(paid);
+      setPurchaseCashPaid(String(paid));
       const linkedTx = cashTransactions.find(
         (tx) => tx.type === 'FARMER_PAYOUT' && tx.relatedEntityId === p.id
       );
@@ -100,7 +164,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       );
       setPurchaseDueDate(p.paymentDueDate || p.date);
       setNotes(p.notes || '');
-    } else {
+    } else if (entry.kind === 'SALE') {
       const s = entry.sale;
       setDate(s.date);
       setBuyerName(s.buyerName);
@@ -126,9 +190,9 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         sourceItems.map((it, idx) => ({
           key: `${s.id}-line-${idx}`,
           varietyId: it.varietyId,
-          netWeightKg: it.netWeightKg,
+          netWeightKg: String(it.netWeightKg),
           bagsCount: it.bagsCount > 0 ? it.bagsCount : '',
-          ratePerKg: it.ratePerKg,
+          ratePerKg: String(it.ratePerKg),
         }))
       );
 
@@ -140,7 +204,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       } else {
         setSalePayType('SPLIT');
       }
-      setSaleCashPaid(totalPaid);
+      setSaleCashPaid(String(totalPaid));
       const linkedSaleTx = cashTransactions.find(
         (tx) => tx.type === 'BUYER_CASH_SALE' && tx.relatedEntityId === s.id
       );
@@ -157,44 +221,85 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       );
       setSaleDueDate(s.dueDate || s.date);
       setNotes(s.notes || '');
+    } else if (entry.kind === 'OPERATING_EXPENSE') {
+      setDate(entry.expense.date);
+      setTxCategory(entry.expense.category || 'Food & Tea');
+      setTxAmount(String(entry.expense.amount));
+      setTxLocation(channelToLocation(entry.expense.paymentMode));
+      setNotes(entry.expense.description || '');
+    } else if (entry.kind === 'CAPITAL_IN') {
+      setDate(entry.capitalTx.date);
+      setTxCategory(entry.capitalTx.category || 'Capital Addition');
+      setTxAmount(String(entry.capitalTx.amount));
+      setTxLocation(channelToLocation(entry.capitalTx.paymentMode));
+      setNotes(entry.capitalTx.description || '');
+    } else if (entry.kind === 'TRANSFER') {
+      setDate(entry.transfer.date);
+      setTrfFrom(entry.transfer.fromLocation);
+      setTrfTo(entry.transfer.toLocation);
+      setTrfAmount(String(entry.transfer.amount));
+      setNotes(entry.transfer.description || '');
+    } else if (entry.kind === 'MOISTURE_LOSS') {
+      setDate(entry.shrinkage.date);
+      setShrinkLostKg(String(entry.shrinkage.lostKg));
+      setShrinkReason(entry.shrinkage.reason);
+      setNotes(entry.shrinkage.notes || '');
+    } else if (entry.kind === 'PROFIT_PAYOUT') {
+      setDate(entry.payout.date);
+      setTxAmount(String(entry.payout.amount));
+      setTxLocation(entry.payout.location);
+      setNotes(entry.payout.description || '');
+    } else if (entry.kind === 'LOAN') {
+      setDate(entry.loan.date);
+      setLoanLenderName(entry.loan.lenderName);
+      setTxAmount(String(entry.loan.totalAmount));
+      setNotes(entry.loan.notes || '');
+    } else if (entry.kind === 'LOAN_MOVEMENT') {
+      setDate(entry.loanMovement.date);
+      setTxLocation(entry.loanMovement.location);
+      setTxAmount(String(entry.loanMovement.amount));
+      setNotes(entry.loanMovement.notes || '');
     }
   }, [isOpen, entry, cashTransactions]);
 
   if (!isOpen || !entry) return null;
 
-  // Derived Purchase calculations
-  const pWeight = typeof purchaseWeightKg === 'number' ? purchaseWeightKg : 0;
+  // Derived Purchase calculations (preserving fractional decimals cleanly)
+  const pWeight = Math.round(Math.max(0, parseNum(purchaseWeightKg)) * 1000) / 1000;
   const pBags = typeof purchaseBags === 'number' && purchaseBags > 0 ? Math.round(purchaseBags) : 0;
-  const pRate = typeof purchaseRate === 'number' ? purchaseRate : 0;
-  const pLabor = typeof laborFee === 'number' ? Math.max(0, Math.round(laborFee)) : 0;
-  const pScale = typeof scaleFee === 'number' ? Math.max(0, Math.round(scaleFee)) : 0;
-  const pGross = Math.round(pWeight * pRate);
-  const pNetPayable = Math.max(0, pGross - pLabor - pScale);
+  const pRate = roundMoney(Math.max(0, parseNum(purchaseRate)));
+  const pLabor = roundMoney(Math.max(0, parseNum(laborFee)));
+  const pScale = roundMoney(Math.max(0, parseNum(scaleFee)));
+  const pGross = roundMoney(pWeight * pRate);
+  const pNetPayable = Math.max(0, roundMoney(pGross - pLabor - pScale));
 
   const pActualPaid =
     purchasePayType === 'FULL_CASH'
       ? pNetPayable
       : purchasePayType === 'PAY_LATER'
       ? 0
-      : Math.min(pNetPayable, Math.max(0, typeof purchaseCashPaid === 'number' ? Math.round(purchaseCashPaid) : 0));
-  const pUnpaid = Math.max(0, pNetPayable - pActualPaid);
+      : Math.min(pNetPayable, roundMoney(Math.max(0, parseNum(purchaseCashPaid))));
+  const pUnpaid = Math.max(0, roundMoney(pNetPayable - pActualPaid));
 
-  // Derived Sale calculations
-  const saleTotalWeight = Math.round(
-    saleLines.reduce((acc, l) => acc + (typeof l.netWeightKg === 'number' ? Math.max(0, l.netWeightKg) : 0), 0) * 100
-  ) / 100;
-  const saleInvoiceTotal = saleLines.reduce((acc, l) => {
-    const wt = typeof l.netWeightKg === 'number' ? Math.max(0, l.netWeightKg) : 0;
-    const rt = typeof l.ratePerKg === 'number' ? Math.max(0, l.ratePerKg) : 0;
-    return acc + Math.round(wt * rt);
-  }, 0);
+  // Derived Sale calculations (preserving fractional decimals cleanly)
+  const saleTotalWeight =
+    Math.round(
+      saleLines.reduce((acc, l) => acc + Math.max(0, parseNum(l.netWeightKg)), 0) * 1000
+    ) / 1000;
+  const saleInvoiceTotal = roundMoney(
+    saleLines.reduce((acc, l) => {
+      const wt = Math.max(0, parseNum(l.netWeightKg));
+      const rt = Math.max(0, parseNum(l.ratePerKg));
+      return acc + roundMoney(wt * rt);
+    }, 0)
+  );
   const sActualPaid =
     salePayType === 'FULL_CASH'
       ? saleInvoiceTotal
       : salePayType === 'FULL_CREDIT'
       ? 0
-      : Math.min(saleInvoiceTotal, Math.max(0, typeof saleCashPaid === 'number' ? Math.round(saleCashPaid) : 0));
-  const sRemainingCredit = Math.max(0, saleInvoiceTotal - sActualPaid);
+      : Math.min(saleInvoiceTotal, roundMoney(Math.max(0, parseNum(saleCashPaid))));
+  const sRemainingCredit = Math.max(0, roundMoney(saleInvoiceTotal - sActualPaid));
 
   const handleAddSaleLine = () => {
     const defaultVar = varieties[0]?.id || '';
@@ -220,10 +325,6 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
     setError(null);
 
     if (entry.kind === 'PURCHASE') {
-      if (!farmerName.trim()) {
-        setError('Farmer name is required.');
-        return;
-      }
       if (!date.trim()) {
         setError('Purchase date is required.');
         return;
@@ -232,7 +333,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         setError('Weight (kg) must be greater than zero.');
         return;
       }
-      if (purchaseRate === '' || !Number.isFinite(pRate) || pRate < 0) {
+      if (purchaseRate.trim() === '' || !Number.isFinite(parseFloat(purchaseRate)) || pRate < 0) {
         setError('Rate per kg must be 0 or greater.');
         return;
       }
@@ -240,7 +341,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       const res = updateFarmerPurchase({
         id: entry.purchase.id,
         date,
-        farmerName: farmerName.trim(),
+        farmerName: farmerName.trim() || 'Market Supplier',
         phone: phone.trim(),
         village: village.trim(),
         varietyId: purchaseVarietyId,
@@ -261,7 +362,10 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       }
       onSaved?.(res.message);
       onClose();
-    } else {
+      return;
+    }
+
+    if (entry.kind === 'SALE') {
       if (!buyerName.trim()) {
         setError('Buyer name is required.');
         return;
@@ -274,8 +378,8 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       const cleanedItems = saleLines.map((l) => ({
         varietyId: l.varietyId,
         bagsCount: typeof l.bagsCount === 'number' && l.bagsCount > 0 ? Math.round(l.bagsCount) : 0,
-        netWeightKg: typeof l.netWeightKg === 'number' ? Math.max(0, l.netWeightKg) : 0,
-        ratePerKg: typeof l.ratePerKg === 'number' ? Math.max(0, l.ratePerKg) : 0,
+        netWeightKg: Math.round(Math.max(0, parseNum(l.netWeightKg)) * 1000) / 1000,
+        ratePerKg: roundMoney(Math.max(0, parseNum(l.ratePerKg))),
       }));
 
       if (cleanedItems.some((it) => it.netWeightKg <= 0 || it.ratePerKg <= 0)) {
@@ -301,13 +405,199 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       }
       onSaved?.(res.message);
       onClose();
+      return;
+    }
+
+    if (entry.kind === 'OPERATING_EXPENSE') {
+      const amt = roundMoney(parseNum(txAmount));
+      if (amt <= 0) {
+        setError('Expense amount must be greater than zero.');
+        return;
+      }
+      const res = updateCashExpense({
+        id: entry.expense.id,
+        category: txCategory.trim() || 'Other Expense',
+        amount: amt,
+        description: notes.trim(),
+        mode: locationToChannel(txLocation),
+        date: date.trim(),
+      });
+      if (!res.success) {
+        setError(res.message);
+        return;
+      }
+      onSaved?.(res.message);
+      onClose();
+      return;
+    }
+
+    if (entry.kind === 'CAPITAL_IN') {
+      const amt = roundMoney(parseNum(txAmount));
+      if (amt <= 0) {
+        setError('Capital deposit amount must be greater than zero.');
+        return;
+      }
+      const res = updateCapitalDeposit({
+        id: entry.capitalTx.id,
+        amount: amt,
+        description: notes.trim(),
+        mode: locationToChannel(txLocation),
+        date: date.trim(),
+        category: txCategory.trim() || 'Capital Addition',
+      });
+      if (!res.success) {
+        setError(res.message);
+        return;
+      }
+      onSaved?.(res.message);
+      onClose();
+      return;
+    }
+
+    if (entry.kind === 'TRANSFER') {
+      const amt = roundMoney(parseNum(trfAmount));
+      if (amt <= 0) {
+        setError('Transfer amount must be greater than zero.');
+        return;
+      }
+      if (trfFrom === trfTo) {
+        setError('Source and destination locations must be different.');
+        return;
+      }
+      const res = updateMoneyTransfer({
+        id: entry.transfer.id,
+        fromLocation: trfFrom,
+        toLocation: trfTo,
+        amount: amt,
+        description: notes.trim(),
+        date: date.trim(),
+      });
+      if (!res.success) {
+        setError(res.message);
+        return;
+      }
+      onSaved?.(res.message);
+      onClose();
+      return;
+    }
+
+    if (entry.kind === 'MOISTURE_LOSS') {
+      const lost = Math.round(Math.max(0, parseNum(shrinkLostKg)) * 1000) / 1000;
+      if (lost <= 0) {
+        setError('Lost weight (kg) must be greater than zero.');
+        return;
+      }
+      const res = updateShrinkageLog({
+        id: entry.shrinkage.id,
+        date: date.trim(),
+        lostKg: lost,
+        reason: shrinkReason,
+        notes: notes.trim(),
+      });
+      if (!res.success) {
+        setError(res.message);
+        return;
+      }
+      onSaved?.(res.message);
+      onClose();
+      return;
+    }
+
+    if (entry.kind === 'PROFIT_PAYOUT') {
+      const amt = roundMoney(parseNum(txAmount));
+      if (amt <= 0) {
+        setError('Payout amount must be greater than zero.');
+        return;
+      }
+      const res = updateProfitPayout({
+        id: entry.payout.id,
+        location: txLocation,
+        amount: amt,
+        date: date.trim(),
+        description: notes.trim(),
+      });
+      if (!res.success) {
+        setError(res.message);
+        return;
+      }
+      onSaved?.(res.message);
+      onClose();
+      return;
+    }
+
+    if (entry.kind === 'LOAN') {
+      const amt = roundMoney(parseNum(txAmount));
+      if (amt <= 0) {
+        setError('Total loan amount must be greater than zero.');
+        return;
+      }
+      const res = updateLoan({
+        id: entry.loan.id,
+        lenderName: loanLenderName.trim(),
+        totalAmount: amt,
+        date: date.trim(),
+        notes: notes.trim(),
+      });
+      if (!res.success) {
+        setError(res.message);
+        return;
+      }
+      onSaved?.(res.message);
+      onClose();
+      return;
+    }
+
+    if (entry.kind === 'LOAN_MOVEMENT') {
+      const amt = roundMoney(parseNum(txAmount));
+      if (amt <= 0) {
+        setError('Amount must be greater than zero.');
+        return;
+      }
+      const res = updateLoanMovement({
+        id: entry.loanMovement.id,
+        location: txLocation,
+        amount: amt,
+        date: date.trim(),
+        notes: notes.trim(),
+      });
+      if (!res.success) {
+        setError(res.message);
+        return;
+      }
+      onSaved?.(res.message);
+      onClose();
     }
   };
 
   const titleLabel =
     entry.kind === 'PURCHASE'
       ? `Edit Purchase #${entry.purchase.invoiceNo}`
-      : `Edit Sale #${entry.sale.invoiceNo}`;
+      : entry.kind === 'SALE'
+      ? `Edit Sale #${entry.sale.invoiceNo}`
+      : entry.kind === 'OPERATING_EXPENSE'
+      ? 'Edit Operating Expense'
+      : entry.kind === 'CAPITAL_IN'
+      ? 'Edit Capital Deposit'
+      : entry.kind === 'TRANSFER'
+      ? 'Edit Internal Transfer'
+      : entry.kind === 'MOISTURE_LOSS'
+      ? `Edit Moisture Loss (${entry.shrinkage.varietyName})`
+      : entry.kind === 'LOAN'
+      ? `Edit Loan (${entry.loan.lenderName})`
+      : entry.kind === 'LOAN_MOVEMENT'
+      ? entry.loanMovement.kind === 'ALLOCATE_TO_LOCATION'
+        ? `Edit Loan Allocation (${entry.loanMovement.lenderName})`
+        : `Edit Loan Repayment (${entry.loanMovement.lenderName})`
+      : 'Edit Profit Payout';
+
+  const shrinkUnitCost =
+    entry.kind === 'MOISTURE_LOSS' && entry.shrinkage.lostKg > 0
+      ? entry.shrinkage.estimatedCostLoss / entry.shrinkage.lostKg
+      : 0;
+  const previewShrinkLoss =
+    entry.kind === 'MOISTURE_LOSS'
+      ? roundMoney(Math.max(0, parseNum(shrinkLostKg)) * shrinkUnitCost)
+      : 0;
 
   return (
     <div
@@ -322,8 +612,12 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
           <div className="flex items-center gap-2.5">
             <div
               className={`p-2 rounded-lg ${
-                entry.kind === 'PURCHASE'
+                entry.kind === 'PURCHASE' || entry.kind === 'OPERATING_EXPENSE'
                   ? 'bg-red-600/20 text-red-400'
+                  : entry.kind === 'TRANSFER'
+                  ? 'bg-cyan-500/20 text-cyan-400'
+                  : entry.kind === 'MOISTURE_LOSS' || entry.kind === 'PROFIT_PAYOUT'
+                  ? 'bg-amber-500/20 text-amber-400'
                   : 'bg-emerald-500/20 text-emerald-400'
               }`}
             >
@@ -357,7 +651,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
             </div>
           )}
 
-          {entry.kind === 'PURCHASE' ? (
+          {entry.kind === 'PURCHASE' && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -374,11 +668,11 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Farmer Name *
+                    Farmer Name (Optional)
                   </label>
                   <input
                     type="text"
-                    required
+                    placeholder="Market Supplier"
                     value={farmerName}
                     onChange={(e) => setFarmerName(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-emerald-500"
@@ -410,9 +704,9 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Chilli Variety *
+                  Crop / Variety *
                 </label>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {varieties.map((v) => {
                     const selected = purchaseVarietyId === v.id;
                     return (
@@ -434,28 +728,25 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 </div>
               </div>
 
-              {/* Weight, Price, Sacks (Optional) */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-white mb-1">
                     Weight (kg) *
                   </label>
                   <input
                     type="number"
                     inputMode="decimal"
-                    step="0.5"
-                    min="0.5"
+                    step="any"
+                    min="0"
                     required
                     value={purchaseWeightKg}
-                    onChange={(e) =>
-                      setPurchaseWeightKg(e.target.value === '' ? '' : parseFloat(e.target.value))
-                    }
-                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                    onChange={(e) => setPurchaseWeightKg(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-white mb-1">
                     Rate / kg (Rs.) *
                   </label>
                   <input
@@ -465,10 +756,8 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                     step="any"
                     required
                     value={purchaseRate}
-                    onChange={(e) =>
-                      setPurchaseRate(e.target.value === '' ? '' : parseFloat(e.target.value))
-                    }
-                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                    onChange={(e) => setPurchaseRate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
                   />
                 </div>
 
@@ -490,7 +779,6 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 </div>
               </div>
 
-              {/* Labor & Weigh Fees */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">
@@ -499,12 +787,11 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   <input
                     type="number"
                     inputMode="decimal"
+                    step="any"
                     min="0"
                     value={laborFee}
-                    onChange={(e) =>
-                      setLaborFee(e.target.value === '' ? '' : parseInt(e.target.value, 10))
-                    }
-                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                    onChange={(e) => setLaborFee(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm font-bold text-white font-mono"
                   />
                 </div>
                 <div>
@@ -514,17 +801,15 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   <input
                     type="number"
                     inputMode="decimal"
+                    step="any"
                     min="0"
                     value={scaleFee}
-                    onChange={(e) =>
-                      setScaleFee(e.target.value === '' ? '' : parseInt(e.target.value, 10))
-                    }
-                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                    onChange={(e) => setScaleFee(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm font-bold text-white font-mono"
                   />
                 </div>
               </div>
 
-              {/* Payment Terms */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
                 <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
                   <Banknote className="w-4 h-4 text-emerald-400" />
@@ -575,13 +860,12 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                       <input
                         type="number"
                         inputMode="decimal"
+                        step="any"
                         min="0"
                         max={pNetPayable}
                         value={purchaseCashPaid}
-                        onChange={(e) =>
-                          setPurchaseCashPaid(e.target.value === '' ? '' : parseFloat(e.target.value))
-                        }
-                        className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                        onChange={(e) => setPurchaseCashPaid(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-700 focus:border-white rounded-lg text-sm font-bold text-white font-mono focus:outline-none"
                       />
                     </div>
                     <div>
@@ -640,7 +924,6 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 )}
               </div>
 
-              {/* Notes */}
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
                   Notes (Optional)
@@ -654,7 +937,6 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 />
               </div>
 
-              {/* Recalculated Summary */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-xs font-mono space-y-1.5">
                 <div className="flex justify-between text-slate-400">
                   <span>Gross Value ({formatWeight(pWeight)} × Rs. {pRate}):</span>
@@ -676,7 +958,9 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 )}
               </div>
             </>
-          ) : (
+          )}
+
+          {entry.kind === 'SALE' && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
@@ -716,7 +1000,6 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 </div>
               </div>
 
-              {/* Editable Line Items */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
@@ -733,9 +1016,9 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 </div>
 
                 {saleLines.map((line, index) => {
-                  const lineWt = typeof line.netWeightKg === 'number' ? line.netWeightKg : 0;
-                  const lineRt = typeof line.ratePerKg === 'number' ? line.ratePerKg : 0;
-                  const lineTotal = Math.round(lineWt * lineRt);
+                  const lineWt = Math.max(0, parseNum(line.netWeightKg));
+                  const lineRt = Math.max(0, parseNum(line.ratePerKg));
+                  const lineTotal = roundMoney(lineWt * lineRt);
                   return (
                     <div
                       key={line.key}
@@ -744,7 +1027,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                       <div className="grid grid-cols-12 gap-2 items-end">
                         <div className="col-span-12 sm:col-span-4">
                           <label className="block text-[11px] text-slate-400 mb-1">
-                            Chilli Variety
+                            Crop / Variety
                           </label>
                           <select
                             aria-label={`Line ${index + 1} variety`}
@@ -769,14 +1052,14 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                         </div>
 
                         <div className="col-span-4 sm:col-span-3">
-                          <label className="block text-[11px] text-slate-400 mb-1">
+                          <label className="block text-[11px] font-bold text-white mb-1">
                             Weight (kg) *
                           </label>
                           <input
                             type="number"
                             inputMode="decimal"
-                            step="0.5"
-                            min="0.5"
+                            step="any"
+                            min="0"
                             required
                             aria-label={`Line ${index + 1} weight kg`}
                             value={line.netWeightKg}
@@ -784,27 +1067,24 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                               setSaleLines((prev) =>
                                 prev.map((item) =>
                                   item.key === line.key
-                                    ? {
-                                        ...item,
-                                        netWeightKg:
-                                          e.target.value === '' ? '' : parseFloat(e.target.value),
-                                      }
+                                    ? { ...item, netWeightKg: e.target.value }
                                     : item
                                 )
                               )
                             }
-                            className="w-full px-2.5 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white font-mono"
+                            className="w-full px-2.5 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-sm font-extrabold text-white font-mono focus:outline-none"
                           />
                         </div>
 
                         <div className="col-span-4 sm:col-span-3">
-                          <label className="block text-[11px] text-slate-400 mb-1">
+                          <label className="block text-[11px] font-bold text-white mb-1">
                             Rate / kg (Rs.) *
                           </label>
                           <input
                             type="number"
                             inputMode="decimal"
-                            min="1"
+                            step="any"
+                            min="0"
                             required
                             aria-label={`Line ${index + 1} rate per kg`}
                             value={line.ratePerKg}
@@ -812,16 +1092,12 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                               setSaleLines((prev) =>
                                 prev.map((item) =>
                                   item.key === line.key
-                                    ? {
-                                        ...item,
-                                        ratePerKg:
-                                          e.target.value === '' ? '' : parseFloat(e.target.value),
-                                      }
+                                    ? { ...item, ratePerKg: e.target.value }
                                     : item
                                 )
                               )
                             }
-                            className="w-full px-2.5 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white font-mono"
+                            className="w-full px-2.5 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-sm font-extrabold text-white font-mono focus:outline-none"
                           />
                         </div>
 
@@ -876,7 +1152,6 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 })}
               </div>
 
-              {/* Payment Breakdown */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
                 <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
                   <Banknote className="w-4 h-4 text-emerald-400" />
@@ -927,13 +1202,12 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                       <input
                         type="number"
                         inputMode="decimal"
+                        step="any"
                         min="0"
                         max={saleInvoiceTotal}
                         value={saleCashPaid}
-                        onChange={(e) =>
-                          setSaleCashPaid(e.target.value === '' ? '' : parseFloat(e.target.value))
-                        }
-                        className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                        onChange={(e) => setSaleCashPaid(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-700 focus:border-white rounded-lg text-sm font-bold text-white font-mono focus:outline-none"
                       />
                     </div>
                     <div>
@@ -992,7 +1266,6 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 )}
               </div>
 
-              {/* Notes */}
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
                   Notes (Optional)
@@ -1006,7 +1279,6 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 />
               </div>
 
-              {/* Recalculated Summary */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-xs font-mono space-y-1.5">
                 <div className="flex justify-between text-slate-400">
                   <span>Total Weight Sold:</span>
@@ -1026,6 +1298,512 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                     <span>{formatCurrency(sRemainingCredit)}</span>
                   </div>
                 )}
+              </div>
+            </>
+          )}
+
+          {entry.kind === 'OPERATING_EXPENSE' && (
+            <>
+              <div>
+                <span className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Expense Category *
+                </span>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {EXPENSE_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setTxCategory(cat.id)}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                        txCategory === cat.id
+                          ? 'bg-rose-950/70 border-rose-500 text-white'
+                          : 'bg-slate-800 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  aria-label="Expense category name"
+                  value={txCategory}
+                  onChange={(e) => setTxCategory(e.target.value)}
+                  placeholder="Expense category"
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Amount (Rs.) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    value={txAmount}
+                    onChange={(e) => setTxAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Expense Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Paid From Account *
+                </label>
+                <select
+                  aria-label="Paid from account"
+                  value={txLocation}
+                  onChange={(e) => setTxLocation(e.target.value as MoneyLocation)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                >
+                  {ALL_MONEY_LOCATIONS.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {MONEY_LOCATION_LABELS[loc]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Description / Notes
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
+              </div>
+            </>
+          )}
+
+          {entry.kind === 'CAPITAL_IN' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Capital Amount (Rs.) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    value={txAmount}
+                    onChange={(e) => setTxAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Deposit Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Destination Account *
+                </label>
+                <select
+                  aria-label="Destination account"
+                  value={txLocation}
+                  onChange={(e) => setTxLocation(e.target.value as MoneyLocation)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                >
+                  {ALL_MONEY_LOCATIONS.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {MONEY_LOCATION_LABELS[loc]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Source / Note
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
+              </div>
+
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-400">
+                Updating this deposit adjusts <strong className="text-white">Base Capital</strong>{' '}
+                and <strong className="text-white">{MONEY_LOCATION_LABELS[txLocation]}</strong> by
+                the safe amount difference only.
+              </div>
+            </>
+          )}
+
+          {entry.kind === 'TRANSFER' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    From Account *
+                  </label>
+                  <select
+                    aria-label="From account"
+                    value={trfFrom}
+                    onChange={(e) => setTrfFrom(e.target.value as MoneyLocation)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                  >
+                    {ALL_MONEY_LOCATIONS.map((loc) => (
+                      <option key={loc} value={loc}>
+                        {MONEY_LOCATION_LABELS[loc]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    To Account *
+                  </label>
+                  <select
+                    aria-label="To account"
+                    value={trfTo}
+                    onChange={(e) => setTrfTo(e.target.value as MoneyLocation)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                  >
+                    {ALL_MONEY_LOCATIONS.map((loc) => (
+                      <option key={loc} value={loc}>
+                        {MONEY_LOCATION_LABELS[loc]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Transfer Amount (Rs.) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    value={trfAmount}
+                    onChange={(e) => setTrfAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Transfer Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Description / Note
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
+              </div>
+            </>
+          )}
+
+          {entry.kind === 'MOISTURE_LOSS' && (
+            <>
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between text-xs">
+                <span className="text-slate-400">Crop Variety</span>
+                <span className="font-bold text-white">{entry.shrinkage.varietyName}</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Lost Weight (kg) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    value={shrinkLostKg}
+                    onChange={(e) => setShrinkLostKg(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Loss Reason *
+                </label>
+                <select
+                  aria-label="Loss reason"
+                  value={shrinkReason}
+                  onChange={(e) => setShrinkReason(e.target.value as ShrinkageLog['reason'])}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                >
+                  {SHRINKAGE_REASON_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
+              </div>
+
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs font-mono flex items-center justify-between">
+                <span className="text-slate-400">Updated Stock Cost Loss:</span>
+                <span className="text-amber-400 font-bold">{formatCurrency(previewShrinkLoss)}</span>
+              </div>
+            </>
+          )}
+
+          {entry.kind === 'PROFIT_PAYOUT' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Payout Amount (Rs.) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    value={txAmount}
+                    onChange={(e) => setTxAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Payout Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Paid From Account *
+                </label>
+                <select
+                  aria-label="Paid from account"
+                  value={txLocation}
+                  onChange={(e) => setTxLocation(e.target.value as MoneyLocation)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                >
+                  {ALL_MONEY_LOCATIONS.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {MONEY_LOCATION_LABELS[loc]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Description / Note
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
+              </div>
+            </>
+          )}
+
+          {entry.kind === 'LOAN' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Lender Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={loanLenderName}
+                    onChange={(e) => setLoanLenderName(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-sm font-bold text-white focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Total Loan Amount (Rs.) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    value={txAmount}
+                    onChange={(e) => setTxAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Notes
+                  </label>
+                  <input
+                    type="text"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          {entry.kind === 'LOAN_MOVEMENT' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Amount (Rs.) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    value={txAmount}
+                    onChange={(e) => setTxAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Money Location *
+                </label>
+                <select
+                  aria-label="Loan movement location"
+                  value={txLocation}
+                  onChange={(e) => setTxLocation(e.target.value as MoneyLocation)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                >
+                  {ALL_MONEY_LOCATIONS.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {MONEY_LOCATION_LABELS[loc]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Notes
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
               </div>
             </>
           )}

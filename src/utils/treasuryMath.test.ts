@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyMoneyTransfer,
+  applyUpdateMoneyTransfer,
+  applyDeleteMoneyTransfer,
   applyCreatePayout,
   applyUpdatePayout,
   applyDeletePayout,
@@ -9,6 +11,8 @@ import {
   applyCreateExpense,
   applyUpdateExpense,
   applyDeleteExpense,
+  applyUpdateCapitalDeposit,
+  applyDeleteCapitalDeposit,
   calculateWorkingCapitalBreakdown,
   calculateDepositedBaseCapital,
 } from './treasuryMath';
@@ -528,6 +532,170 @@ test('calculateDepositedBaseCapital sums only Capital Addition deposits and igno
 
   assert.equal(calculateDepositedBaseCapital(txs), 232826);
   assert.equal(calculateDepositedBaseCapital([]), 0);
+});
+
+test('applyUpdateCapitalDeposit and applyDeleteCapitalDeposit update affected cash location & Base Capital by exact delta', () => {
+  const initial = {
+    balances: { DRAWER: 100000, BANK: 50000, WALLET: 10000 },
+    cashTransactions: [
+      {
+        id: 'tx-cap-1',
+        date: '2026-12-01',
+        time: '08:00',
+        type: 'CAPITAL_IN' as const,
+        category: 'Capital Addition',
+        amount: 50000,
+        description: 'Owner capital deposit',
+        paymentMode: 'CASH_DRAWER' as const,
+      },
+    ],
+  };
+
+  // Same-location delta edit: 50,000 -> 65,000 (+15,000 to Drawer, Base Capital +15,000)
+  const editedSameLoc = applyUpdateCapitalDeposit(initial, {
+    id: 'tx-cap-1',
+    amount: 65000,
+    location: 'DRAWER',
+    date: '2026-12-01',
+    description: 'Updated deposit',
+  });
+  assert.equal(editedSameLoc.success, true);
+  assert.equal(editedSameLoc.nextState!.balances.DRAWER, 115000);
+  assert.equal(editedSameLoc.nextState!.balances.BANK, 50000);
+  assert.equal(calculateDepositedBaseCapital(editedSameLoc.nextState!.cashTransactions), 65000);
+
+  // Switch location: Drawer -> Bank, 65,000 -> 40,000 (Drawer -65k => 50k, Bank +40k => 90k)
+  const editedSwitch = applyUpdateCapitalDeposit(editedSameLoc.nextState!, {
+    id: 'tx-cap-1',
+    amount: 40000,
+    location: 'BANK',
+    date: '2026-12-02',
+    description: 'Moved to Bank',
+  });
+  assert.equal(editedSwitch.success, true);
+  assert.equal(editedSwitch.nextState!.balances.DRAWER, 50000);
+  assert.equal(editedSwitch.nextState!.balances.BANK, 90000);
+  assert.equal(calculateDepositedBaseCapital(editedSwitch.nextState!.cashTransactions), 40000);
+
+  // Delete deposit -> Bank -40k (50k), Base Capital 0
+  const deleted = applyDeleteCapitalDeposit(editedSwitch.nextState!, 'tx-cap-1');
+  assert.equal(deleted.success, true);
+  assert.equal(deleted.nextState!.balances.BANK, 50000);
+  assert.equal(calculateDepositedBaseCapital(deleted.nextState!.cashTransactions), 0);
+});
+
+test('applyUpdateMoneyTransfer and applyDeleteMoneyTransfer apply delta math across both moneyTransfers & CashTransactions without blocking intermediate balances', () => {
+  const created = applyMoneyTransfer(
+    {
+      balances: { DRAWER: 100000, BANK: 200000, WALLET: 0 },
+      moneyTransfers: [],
+      cashTransactions: [],
+    },
+    {
+      fromLocation: 'DRAWER',
+      toLocation: 'BANK',
+      amount: 40000,
+      date: '2026-12-01',
+      time: '09:00',
+      idSeed: 901,
+    }
+  );
+  assert.equal(created.success, true);
+  // Simulate drawer later being low (e.g. 5,000 left after buying stock)
+  const lowDrawerState = {
+    ...created.nextState!,
+    balances: { ...created.nextState!.balances, DRAWER: 5000 },
+  };
+
+  // Historical edit from 40,000 -> 30,000 (delta = -10,000 -> Drawer +10,000 = 15,000; Bank -10,000 = 230,000)
+  const updated = applyUpdateMoneyTransfer(lowDrawerState, {
+    id: 'tx-901', // Also works when edited via CashTransaction id
+    fromLocation: 'DRAWER',
+    toLocation: 'BANK',
+    amount: 30000,
+    description: 'Corrected transfer amount',
+    date: '2026-12-01',
+  });
+  assert.equal(updated.success, true);
+  assert.equal(updated.nextState!.balances.DRAWER, 15000);
+  assert.equal(updated.nextState!.balances.BANK, 230000);
+  assert.equal(updated.nextState!.moneyTransfers[0].amount, 30000);
+  assert.equal(updated.nextState!.cashTransactions[0].amount, 30000);
+
+  // Delete transfer -> reverses 30,000 back to Drawer (45,000) and out of Bank (200,000)
+  const deleted = applyDeleteMoneyTransfer(updated.nextState!, 'trf-901');
+  assert.equal(deleted.success, true);
+  assert.equal(deleted.nextState!.balances.DRAWER, 45000);
+  assert.equal(deleted.nextState!.balances.BANK, 200000);
+  assert.equal(deleted.nextState!.moneyTransfers.length, 0);
+  assert.equal(deleted.nextState!.cashTransactions.length, 0);
+});
+
+test('historical edits of expenses and payouts never block on intermediate low cash or profit balances', () => {
+  const expenseRes = applyUpdateExpense(
+    {
+      balances: { DRAWER: 500, BANK: 0, WALLET: 0 },
+      cashTransactions: [
+        {
+          id: 'tx-exp-1',
+          date: '2026-12-01',
+          time: '10:00',
+          type: 'OPERATING_EXPENSE',
+          category: 'Transport & Fuel',
+          amount: 2000,
+          description: 'Fuel',
+          paymentMode: 'CASH_DRAWER',
+        },
+      ],
+    },
+    {
+      id: 'tx-exp-1',
+      category: 'Transport & Fuel',
+      amount: 3000, // delta +1000 even though Drawer is only 500 now
+      description: 'Fuel updated',
+      location: 'DRAWER',
+      date: '2026-12-01',
+    }
+  );
+  assert.equal(expenseRes.success, true);
+  assert.equal(expenseRes.nextState!.balances.DRAWER, -500);
+
+  const payoutRes = applyUpdatePayout(
+    {
+      balances: { DRAWER: 1000, BANK: 0, WALLET: 0 },
+      profitPayouts: [
+        {
+          id: 'pay-1',
+          date: '2026-12-01',
+          time: '17:00',
+          location: 'DRAWER',
+          amount: 10000,
+        },
+      ],
+      cashTransactions: [
+        {
+          id: 'tx-pay-1',
+          date: '2026-12-01',
+          time: '17:00',
+          type: 'PROFIT_PAYOUT',
+          category: 'Owner Profit Payout',
+          amount: 10000,
+          description: 'Payout',
+          paymentMode: 'CASH_DRAWER',
+          relatedEntityId: 'pay-1',
+        },
+      ],
+      buyerSales: [{ grossProfit: 8000 }], // Lower than 12,000 due to later loss/refund
+    },
+    {
+      id: 'pay-1',
+      location: 'DRAWER',
+      amount: 12000, // delta +2000
+      date: '2026-12-01',
+    }
+  );
+  assert.equal(payoutRes.success, true);
+  assert.equal(payoutRes.nextState!.balances.DRAWER, -1000);
 });
 
 

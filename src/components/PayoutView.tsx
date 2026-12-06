@@ -4,8 +4,11 @@ import { MoneyLocation, ProfitPayout } from '../types';
 import {
   ALL_MONEY_LOCATIONS,
   MONEY_LOCATION_LABELS,
+  roundMoney,
 } from '../utils/treasuryMath';
 import { formatCurrency } from '../utils/tradingMath';
+import { formatTime24h, sortRecordsNewestFirst } from '../utils/recordsFeed';
+import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import {
   HandCoins,
   TrendingUp,
@@ -71,11 +74,12 @@ export const PayoutView: React.FC = () => {
   const [deletingPayout, setDeletingPayout] = useState<ProfitPayout | null>(null);
 
   const eligibleProfit = Math.max(0, availableRetainedProfit);
+  const sortedPayouts = sortRecordsNewestFirst(profitPayouts);
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
-    const amount = Math.round(parseFloat(amountInput) || 0);
+    const amount = roundMoney(parseFloat(amountInput) || 0);
     const res = recordProfitPayout({
       location,
       amount,
@@ -106,7 +110,7 @@ export const PayoutView: React.FC = () => {
     e.preventDefault();
     if (!editingPayout) return;
     setEditError(null);
-    const amount = Math.round(parseFloat(editAmountInput) || 0);
+    const amount = roundMoney(parseFloat(editAmountInput) || 0);
     const res = updateProfitPayout({
       id: editingPayout.id,
       location: editLocation,
@@ -245,7 +249,7 @@ export const PayoutView: React.FC = () => {
             <span>Record New Payout</span>
           </h2>
 
-          <form onSubmit={handleCreateSubmit} className="mt-3 space-y-3">
+          <form onSubmit={handleCreateSubmit} onFocusCapture={handleFocusCenterScroll} className="mt-3 space-y-3">
             <div>
               <label
                 htmlFor="payout-location-select"
@@ -282,8 +286,8 @@ export const PayoutView: React.FC = () => {
                   id="payout-amount-input"
                   type="number"
                   inputMode="decimal"
-                  min="1"
-                  step="1"
+                  min="0"
+                  step="any"
                   required
                   placeholder="e.g. 10000"
                   value={amountInput}
@@ -388,60 +392,66 @@ export const PayoutView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800">
-                    {profitPayouts.map((payout) => (
-                      <tr key={payout.id} className="hover:bg-slate-800/30">
-                        <td className="px-4 py-3 font-mono whitespace-nowrap">
-                          <div className="text-white font-semibold">{payout.date}</div>
-                          <div className="text-[10px] text-slate-500">{payout.time}</div>
-                        </td>
-                        <td className="px-4 py-3">{renderLocationBadge(payout.location)}</td>
-                        <td className="px-4 py-3 text-slate-300">
-                          {payout.description || (
-                            <span className="text-slate-500 italic">No description</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-amber-400 whitespace-nowrap">
-                          {formatCurrency(payout.amount)}
-                        </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(payout)}
-                              aria-label={`Edit payout ${payout.id}`}
-                              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Pencil className="w-3 h-3 text-emerald-400" />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeletingPayout(payout)}
-                              aria-label={`Delete payout ${payout.id}`}
-                              className="px-2 py-1 rounded bg-rose-950/60 hover:bg-rose-900/70 text-rose-200 border border-rose-800/70 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3 text-rose-400" />
-                              <span>Delete</span>
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                    {sortedPayouts.map((payout) => {
+                      const time24 = formatTime24h(payout);
+                      return (
+                        <tr key={payout.id} className="hover:bg-slate-800/30">
+                          <td className="px-4 py-3 font-mono whitespace-nowrap">
+                            <div className="text-white font-semibold">{payout.date}</div>
+                            <div className="text-[10px] text-slate-400">{time24 || payout.time}</div>
+                          </td>
+                          <td className="px-4 py-3">{renderLocationBadge(payout.location)}</td>
+                          <td className="px-4 py-3 text-slate-300">
+                            {payout.description || (
+                              <span className="text-slate-500 italic">No description</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-bold text-amber-400 whitespace-nowrap">
+                            {formatCurrency(payout.amount)}
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(payout)}
+                                aria-label={`Edit payout ${payout.id}`}
+                                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3 text-emerald-400" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingPayout(payout)}
+                                aria-label={`Delete payout ${payout.id}`}
+                                className="px-2 py-1 rounded bg-rose-950/60 hover:bg-rose-900/70 text-rose-200 border border-rose-800/70 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3 text-rose-400" />
+                                <span>Delete</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
 
               {/* Mobile Cards */}
               <div className="md:hidden divide-y divide-slate-800">
-                {profitPayouts.map((payout) => (
-                  <div key={payout.id} className="p-4 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-xs font-mono text-white font-semibold">
-                          {payout.date} <span className="text-slate-500">· {payout.time}</span>
+                {sortedPayouts.map((payout) => {
+                  const time24 = formatTime24h(payout);
+                  return (
+                    <div key={payout.id} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-mono text-white font-semibold">
+                            {payout.date}{' '}
+                            <span className="text-slate-400">· {time24 || payout.time}</span>
+                          </div>
+                          <div className="mt-1">{renderLocationBadge(payout.location)}</div>
                         </div>
-                        <div className="mt-1">{renderLocationBadge(payout.location)}</div>
-                      </div>
                       <div className="text-base font-extrabold font-mono text-amber-400">
                         {formatCurrency(payout.amount)}
                       </div>
@@ -469,8 +479,9 @@ export const PayoutView: React.FC = () => {
                         <span>Delete</span>
                       </button>
                     </div>
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             </>
           )}
@@ -499,7 +510,7 @@ export const PayoutView: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleEditSubmit} className="space-y-3">
+            <form onSubmit={handleEditSubmit} onFocusCapture={handleFocusCenterScroll} className="space-y-3">
               <div>
                 <label
                   htmlFor="edit-payout-location"
@@ -541,8 +552,8 @@ export const PayoutView: React.FC = () => {
                   id="edit-payout-amount"
                   type="number"
                   inputMode="decimal"
-                  min="1"
-                  step="1"
+                  min="0"
+                  step="any"
                   required
                   value={editAmountInput}
                   onChange={(e) => {
