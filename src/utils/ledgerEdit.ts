@@ -1,10 +1,15 @@
 import {
+  BuyerAdvanceCashByLocation,
+  BuyerAdvanceMovement,
+  BuyerAdvanceRecord,
   BuyerSale,
   CashTransaction,
   ChiliVariety,
   CreditPaymentRecord,
   FarmerPurchase,
+  LoanCashByLocation,
   LotAllocation,
+  MoneyLocation,
   SaleItem,
   ShrinkageLog,
   StockLot,
@@ -17,6 +22,22 @@ import {
   getSalePaymentTotals,
   summarizeVarietyStockFromLots,
 } from './tradingMath';
+import {
+  MONEY_LOCATION_LABELS,
+  channelToLocation,
+  clampLoanCashByLocation,
+  computeLoanCoveredPaymentSplit,
+  getOwnCashAtLocation,
+  locationToChannel,
+  roundMoney,
+} from './treasuryMath';
+import {
+  applyReversePurchaseBuyerAdvance,
+  applyReverseSaleBuyerAdvance,
+  applySaleDeliveryToBuyerAdvance,
+  applySpendBuyerAdvanceOnPurchase,
+  clampBuyerAdvanceCashByLocation,
+} from './buyerAdvanceMath';
 
 export interface LedgerEditableState {
   varieties: ChiliVariety[];
@@ -27,6 +48,10 @@ export interface LedgerEditableState {
   drawerCash: number;
   bankBalance: number;
   walletBalance: number;
+  loanCashByLocation?: LoanCashByLocation;
+  buyerAdvances?: BuyerAdvanceRecord[];
+  buyerAdvanceMovements?: BuyerAdvanceMovement[];
+  buyerAdvanceCashByLocation?: BuyerAdvanceCashByLocation;
 }
 
 export interface PurchaseEditInput {
@@ -42,7 +67,10 @@ export interface PurchaseEditInput {
   unloadingLaborFee: number;
   weighScaleFee: number;
   cashPaidTotal: number;
-  paymentMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET';
+  paymentMode?: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET';
+  coverShortfallFromLoan?: boolean;
+  payFullyFromLoan?: boolean;
+  buyerAdvanceId?: string;
   paymentDueDate?: string;
   notes?: string;
 }
@@ -61,7 +89,8 @@ export interface SaleEditInput {
   buyerPhone: string;
   items: SaleEditLineInput[];
   cashPaidTotal: number;
-  paymentMode: 'CASH' | 'BANK_UPI' | 'WALLET';
+  paymentMode?: 'CASH' | 'BANK_UPI' | 'WALLET';
+  applyBuyerAdvanceId?: string;
   dueDate: string;
   notes?: string;
 }
@@ -150,7 +179,7 @@ function recalculateSalesForEditedLot(
       ...sale,
       items: nextItems,
       totalAmount,
-      creditAmount: totalAmount,
+      creditAmount: sale.buyerAdvanceId && (sale.buyerAdvanceAppliedAmount || 0) > 0 ? 0 : totalAmount,
       grossProfit,
       costBasisPerKg: effectiveCostBasis,
     };
@@ -342,49 +371,350 @@ export function applyPurchaseEdit(
     (t) => t.relatedEntityId === oldPurchase.id && t.type === 'FARMER_PAYOUT'
   );
 
-  // Cash, Bank & Wallet adjustments (supports switching location cleanly)
-  const oldPaid = oldPurchase.netCashPaidToFarmer || 0;
+  // Cash, Bank & Wallet adjustments (supports switching location, Loan Money split, and Buyer Advance Fund)
+  let nextBuyerAdvances = state.buyerAdvances ? [...state.buyerAdvances] : undefined;
+  let nextBuyerAdvanceMovements = state.buyerAdvanceMovements
+    ? [...state.buyerAdvanceMovements]
+    : undefined;
+  let nextBuyerAdvanceCash = state.buyerAdvanceCashByLocation
+    ? { ...state.buyerAdvanceCashByLocation }
+    : undefined;
+
+  let restoredDrawer = roundMoney(state.drawerCash);
+  let restoredBank = roundMoney(state.bankBalance);
+  let restoredWallet = roundMoney(state.walletBalance);
+  let workingLoanCash: LoanCashByLocation = clampLoanCashByLocation(
+    { DRAWER: restoredDrawer, BANK: restoredBank, WALLET: restoredWallet },
+    state.loanCashByLocation
+  );
+
+  // If the prior purchase was paid from a Buyer Advance Fund, reverse that advance deduction cleanly first
+  const oldBuyerAdvPaid = roundMoney(oldPurchase.buyerAdvancePaid || 0);
+  const wasOldBuyerAdv = Boolean(oldPurchase.buyerAdvanceId && oldBuyerAdvPaid > 0);
+  if (wasOldBuyerAdv && nextBuyerAdvances && nextBuyerAdvanceMovements) {
+    const rev = applyReversePurchaseBuyerAdvance(
+      {
+        balances: { DRAWER: restoredDrawer, BANK: restoredBank, WALLET: restoredWallet },
+        loanCashByLocation: workingLoanCash,
+        buyerAdvanceCashByLocation: nextBuyerAdvanceCash,
+        buyerAdvances: nextBuyerAdvances,
+        buyerAdvanceMovements: nextBuyerAdvanceMovements,
+        cashTransactions: state.cashTransactions,
+      },
+      {
+        advanceId: oldPurchase.buyerAdvanceId!,
+        amount: oldBuyerAdvPaid,
+        purchaseId: oldPurchase.id,
+      }
+    );
+    restoredDrawer = rev.balances.DRAWER;
+    restoredBank = rev.balances.BANK;
+    restoredWallet = rev.balances.WALLET;
+    workingLoanCash = rev.loanCashByLocation || workingLoanCash;
+    nextBuyerAdvanceCash = rev.buyerAdvanceCashByLocation;
+    nextBuyerAdvances = rev.buyerAdvances;
+    nextBuyerAdvanceMovements = rev.buyerAdvanceMovements;
+  }
+
   const balances: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
-    CASH_DRAWER: state.drawerCash,
-    BANK_UPI: state.bankBalance,
-    WALLET: state.walletBalance,
+    CASH_DRAWER: restoredDrawer,
+    BANK_UPI: restoredBank,
+    WALLET: restoredWallet,
   };
+  const nextLoanCash = workingLoanCash;
   const locationLabels: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', string> = {
-    CASH_DRAWER: 'cash drawer',
-    BANK_UPI: 'bank account',
-    WALLET: 'wallet',
+    CASH_DRAWER: 'Drawer',
+    BANK_UPI: 'Bank Account',
+    WALLET: 'Wallet',
   };
 
-  const oldMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' =
-    relatedTxs.length >= 1 ? relatedTxs[0].paymentMode : 'CASH_DRAWER';
-  const cashDelta = actualCashPaid - oldPaid;
-  const totalRelatedPaid = relatedTxs.reduce((acc, t) => acc + t.amount, 0);
+  const oldPaid = wasOldBuyerAdv ? 0 : roundMoney(oldPurchase.netCashPaidToFarmer || 0);
+  const recordedOldMode =
+    relatedTxs.length >= 1
+      ? relatedTxs[0].paymentMode
+      : oldPurchase.paymentMode;
 
-  let nextCashTransactions = [...state.cashTransactions];
+  if (oldPaid > 0 && !recordedOldMode) {
+    return {
+      success: false,
+      message: `Cannot edit cash payout on ${oldPurchase.invoiceNo} because the original payment location was not recorded.`,
+    };
+  }
+
+  let nextCashTransactions = wasOldBuyerAdv
+    ? state.cashTransactions.filter(
+        (t) => !(t.relatedEntityId === oldPurchase.id && t.type === 'FARMER_PAYOUT')
+      )
+    : [...state.cashTransactions];
+
+  let nextOwnCashPaid = 0;
+  let nextLoanMoneyPaid = 0;
+  let nextBuyerAdvanceId: string | undefined = undefined;
+  let nextBuyerAdvancePaid = 0;
+  let finalPayMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' | undefined = input.paymentMode;
 
   const bagsNote = cleanBags > 0 ? `${cleanBags} sacks / ` : '';
   const updatedDesc = `Farmer purchase payout to ${cleanFarmerName} (${bagsNote}${cleanWeightKg} kg ${targetVariety.name} · ${oldPurchase.invoiceNo})`;
 
-  if (relatedTxs.length > 1 && totalRelatedPaid === oldPaid) {
-    const needsReconcile = cashDelta !== 0 || oldMode !== input.paymentMode;
-    if (needsReconcile) {
-      for (const tx of relatedTxs) {
-        balances[tx.paymentMode] += tx.amount;
+  if (input.buyerAdvanceId && actualCashPaid > 0) {
+    // Refund any old non-advance cash payouts on this purchase first
+    if (oldPaid > 0) {
+      if (relatedTxs.length > 0) {
+        for (const tx of relatedTxs) {
+          balances[tx.paymentMode] = roundMoney(balances[tx.paymentMode] + tx.amount);
+          const txLoc = channelToLocation(tx.paymentMode);
+          if (typeof tx.loanMoneyPortion === 'number' && tx.loanMoneyPortion > 0) {
+            nextLoanCash[txLoc] = roundMoney(nextLoanCash[txLoc] + tx.loanMoneyPortion);
+          }
+        }
+      } else if (recordedOldMode) {
+        balances[recordedOldMode] = roundMoney(balances[recordedOldMode] + oldPaid);
+        if (oldPurchase.loanMoneyPaid && oldPurchase.loanMoneyPaid > 0) {
+          const oldLoc = channelToLocation(recordedOldMode);
+          nextLoanCash[oldLoc] = roundMoney(nextLoanCash[oldLoc] + oldPurchase.loanMoneyPaid);
+        }
       }
-      if (actualCashPaid > balances[input.paymentMode]) {
-        return {
-          success: false,
-          message: `Insufficient ${locationLabels[input.paymentMode]} balance for Rs. ${actualCashPaid.toLocaleString('en-LK')} payout (Available: Rs. ${balances[input.paymentMode].toLocaleString('en-LK')}).`,
-        };
-      }
-      if (actualCashPaid > 0) {
-        balances[input.paymentMode] = Math.max(0, balances[input.paymentMode] - actualCashPaid);
-      }
-
       nextCashTransactions = nextCashTransactions.filter(
         (t) => !(t.relatedEntityId === oldPurchase.id && t.type === 'FARMER_PAYOUT')
       );
-      if (actualCashPaid > 0) {
+    }
+
+    const spendRes = applySpendBuyerAdvanceOnPurchase(
+      {
+        balances: {
+          DRAWER: balances.CASH_DRAWER,
+          BANK: balances.BANK_UPI,
+          WALLET: balances.WALLET,
+        },
+        loanCashByLocation: nextLoanCash,
+        buyerAdvanceCashByLocation: nextBuyerAdvanceCash,
+        buyerAdvances: nextBuyerAdvances || [],
+        buyerAdvanceMovements: nextBuyerAdvanceMovements || [],
+        cashTransactions: nextCashTransactions,
+      },
+      {
+        advanceId: input.buyerAdvanceId,
+        amount: actualCashPaid,
+        purchaseId: oldPurchase.id,
+        date: input.date,
+        time: makeTimeLabel(),
+        notes: `${cleanFarmerName} · ${cleanWeightKg} kg ${targetVariety.name} (${oldPurchase.invoiceNo})`,
+      }
+    );
+    if (!spendRes.success || !spendRes.nextState || !spendRes.advance) {
+      return {
+        success: false,
+        message: spendRes.message || 'Could not apply Buyer Advance Fund to this purchase.',
+      };
+    }
+
+    balances.CASH_DRAWER = spendRes.nextState.balances.DRAWER;
+    balances.BANK_UPI = spendRes.nextState.balances.BANK;
+    balances.WALLET = spendRes.nextState.balances.WALLET;
+    nextBuyerAdvanceCash = spendRes.nextState.buyerAdvanceCashByLocation;
+    nextBuyerAdvances = spendRes.nextState.buyerAdvances;
+    nextBuyerAdvanceMovements = spendRes.nextState.buyerAdvanceMovements;
+    nextBuyerAdvanceId = spendRes.advance.id;
+    nextBuyerAdvancePaid = actualCashPaid;
+    finalPayMode = locationToChannel(spendRes.advance.location);
+
+    nextCashTransactions = [
+      {
+        id: `tx-edit-${Date.now()}`,
+        date: input.date,
+        time: makeTimeLabel(),
+        type: 'FARMER_PAYOUT',
+        category: 'Farmer Cash Purchase (Buyer Advance)',
+        amount: actualCashPaid,
+        description: `${updatedDesc} · Buyer Advance: ${spendRes.advance.buyerName}`,
+        paymentMode: finalPayMode,
+        relatedEntityId: oldPurchase.id,
+        ownCashPortion: 0,
+        loanMoneyPortion: 0,
+        buyerAdvancePortion: actualCashPaid,
+      },
+      ...nextCashTransactions.filter(
+        (t) => !(t.relatedEntityId === oldPurchase.id && t.type === 'FARMER_PAYOUT')
+      ),
+    ];
+  } else {
+    if (actualCashPaid > 0 && !input.paymentMode) {
+      return {
+        success: false,
+        message: 'Please select a payment location (Drawer, Bank Account, or Wallet).',
+      };
+    }
+
+    const targetPayMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' | undefined =
+      input.paymentMode || recordedOldMode;
+    const oldMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' | undefined =
+      recordedOldMode || targetPayMode;
+    const cashDelta = roundMoney(actualCashPaid - oldPaid);
+    const totalRelatedPaid = wasOldBuyerAdv
+      ? 0
+      : roundMoney(relatedTxs.reduce((acc, t) => acc + t.amount, 0));
+
+    if (!wasOldBuyerAdv && relatedTxs.length > 1 && Math.abs(totalRelatedPaid - oldPaid) <= 0.05) {
+      const needsReconcile = cashDelta !== 0 || (actualCashPaid > 0 && oldMode !== targetPayMode);
+      if (needsReconcile) {
+        for (const tx of relatedTxs) {
+          balances[tx.paymentMode] = roundMoney(balances[tx.paymentMode] + tx.amount);
+          const txLoc = channelToLocation(tx.paymentMode);
+          if (typeof tx.loanMoneyPortion === 'number' && tx.loanMoneyPortion > 0) {
+            nextLoanCash[txLoc] = roundMoney(nextLoanCash[txLoc] + tx.loanMoneyPortion);
+          }
+        }
+        if (actualCashPaid > 0 && targetPayMode) {
+          const targetLoc = channelToLocation(targetPayMode);
+          const targetLoan = nextLoanCash[targetLoc];
+          const targetAdv = roundMoney(nextBuyerAdvanceCash?.[targetLoc] ?? 0);
+          const targetOwn = getOwnCashAtLocation(balances[targetPayMode], targetLoan, targetAdv);
+          const split = computeLoanCoveredPaymentSplit({
+            locationLabel: locationLabels[targetPayMode],
+            ownCash: targetOwn,
+            loanCash: targetLoan,
+            amount: actualCashPaid,
+            coverShortfallFromLoan: Boolean(input.coverShortfallFromLoan),
+            payFullyFromLoan: Boolean(input.payFullyFromLoan),
+          });
+          if (!split.ok) {
+            return {
+              success: false,
+              message: split.message || `Insufficient ${locationLabels[targetPayMode]} balance.`,
+            };
+          }
+          nextOwnCashPaid = split.ownCashPaid;
+          nextLoanMoneyPaid = split.loanMoneyPaid;
+          balances[targetPayMode] = roundMoney(Math.max(0, balances[targetPayMode] - actualCashPaid));
+          nextLoanCash[targetLoc] = roundMoney(Math.max(0, nextLoanCash[targetLoc] - split.loanMoneyPaid));
+        }
+
+        nextCashTransactions = nextCashTransactions.filter(
+          (t) => !(t.relatedEntityId === oldPurchase.id && t.type === 'FARMER_PAYOUT')
+        );
+        if (actualCashPaid > 0 && targetPayMode) {
+          nextCashTransactions = [
+            {
+              id: `tx-edit-${Date.now()}`,
+              date: input.date,
+              time: makeTimeLabel(),
+              type: 'FARMER_PAYOUT',
+              category: 'Farmer Cash Purchase',
+              amount: actualCashPaid,
+              description: updatedDesc,
+              paymentMode: targetPayMode,
+              relatedEntityId: oldPurchase.id,
+              ownCashPortion: nextOwnCashPaid,
+              loanMoneyPortion: nextLoanMoneyPaid,
+            },
+            ...nextCashTransactions,
+          ];
+        }
+      } else {
+        nextLoanMoneyPaid = roundMoney(
+          relatedTxs.reduce((s, t) => s + (t.loanMoneyPortion || 0), 0)
+        );
+        nextOwnCashPaid = roundMoney(Math.max(0, actualCashPaid - nextLoanMoneyPaid));
+      }
+    } else {
+      const oldLoanFromTx =
+        !wasOldBuyerAdv && relatedTxs.length === 1 && typeof relatedTxs[0].loanMoneyPortion === 'number'
+          ? roundMoney(relatedTxs[0].loanMoneyPortion)
+          : !wasOldBuyerAdv && typeof oldPurchase.loanMoneyPaid === 'number'
+          ? roundMoney(oldPurchase.loanMoneyPaid)
+          : 0;
+      const oldOwnFromTx = roundMoney(Math.max(0, oldPaid - oldLoanFromTx));
+
+      if (oldPaid > 0 && oldMode && relatedTxs.length <= 1 && (actualCashPaid === 0 || oldMode !== targetPayMode)) {
+        const oldLoc = channelToLocation(oldMode);
+        balances[oldMode] = roundMoney(balances[oldMode] + oldPaid);
+        if (oldLoanFromTx > 0) {
+          nextLoanCash[oldLoc] = roundMoney(nextLoanCash[oldLoc] + oldLoanFromTx);
+        }
+        if (actualCashPaid > 0 && targetPayMode) {
+          const targetLoc = channelToLocation(targetPayMode);
+          const targetLoan = nextLoanCash[targetLoc];
+          const targetAdv = roundMoney(nextBuyerAdvanceCash?.[targetLoc] ?? 0);
+          const targetOwn = getOwnCashAtLocation(balances[targetPayMode], targetLoan, targetAdv);
+          const split = computeLoanCoveredPaymentSplit({
+            locationLabel: locationLabels[targetPayMode],
+            ownCash: targetOwn,
+            loanCash: targetLoan,
+            amount: actualCashPaid,
+            coverShortfallFromLoan: Boolean(input.coverShortfallFromLoan),
+            payFullyFromLoan: Boolean(input.payFullyFromLoan),
+          });
+          if (!split.ok) {
+            return {
+              success: false,
+              message: split.message || `Insufficient ${locationLabels[targetPayMode]} balance.`,
+            };
+          }
+          nextOwnCashPaid = split.ownCashPaid;
+          nextLoanMoneyPaid = split.loanMoneyPaid;
+          balances[targetPayMode] = roundMoney(Math.max(0, balances[targetPayMode] - actualCashPaid));
+          nextLoanCash[targetLoc] = roundMoney(Math.max(0, nextLoanCash[targetLoc] - split.loanMoneyPaid));
+        }
+      } else if (cashDelta > 0 && targetPayMode) {
+        const targetLoc = channelToLocation(targetPayMode);
+        const targetLoan = nextLoanCash[targetLoc];
+        const targetAdv = roundMoney(nextBuyerAdvanceCash?.[targetLoc] ?? 0);
+        const targetOwn = getOwnCashAtLocation(balances[targetPayMode], targetLoan, targetAdv);
+        const split = computeLoanCoveredPaymentSplit({
+          locationLabel: locationLabels[targetPayMode],
+          ownCash: targetOwn,
+          loanCash: targetLoan,
+          amount: cashDelta,
+          coverShortfallFromLoan: Boolean(input.coverShortfallFromLoan),
+          payFullyFromLoan: Boolean(input.payFullyFromLoan),
+        });
+        if (!split.ok) {
+          return {
+            success: false,
+            message: split.message || `Insufficient ${locationLabels[targetPayMode]} balance.`,
+          };
+        }
+        nextOwnCashPaid = roundMoney(oldOwnFromTx + split.ownCashPaid);
+        nextLoanMoneyPaid = roundMoney(oldLoanFromTx + split.loanMoneyPaid);
+        balances[targetPayMode] = roundMoney(balances[targetPayMode] - cashDelta);
+        nextLoanCash[targetLoc] = roundMoney(Math.max(0, nextLoanCash[targetLoc] - split.loanMoneyPaid));
+      } else if (cashDelta < 0 && targetPayMode) {
+        const refund = roundMoney(Math.abs(cashDelta));
+        const targetLoc = channelToLocation(targetPayMode);
+        const refundToLoan = roundMoney(Math.min(oldLoanFromTx, refund));
+        balances[targetPayMode] = roundMoney(balances[targetPayMode] + refund);
+        if (refundToLoan > 0) {
+          nextLoanCash[targetLoc] = roundMoney(nextLoanCash[targetLoc] + refundToLoan);
+        }
+        nextLoanMoneyPaid = roundMoney(Math.max(0, oldLoanFromTx - refundToLoan));
+        nextOwnCashPaid = roundMoney(Math.max(0, actualCashPaid - nextLoanMoneyPaid));
+      } else {
+        nextOwnCashPaid = oldOwnFromTx;
+        nextLoanMoneyPaid = oldLoanFromTx;
+      }
+
+      if (actualCashPaid === 0) {
+        nextOwnCashPaid = 0;
+        nextLoanMoneyPaid = 0;
+        nextCashTransactions = nextCashTransactions.filter(
+          (t) => t.relatedEntityId !== oldPurchase.id
+        );
+      } else if (!wasOldBuyerAdv && relatedTxs.length === 1 && targetPayMode) {
+        const targetTxId = relatedTxs[0].id;
+        nextCashTransactions = nextCashTransactions.map((t) =>
+          t.id === targetTxId
+            ? {
+                ...t,
+                date: input.date,
+                amount: actualCashPaid,
+                paymentMode: targetPayMode,
+                description: updatedDesc,
+                ownCashPortion: nextOwnCashPaid,
+                loanMoneyPortion: nextLoanMoneyPaid,
+              }
+            : t
+        );
+      } else if (targetPayMode && (wasOldBuyerAdv || (relatedTxs.length === 0 && (oldPaid === 0 || oldMode !== targetPayMode)))) {
         nextCashTransactions = [
           {
             id: `tx-edit-${Date.now()}`,
@@ -394,78 +724,31 @@ export function applyPurchaseEdit(
             category: 'Farmer Cash Purchase',
             amount: actualCashPaid,
             description: updatedDesc,
-            paymentMode: input.paymentMode,
+            paymentMode: targetPayMode,
+            relatedEntityId: oldPurchase.id,
+            ownCashPortion: nextOwnCashPaid,
+            loanMoneyPortion: nextLoanMoneyPaid,
+          },
+          ...nextCashTransactions,
+        ];
+      } else if (cashDelta !== 0 && targetPayMode) {
+        nextCashTransactions = [
+          {
+            id: `tx-edit-${Date.now()}`,
+            date: input.date,
+            time: makeTimeLabel(),
+            type: cashDelta > 0 ? 'FARMER_PAYOUT' : 'CAPITAL_IN',
+            category: cashDelta > 0 ? 'Purchase Edit Payout' : 'Purchase Edit Refund',
+            amount: Math.abs(cashDelta),
+            description: `${cashDelta > 0 ? 'Additional payout' : 'Refund'} on editing ${oldPurchase.invoiceNo} (${cleanFarmerName})`,
+            paymentMode: targetPayMode,
             relatedEntityId: oldPurchase.id,
           },
           ...nextCashTransactions,
         ];
       }
     }
-  } else {
-    if (oldPaid > 0 && relatedTxs.length <= 1 && oldMode !== input.paymentMode) {
-      // Switching payment location on a payout: refund old location, charge new location
-      balances[oldMode] += oldPaid;
-      if (actualCashPaid > balances[input.paymentMode]) {
-        return {
-          success: false,
-          message: `Insufficient ${locationLabels[input.paymentMode]} balance for Rs. ${actualCashPaid.toLocaleString('en-LK')} payout (Available: Rs. ${balances[input.paymentMode].toLocaleString('en-LK')}).`,
-        };
-      }
-      balances[input.paymentMode] = Math.max(0, balances[input.paymentMode] - actualCashPaid);
-    } else {
-      if (cashDelta !== 0) {
-        balances[input.paymentMode] = balances[input.paymentMode] - cashDelta;
-      }
-    }
-
-    if (actualCashPaid === 0) {
-      nextCashTransactions = nextCashTransactions.filter(
-        (t) => t.relatedEntityId !== oldPurchase.id
-      );
-    } else if (relatedTxs.length === 1) {
-      const targetTxId = relatedTxs[0].id;
-      nextCashTransactions = nextCashTransactions.map((t) =>
-        t.id === targetTxId
-          ? {
-              ...t,
-              date: input.date,
-              amount: actualCashPaid,
-              paymentMode: input.paymentMode,
-              description: updatedDesc,
-            }
-          : t
-      );
-    } else if (relatedTxs.length === 0 && oldMode !== input.paymentMode) {
-      nextCashTransactions = [
-        {
-          id: `tx-edit-${Date.now()}`,
-          date: input.date,
-          time: makeTimeLabel(),
-          type: 'FARMER_PAYOUT',
-          category: 'Farmer Cash Purchase',
-          amount: actualCashPaid,
-          description: updatedDesc,
-          paymentMode: input.paymentMode,
-          relatedEntityId: oldPurchase.id,
-        },
-        ...nextCashTransactions,
-      ];
-    } else if (cashDelta !== 0) {
-      nextCashTransactions = [
-        {
-          id: `tx-edit-${Date.now()}`,
-          date: input.date,
-          time: makeTimeLabel(),
-          type: cashDelta > 0 ? 'FARMER_PAYOUT' : 'CAPITAL_IN',
-          category: cashDelta > 0 ? 'Purchase Edit Payout' : 'Purchase Edit Refund',
-          amount: Math.abs(cashDelta),
-          description: `${cashDelta > 0 ? 'Additional payout' : 'Refund'} on editing ${oldPurchase.invoiceNo} (${cleanFarmerName})`,
-          paymentMode: input.paymentMode,
-          relatedEntityId: oldPurchase.id,
-        },
-        ...nextCashTransactions,
-      ];
-    }
+    finalPayMode = targetPayMode;
   }
 
   const nextDrawerCash = balances.CASH_DRAWER;
@@ -493,6 +776,11 @@ export function applyPurchaseEdit(
     unpaidPayableToFarmer: unpaidPayable,
     paymentDueDate: unpaidPayable > 0 ? (input.paymentDueDate || input.date) : input.date,
     paymentSettledDate: unpaidPayable === 0 ? input.date : undefined,
+    paymentMode: actualCashPaid > 0 ? finalPayMode : undefined,
+    ownCashPaid: nextOwnCashPaid,
+    loanMoneyPaid: nextLoanMoneyPaid,
+    buyerAdvanceId: nextBuyerAdvanceId,
+    buyerAdvancePaid: nextBuyerAdvancePaid > 0 ? nextBuyerAdvancePaid : undefined,
     notes: input.notes?.trim() || undefined,
   };
 
@@ -516,6 +804,10 @@ export function applyPurchaseEdit(
       drawerCash: nextDrawerCash,
       bankBalance: nextBankBalance,
       walletBalance: nextWalletBalance,
+      loanCashByLocation: nextLoanCash,
+      ...(nextBuyerAdvances ? { buyerAdvances: nextBuyerAdvances } : {}),
+      ...(nextBuyerAdvanceMovements ? { buyerAdvanceMovements: nextBuyerAdvanceMovements } : {}),
+      ...(nextBuyerAdvanceCash ? { buyerAdvanceCashByLocation: nextBuyerAdvanceCash } : {}),
     },
   };
 }
@@ -810,10 +1102,80 @@ export function applySaleEdit(
   const effectiveCostBasis =
     totalNetKg > 0 ? Math.round(((totalAmount - grossProfit) / totalNetKg) * 100) / 100 : 0;
 
-  // 5. Payment & cash/bank/wallet reconciliation (supports switching deposit location)
+  // 5. Payment & cash/bank/wallet reconciliation (zero silent Drawer fallback + Buyer Advance support)
+  let nextBuyerAdvances = state.buyerAdvances ? [...state.buyerAdvances] : undefined;
+  let nextBuyerAdvanceMovements = state.buyerAdvanceMovements
+    ? [...state.buyerAdvanceMovements]
+    : undefined;
+
+  if (oldSale.buyerAdvanceId && (oldSale.buyerAdvanceAppliedAmount || 0) > 0 && nextBuyerAdvances && nextBuyerAdvanceMovements) {
+    const rev = applyReverseSaleBuyerAdvance(
+      {
+        balances: {
+          DRAWER: state.drawerCash,
+          BANK: state.bankBalance,
+          WALLET: state.walletBalance,
+        },
+        loanCashByLocation: state.loanCashByLocation,
+        buyerAdvanceCashByLocation: state.buyerAdvanceCashByLocation,
+        buyerAdvances: nextBuyerAdvances,
+        buyerAdvanceMovements: nextBuyerAdvanceMovements,
+        cashTransactions: state.cashTransactions,
+      },
+      {
+        advanceId: oldSale.buyerAdvanceId,
+        amount: oldSale.buyerAdvanceAppliedAmount!,
+        saleId: oldSale.id,
+      }
+    );
+    nextBuyerAdvances = rev.buyerAdvances;
+    nextBuyerAdvanceMovements = rev.buyerAdvanceMovements;
+  }
+
+  let appliedBuyerAdvanceId: string | undefined = undefined;
+  let appliedBuyerAdvanceAmount = 0;
+
+  const isAppliedToAdvance = Boolean(input.applyBuyerAdvanceId);
   const oldPaidTotal = getSalePaymentTotals(oldSale).totalPaid;
-  const newPaidTotal = Math.min(totalAmount, Math.max(0, Math.round((input.cashPaidTotal || 0) * 100) / 100));
+  const newPaidTotal = isAppliedToAdvance
+    ? 0
+    : Math.min(totalAmount, Math.max(0, Math.round((input.cashPaidTotal || 0) * 100) / 100));
   const cashDelta = Math.round((newPaidTotal - oldPaidTotal) * 100) / 100;
+
+  if (isAppliedToAdvance) {
+    const advRes = applySaleDeliveryToBuyerAdvance(
+      {
+        balances: {
+          DRAWER: state.drawerCash,
+          BANK: state.bankBalance,
+          WALLET: state.walletBalance,
+        },
+        loanCashByLocation: state.loanCashByLocation,
+        buyerAdvanceCashByLocation: state.buyerAdvanceCashByLocation,
+        buyerAdvances: nextBuyerAdvances || [],
+        buyerAdvanceMovements: nextBuyerAdvanceMovements || [],
+        cashTransactions: state.cashTransactions,
+      },
+      {
+        advanceId: input.applyBuyerAdvanceId!,
+        amount: totalAmount,
+        saleId: oldSale.id,
+        date: input.date,
+        time: makeTimeLabel(),
+        notes: `${oldSale.invoiceNo} · ${totalNetKg} kg ${varietyName}`,
+      }
+    );
+    if (!advRes.success || !advRes.nextState || !advRes.advance) {
+      return {
+        success: false,
+        message: advRes.message || 'Could not apply Buyer Advance balance to this bill.',
+      };
+    }
+    nextBuyerAdvances = advRes.nextState.buyerAdvances;
+    nextBuyerAdvanceMovements = advRes.nextState.buyerAdvanceMovements;
+    appliedBuyerAdvanceId = advRes.advance.id;
+    appliedBuyerAdvanceAmount = totalAmount;
+  }
 
   const balances: Record<'CASH' | 'BANK_UPI' | 'WALLET', number> = {
     CASH: state.drawerCash,
@@ -835,17 +1197,39 @@ export function applySaleEdit(
         ? 'WALLET'
         : relatedCashSaleTxsForOld[0].paymentMode === 'BANK_UPI'
         ? 'BANK_UPI'
-        : 'CASH'
+        : relatedCashSaleTxsForOld[0].paymentMode === 'CASH_DRAWER'
+        ? 'CASH'
+        : null
       : null;
-  const oldMode: 'CASH' | 'BANK_UPI' | 'WALLET' =
-    oldSale.paymentHistory && oldSale.paymentHistory.length === 1
+
+  if (oldPaidTotal > 0 && !(oldSale.paymentHistory && oldSale.paymentHistory.length >= 1) && !oldModeFromTx) {
+    return {
+      success: false,
+      message: `Cannot reverse prior cash receipt on ${oldSale.invoiceNo} because its payment location was not recorded.`,
+    };
+  }
+
+  if (newPaidTotal > 0 && !input.paymentMode) {
+    return {
+      success: false,
+      message: 'Please select which money location received this payment.',
+    };
+  }
+
+  const resolvedOldMode: 'CASH' | 'BANK_UPI' | 'WALLET' | undefined =
+    oldSale.paymentHistory && oldSale.paymentHistory.length >= 1
       ? oldSale.paymentHistory[0].paymentMode
-      : oldModeFromTx || input.paymentMode;
+      : oldModeFromTx || undefined;
+
+  const targetSalePayMode: 'CASH' | 'BANK_UPI' | 'WALLET' | undefined =
+    input.paymentMode || resolvedOldMode;
+  const oldMode: 'CASH' | 'BANK_UPI' | 'WALLET' | undefined = resolvedOldMode || targetSalePayMode;
 
   if (
     oldPaidTotal > 0 &&
+    oldMode &&
     (oldSale.paymentHistory?.length || 0) <= 1 &&
-    oldMode !== input.paymentMode
+    (newPaidTotal === 0 || oldMode !== targetSalePayMode)
   ) {
     if (oldPaidTotal > balances[oldMode]) {
       return {
@@ -854,9 +1238,11 @@ export function applySaleEdit(
       };
     }
     balances[oldMode] -= oldPaidTotal;
-    balances[input.paymentMode] += newPaidTotal;
-  } else if (cashDelta !== 0) {
-    balances[input.paymentMode] = Math.max(0, balances[input.paymentMode] + cashDelta);
+    if (newPaidTotal > 0 && targetSalePayMode) {
+      balances[targetSalePayMode] += newPaidTotal;
+    }
+  } else if (cashDelta !== 0 && targetSalePayMode) {
+    balances[targetSalePayMode] = Math.max(0, balances[targetSalePayMode] + cashDelta);
   }
 
   const nextDrawerCash = balances.CASH;
@@ -866,31 +1252,31 @@ export function applySaleEdit(
   let nextPaymentHistory: CreditPaymentRecord[] = [...(oldSale.paymentHistory || [])];
   if (newPaidTotal === 0) {
     nextPaymentHistory = [];
-  } else if (nextPaymentHistory.length === 0) {
+  } else if (nextPaymentHistory.length === 0 && targetSalePayMode) {
     nextPaymentHistory = [
       {
         id: `cp-${Date.now()}`,
         date: input.date,
         amount: newPaidTotal,
-        paymentMode: input.paymentMode,
+        paymentMode: targetSalePayMode,
         notes: 'Payment recorded on sale edit',
       },
     ];
-  } else if (nextPaymentHistory.length === 1) {
+  } else if (nextPaymentHistory.length === 1 && targetSalePayMode) {
     nextPaymentHistory = [
       {
         ...nextPaymentHistory[0],
         date: input.date,
         amount: newPaidTotal,
-        paymentMode: input.paymentMode,
+        paymentMode: targetSalePayMode,
       },
     ];
-  } else if (cashDelta > 0) {
+  } else if (cashDelta > 0 && targetSalePayMode) {
     nextPaymentHistory.push({
       id: `cp-edit-${Date.now()}`,
       date: input.date,
       amount: cashDelta,
-      paymentMode: input.paymentMode,
+      paymentMode: targetSalePayMode,
       notes: 'Additional payment on sale edit',
     });
   } else if (cashDelta < 0) {
@@ -910,25 +1296,27 @@ export function applySaleEdit(
     nextPaymentHistory = trimmed;
   }
 
-  const remainingCredit = Math.max(0, totalAmount - newPaidTotal);
+  const effectiveCovered = roundMoney(newPaidTotal + appliedBuyerAdvanceAmount);
+  const remainingCredit = Math.max(0, roundMoney(totalAmount - effectiveCovered));
   const nextStatus: BuyerSale['status'] =
-    remainingCredit === 0 ? 'PAID' : newPaidTotal > 0 ? 'PARTIAL' : 'PENDING';
+    remainingCredit <= 0.01 ? 'PAID' : newPaidTotal > 0 ? 'PARTIAL' : 'PENDING';
 
   // Sync cashTransactions
   let nextCashTransactions = [...state.cashTransactions];
   const relatedCashSaleTxs = nextCashTransactions.filter(
     (t) => t.relatedEntityId === oldSale.id && t.type === 'BUYER_CASH_SALE'
   );
-  const txChannel: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' =
-    input.paymentMode === 'CASH'
+  const txChannel: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' | undefined = targetSalePayMode
+    ? targetSalePayMode === 'CASH'
       ? 'CASH_DRAWER'
-      : input.paymentMode === 'WALLET'
+      : targetSalePayMode === 'WALLET'
       ? 'WALLET'
-      : 'BANK_UPI';
+      : 'BANK_UPI'
+    : undefined;
 
   if (newPaidTotal === 0) {
     nextCashTransactions = nextCashTransactions.filter((t) => t.relatedEntityId !== oldSale.id);
-  } else if (relatedCashSaleTxs.length === 1 && nextPaymentHistory.length <= 1) {
+  } else if (relatedCashSaleTxs.length === 1 && nextPaymentHistory.length <= 1 && txChannel) {
     const targetTxId = relatedCashSaleTxs[0].id;
     nextCashTransactions = nextCashTransactions.map((t) =>
       t.id === targetTxId
@@ -941,7 +1329,7 @@ export function applySaleEdit(
           }
         : t
     );
-  } else if (relatedCashSaleTxs.length === 0 && oldMode !== input.paymentMode) {
+  } else if (relatedCashSaleTxs.length === 0 && oldMode !== targetSalePayMode && txChannel) {
     nextCashTransactions = [
       {
         id: `tx-sale-edit-${Date.now()}`,
@@ -956,7 +1344,7 @@ export function applySaleEdit(
       },
       ...nextCashTransactions,
     ];
-  } else if (cashDelta !== 0) {
+  } else if (cashDelta !== 0 && txChannel) {
     nextCashTransactions = [
       {
         id: `tx-sale-edit-${Date.now()}`,
@@ -988,10 +1376,12 @@ export function applySaleEdit(
     costBasisPerKg: effectiveCostBasis,
     grossProfit,
     cashReceivedNow: nextPaymentHistory[0]?.amount ?? 0,
-    creditAmount: totalAmount,
+    creditAmount: isAppliedToAdvance ? 0 : totalAmount,
     dueDate: remainingCredit > 0 ? (input.dueDate || input.date) : input.date,
     status: nextStatus,
     paymentHistory: nextPaymentHistory,
+    buyerAdvanceId: appliedBuyerAdvanceId,
+    buyerAdvanceAppliedAmount: appliedBuyerAdvanceAmount > 0 ? appliedBuyerAdvanceAmount : undefined,
     notes: input.notes?.trim() || undefined,
   };
 
@@ -1012,6 +1402,24 @@ export function applySaleEdit(
       drawerCash: nextDrawerCash,
       bankBalance: nextBankBalance,
       walletBalance: nextWalletBalance,
+      loanCashByLocation: clampLoanCashByLocation(
+        { DRAWER: nextDrawerCash, BANK: nextBankBalance, WALLET: nextWalletBalance },
+        state.loanCashByLocation
+      ),
+      ...(nextBuyerAdvances ? { buyerAdvances: nextBuyerAdvances } : {}),
+      ...(nextBuyerAdvanceMovements ? { buyerAdvanceMovements: nextBuyerAdvanceMovements } : {}),
+      ...(state.buyerAdvanceCashByLocation
+        ? {
+            buyerAdvanceCashByLocation: clampBuyerAdvanceCashByLocation(
+              { DRAWER: nextDrawerCash, BANK: nextBankBalance, WALLET: nextWalletBalance },
+              clampLoanCashByLocation(
+                { DRAWER: nextDrawerCash, BANK: nextBankBalance, WALLET: nextWalletBalance },
+                state.loanCashByLocation
+              ),
+              state.buyerAdvanceCashByLocation
+            ),
+          }
+        : {}),
     },
   };
 }
@@ -1057,32 +1465,93 @@ export function applyDeletePurchase(
     nextStockLots = deductFromStockLots(nextStockLots, allocs);
   }
 
-  const balances: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
-    CASH_DRAWER: state.drawerCash,
-    BANK_UPI: state.bankBalance,
-    WALLET: state.walletBalance,
-  };
+  let nextBuyerAdvances = state.buyerAdvances ? [...state.buyerAdvances] : undefined;
+  let nextBuyerAdvanceMovements = state.buyerAdvanceMovements
+    ? [...state.buyerAdvanceMovements]
+    : undefined;
+  let nextBuyerAdvanceCash = state.buyerAdvanceCashByLocation
+    ? { ...state.buyerAdvanceCashByLocation }
+    : undefined;
 
-  const relatedPayoutTxs = state.cashTransactions.filter(
-    (t) =>
-      t.relatedEntityId === existing.id &&
-      (t.type === 'FARMER_PAYOUT' || t.type === 'CAPITAL_IN')
+  const balances: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
+    CASH_DRAWER: roundMoney(state.drawerCash),
+    BANK_UPI: roundMoney(state.bankBalance),
+    WALLET: roundMoney(state.walletBalance),
+  };
+  let nextLoanCash: LoanCashByLocation = clampLoanCashByLocation(
+    {
+      DRAWER: balances.CASH_DRAWER,
+      BANK: balances.BANK_UPI,
+      WALLET: balances.WALLET,
+    },
+    state.loanCashByLocation
   );
 
-  let netRefundApplied = 0;
-  for (const tx of relatedPayoutTxs) {
-    if (tx.type === 'FARMER_PAYOUT') {
-      balances[tx.paymentMode] += tx.amount;
-      netRefundApplied += tx.amount;
-    } else if (tx.type === 'CAPITAL_IN') {
-      balances[tx.paymentMode] -= tx.amount;
-      netRefundApplied -= tx.amount;
-    }
-  }
+  const wasBuyerAdv = Boolean(existing.buyerAdvanceId && (existing.buyerAdvancePaid || 0) > 0);
+  if (wasBuyerAdv && nextBuyerAdvances && nextBuyerAdvanceMovements) {
+    const rev = applyReversePurchaseBuyerAdvance(
+      {
+        balances: {
+          DRAWER: balances.CASH_DRAWER,
+          BANK: balances.BANK_UPI,
+          WALLET: balances.WALLET,
+        },
+        loanCashByLocation: nextLoanCash,
+        buyerAdvanceCashByLocation: nextBuyerAdvanceCash,
+        buyerAdvances: nextBuyerAdvances,
+        buyerAdvanceMovements: nextBuyerAdvanceMovements,
+        cashTransactions: state.cashTransactions,
+      },
+      {
+        advanceId: existing.buyerAdvanceId!,
+        amount: existing.buyerAdvancePaid!,
+        purchaseId: existing.id,
+      }
+    );
+    balances.CASH_DRAWER = rev.balances.DRAWER;
+    balances.BANK_UPI = rev.balances.BANK;
+    balances.WALLET = rev.balances.WALLET;
+    nextLoanCash = rev.loanCashByLocation || nextLoanCash;
+    nextBuyerAdvanceCash = rev.buyerAdvanceCashByLocation;
+    nextBuyerAdvances = rev.buyerAdvances;
+    nextBuyerAdvanceMovements = rev.buyerAdvanceMovements;
+  } else {
+    const relatedPayoutTxs = state.cashTransactions.filter(
+      (t) =>
+        t.relatedEntityId === existing.id &&
+        (t.type === 'FARMER_PAYOUT' || t.type === 'CAPITAL_IN')
+    );
 
-  const residualPaid = (existing.netCashPaidToFarmer || 0) - netRefundApplied;
-  if (residualPaid > 0 && relatedPayoutTxs.length === 0) {
-    balances.CASH_DRAWER += residualPaid;
+    let netRefundApplied = 0;
+    for (const tx of relatedPayoutTxs) {
+      const loc = channelToLocation(tx.paymentMode);
+      if (tx.type === 'FARMER_PAYOUT') {
+        const cashToRestore = roundMoney(Math.max(0, tx.amount - (tx.buyerAdvancePortion || 0)));
+        balances[tx.paymentMode] = roundMoney(balances[tx.paymentMode] + cashToRestore);
+        netRefundApplied = roundMoney(netRefundApplied + cashToRestore);
+        if (typeof tx.loanMoneyPortion === 'number' && tx.loanMoneyPortion > 0) {
+          nextLoanCash[loc] = roundMoney(nextLoanCash[loc] + tx.loanMoneyPortion);
+        }
+      } else if (tx.type === 'CAPITAL_IN') {
+        balances[tx.paymentMode] = roundMoney(balances[tx.paymentMode] - tx.amount);
+        netRefundApplied = roundMoney(netRefundApplied - tx.amount);
+      }
+    }
+
+    const residualPaid = roundMoney((existing.netCashPaidToFarmer || 0) - netRefundApplied);
+    if (residualPaid > 0.001 && relatedPayoutTxs.length === 0) {
+      if (!existing.paymentMode) {
+        return {
+          success: false,
+          message: `Cannot delete ${existing.invoiceNo} safely because its Rs. ${residualPaid.toLocaleString('en-LK')} cash payout has no recorded payment location.`,
+        };
+      }
+      balances[existing.paymentMode] = roundMoney(balances[existing.paymentMode] + residualPaid);
+      if (existing.loanMoneyPaid && existing.loanMoneyPaid > 0) {
+        const loc = channelToLocation(existing.paymentMode);
+        nextLoanCash[loc] = roundMoney(nextLoanCash[loc] + existing.loanMoneyPaid);
+      }
+    }
   }
 
   const nextCashTransactions = state.cashTransactions.filter(
@@ -1107,6 +1576,10 @@ export function applyDeletePurchase(
       drawerCash: balances.CASH_DRAWER,
       bankBalance: balances.BANK_UPI,
       walletBalance: balances.WALLET,
+      loanCashByLocation: nextLoanCash,
+      ...(nextBuyerAdvances ? { buyerAdvances: nextBuyerAdvances } : {}),
+      ...(nextBuyerAdvanceMovements ? { buyerAdvanceMovements: nextBuyerAdvanceMovements } : {}),
+      ...(nextBuyerAdvanceCash ? { buyerAdvanceCashByLocation: nextBuyerAdvanceCash } : {}),
     },
   };
 }
@@ -1223,6 +1696,39 @@ export function applyDeleteSale(
     }
   }
 
+  let nextBuyerAdvances = state.buyerAdvances ? [...state.buyerAdvances] : undefined;
+  let nextBuyerAdvanceMovements = state.buyerAdvanceMovements
+    ? [...state.buyerAdvanceMovements]
+    : undefined;
+  if (
+    existing.buyerAdvanceId &&
+    (existing.buyerAdvanceAppliedAmount || 0) > 0 &&
+    nextBuyerAdvances &&
+    nextBuyerAdvanceMovements
+  ) {
+    const rev = applyReverseSaleBuyerAdvance(
+      {
+        balances: {
+          DRAWER: balances.CASH_DRAWER,
+          BANK: balances.BANK_UPI,
+          WALLET: balances.WALLET,
+        },
+        loanCashByLocation: state.loanCashByLocation,
+        buyerAdvanceCashByLocation: state.buyerAdvanceCashByLocation,
+        buyerAdvances: nextBuyerAdvances,
+        buyerAdvanceMovements: nextBuyerAdvanceMovements,
+        cashTransactions: state.cashTransactions,
+      },
+      {
+        advanceId: existing.buyerAdvanceId,
+        amount: existing.buyerAdvanceAppliedAmount!,
+        saleId: existing.id,
+      }
+    );
+    nextBuyerAdvances = rev.buyerAdvances;
+    nextBuyerAdvanceMovements = rev.buyerAdvanceMovements;
+  }
+
   const nextCashTransactions = state.cashTransactions.filter(
     (t) => t.relatedEntityId !== existing.id
   );
@@ -1243,6 +1749,29 @@ export function applyDeleteSale(
       drawerCash: balances.CASH_DRAWER,
       bankBalance: balances.BANK_UPI,
       walletBalance: balances.WALLET,
+      loanCashByLocation: clampLoanCashByLocation(
+        {
+          DRAWER: balances.CASH_DRAWER,
+          BANK: balances.BANK_UPI,
+          WALLET: balances.WALLET,
+        },
+        state.loanCashByLocation
+      ),
+      ...(nextBuyerAdvances ? { buyerAdvances: nextBuyerAdvances } : {}),
+      ...(nextBuyerAdvanceMovements ? { buyerAdvanceMovements: nextBuyerAdvanceMovements } : {}),
+      ...(state.buyerAdvanceCashByLocation
+        ? {
+            buyerAdvanceCashByLocation: clampBuyerAdvanceCashByLocation(
+              {
+                DRAWER: balances.CASH_DRAWER,
+                BANK: balances.BANK_UPI,
+                WALLET: balances.WALLET,
+              },
+              state.loanCashByLocation,
+              state.buyerAdvanceCashByLocation
+            ),
+          }
+        : {}),
     },
   };
 }

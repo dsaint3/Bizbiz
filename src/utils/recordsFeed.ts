@@ -1,4 +1,5 @@
 import {
+  BuyerAdvanceRecord,
   BuyerSale,
   CashTransaction,
   FarmerPurchase,
@@ -9,6 +10,8 @@ import {
   StockLot,
   LoanRecord,
   LoanMovement,
+  LentLoanRecord,
+  LentLoanMovement,
 } from '../types';
 import { MONEY_LOCATION_LABELS, channelToLocation, formatRupees } from './treasuryMath';
 import { getSalePaymentTotals } from './tradingMath';
@@ -30,10 +33,14 @@ export type UnifiedRecordKind =
   | 'MOISTURE_LOSS'
   | 'TRANSFER'
   | 'CAPITAL_IN'
+  | 'CAPITAL_OUT'
+  | 'BUYER_ADVANCE_IN'
   | 'PROFIT_PAYOUT'
   | 'LOAN'
   | 'LOAN_ALLOCATION'
-  | 'LOAN_REPAYMENT';
+  | 'LOAN_REPAYMENT'
+  | 'LENT_OUT'
+  | 'LENT_REPAYMENT';
 
 export interface UnifiedRecordEntry {
   uid: string;
@@ -61,6 +68,9 @@ export interface UnifiedRecordEntry {
   payout?: ProfitPayout;
   loan?: LoanRecord;
   loanMovement?: LoanMovement;
+  lentLoan?: LentLoanRecord;
+  lentLoanMovement?: LentLoanMovement;
+  buyerAdvance?: BuyerAdvanceRecord;
 }
 
 function pad2(n: number): string {
@@ -248,6 +258,9 @@ export function buildUnifiedRecordsFeed(input: {
   stockLots?: StockLot[];
   loans?: LoanRecord[];
   loanMovements?: LoanMovement[];
+  lentLoans?: LentLoanRecord[];
+  lentLoanMovements?: LentLoanMovement[];
+  buyerAdvances?: BuyerAdvanceRecord[];
 }): UnifiedRecordEntry[] {
   const entries: UnifiedRecordEntry[] = [];
   const stockLots = input.stockLots || [];
@@ -276,11 +289,15 @@ export function buildUnifiedRecordsFeed(input: {
       time: p.time ?? linkedLot?.time ?? linkedTx?.time,
     };
     const timeDisplay = formatTime24h(timeMeta);
-    const locLabel = linkedTx
+    const locLabel = p.buyerAdvanceId && (p.buyerAdvancePaid || 0) > 0
+      ? 'Buyer Advance'
+      : linkedTx
       ? MONEY_LOCATION_LABELS[channelToLocation(linkedTx.paymentMode)]
+      : p.paymentMode
+      ? MONEY_LOCATION_LABELS[channelToLocation(p.paymentMode)]
       : p.paymentStatus === 'PAY_LATER'
       ? 'Pay Later'
-      : 'Drawer';
+      : 'Recorded';
 
     entries.push({
       uid: `PURCHASE:${p.id}`,
@@ -315,15 +332,23 @@ export function buildUnifiedRecordsFeed(input: {
     const payTotals = getSalePaymentTotals(s);
     const lastMode =
       s.paymentHistory?.[0]?.paymentMode ||
-      (linkedTx ? (linkedTx.paymentMode === 'CASH_DRAWER' ? 'CASH' : linkedTx.paymentMode) : 'CASH');
+      (linkedTx
+        ? linkedTx.paymentMode === 'CASH_DRAWER'
+          ? 'CASH'
+          : linkedTx.paymentMode
+        : undefined);
     const locLabel =
-      payTotals.totalPaid === 0
+      s.buyerAdvanceId && (s.buyerAdvanceAppliedAmount || 0) > 0 && payTotals.totalPaid === 0
+        ? 'Buyer Advance'
+        : payTotals.totalPaid === 0
         ? 'Credit'
         : lastMode === 'BANK_UPI'
         ? 'Bank'
         : lastMode === 'WALLET'
         ? 'Wallet'
-        : 'Drawer';
+        : lastMode === 'CASH'
+        ? 'Drawer'
+        : 'Recorded';
 
     entries.push({
       uid: `SALE:${s.id}`,
@@ -429,8 +454,9 @@ export function buildUnifiedRecordsFeed(input: {
   for (const tx of input.cashTransactions) {
     if (tx.type !== 'TRANSFER') continue;
     if (tx.relatedEntityId && seenTransferIds.has(tx.relatedEntityId)) continue;
+    if (!tx.toLocation) continue;
     const fromLoc: MoneyLocation = tx.fromLocation || channelToLocation(tx.paymentMode);
-    const toLoc: MoneyLocation = tx.toLocation || 'BANK';
+    const toLoc: MoneyLocation = tx.toLocation;
     const fromLabel = MONEY_LOCATION_LABELS[fromLoc];
     const toLabel = MONEY_LOCATION_LABELS[toLoc];
     const timeDisplay = formatTime24h(tx);
@@ -479,30 +505,86 @@ export function buildUnifiedRecordsFeed(input: {
     });
   }
 
-  // 6. Capital Deposits / CAPITAL_IN
+  // 6. Capital Deposits, Capital Withdrawals & Buyer Advances
+  const buyerAdvanceById = new Map<string, BuyerAdvanceRecord>();
+  for (const adv of input.buyerAdvances || []) {
+    buyerAdvanceById.set(adv.id, adv);
+  }
+
   for (const tx of input.cashTransactions) {
-    if (tx.type !== 'CAPITAL_IN') continue;
-    const timeDisplay = formatTime24h(tx);
-    const locLabel = MONEY_LOCATION_LABELS[channelToLocation(tx.paymentMode)];
-    entries.push({
-      uid: `CAPITAL:${tx.id}`,
-      entityId: tx.id,
-      kind: 'CAPITAL_IN',
-      filterGroup: 'CAPITAL',
-      date: tx.date,
-      timeDisplay,
-      timestamp: computeSortableTimestamp({ date: tx.date, time: tx.time, createdAt: tx.createdAt, timestamp: tx.timestamp, id: tx.id }),
-      title: tx.category || 'Capital Deposit',
-      subtitle: tx.description || `Added capital to ${locLabel}`,
-      reference: locLabel,
-      amount: tx.amount,
-      amountTone: 'inflow',
-      badgeLabel: 'Capital',
-      locationLabel: locLabel,
-      notes: tx.description,
-      searchText: `${tx.category} ${tx.description} ${locLabel} capital`.toLowerCase(),
-      cashTx: tx,
-    });
+    if (tx.type === 'CAPITAL_IN') {
+      const timeDisplay = formatTime24h(tx);
+      const locLabel = MONEY_LOCATION_LABELS[channelToLocation(tx.paymentMode)];
+      entries.push({
+        uid: `CAPITAL:${tx.id}`,
+        entityId: tx.id,
+        kind: 'CAPITAL_IN',
+        filterGroup: 'CAPITAL',
+        date: tx.date,
+        timeDisplay,
+        timestamp: computeSortableTimestamp({ date: tx.date, time: tx.time, createdAt: tx.createdAt, timestamp: tx.timestamp, id: tx.id }),
+        title: tx.category || 'Capital Deposit',
+        subtitle: tx.description || `Added capital to ${locLabel}`,
+        reference: locLabel,
+        amount: tx.amount,
+        amountTone: 'inflow',
+        badgeLabel: 'Capital',
+        locationLabel: locLabel,
+        notes: tx.description,
+        searchText: `${tx.category} ${tx.description} ${locLabel} capital`.toLowerCase(),
+        cashTx: tx,
+      });
+    } else if (tx.type === 'CAPITAL_OUT' && tx.category === 'Capital Withdrawal') {
+      const timeDisplay = formatTime24h(tx);
+      const loc = tx.fromLocation || channelToLocation(tx.paymentMode);
+      const locLabel = MONEY_LOCATION_LABELS[loc];
+      entries.push({
+        uid: `CAPITAL_OUT:${tx.id}`,
+        entityId: tx.id,
+        kind: 'CAPITAL_OUT',
+        filterGroup: 'CAPITAL',
+        date: tx.date,
+        timeDisplay,
+        timestamp: computeSortableTimestamp({ date: tx.date, time: tx.time, createdAt: tx.createdAt, timestamp: tx.timestamp, id: tx.id }),
+        title: 'Capital Return / Withdrawal',
+        subtitle: tx.description || `Returned capital from ${locLabel}`,
+        reference: locLabel,
+        amount: tx.amount,
+        amountTone: 'outflow',
+        badgeLabel: 'Capital Out',
+        locationLabel: locLabel,
+        notes: tx.description,
+        searchText: `capital return withdrawal ${tx.description} ${locLabel}`.toLowerCase(),
+        cashTx: tx,
+      });
+    } else if (tx.type === 'BUYER_ADVANCE_IN') {
+      const timeDisplay = formatTime24h(tx);
+      const loc = tx.toLocation || channelToLocation(tx.paymentMode);
+      const locLabel = MONEY_LOCATION_LABELS[loc];
+      const adv = tx.relatedEntityId ? buyerAdvanceById.get(tx.relatedEntityId) : undefined;
+      entries.push({
+        uid: `BUYER_ADVANCE:${tx.id}`,
+        entityId: adv?.id || tx.relatedEntityId || tx.id,
+        kind: 'BUYER_ADVANCE_IN',
+        filterGroup: 'CAPITAL',
+        date: tx.date,
+        timeDisplay,
+        timestamp: computeSortableTimestamp({ date: tx.date, time: tx.time, createdAt: tx.createdAt, timestamp: tx.timestamp, id: tx.id }),
+        title: adv ? `Buyer Advance · ${adv.buyerName}` : 'Buyer Advance Deposit',
+        subtitle: adv
+          ? `Held in ${locLabel} · Rem. Cash ${formatRupees(adv.remainingPurchaseCash)} · Rem. Delivery ${formatRupees(adv.remainingDeliveryBalance)}`
+          : tx.description,
+        reference: 'Advance Fund',
+        amount: tx.amount,
+        amountTone: 'inflow',
+        badgeLabel: 'Buyer Advance',
+        locationLabel: locLabel,
+        notes: adv?.notes || tx.description,
+        searchText: `buyer advance ${adv?.buyerName || ''} ${tx.description} ${locLabel}`.toLowerCase(),
+        cashTx: tx,
+        buyerAdvance: adv,
+      });
+    }
   }
 
   // 7. Profit Payouts (visible under ALL tab)
@@ -677,6 +759,93 @@ export function buildUnifiedRecordsFeed(input: {
       locationLabel: locLabel,
       notes: tx.description,
       searchText: `loan ${locLabel} ${tx.description}`.toLowerCase(),
+      cashTx: tx,
+    });
+  }
+
+  // 9. Money Lent Out ("Held Up") Movements
+  const seenLentMovIds = new Set<string>();
+  const lentLoanById = new Map<string, LentLoanRecord>();
+  for (const ll of input.lentLoans || []) {
+    lentLoanById.set(ll.id, ll);
+  }
+  for (const lmov of input.lentLoanMovements || []) {
+    seenLentMovIds.add(lmov.id);
+    const timeDisplay = formatTime24h(lmov);
+    const locLabel = MONEY_LOCATION_LABELS[lmov.location];
+    const shortLocLabel = lmov.location === 'BANK' ? 'Bank' : locLabel;
+    const isGive = lmov.kind === 'GIVE_LOAN';
+    const snapshotLine =
+      typeof lmov.locationBefore === 'number' && typeof lmov.locationAfter === 'number'
+        ? `${shortLocLabel}: ${formatRupees(lmov.locationBefore)} → ${formatRupees(lmov.locationAfter)} | Held Up: ${formatRupees(lmov.heldUpBefore ?? 0)} → ${formatRupees(lmov.heldUpAfter ?? 0)}`
+        : undefined;
+    entries.push({
+      uid: `LENT_MOV:${lmov.id}`,
+      entityId: lmov.id,
+      kind: isGive ? 'LENT_OUT' : 'LENT_REPAYMENT',
+      filterGroup: 'LOANS',
+      date: lmov.date,
+      timeDisplay,
+      timestamp: computeSortableTimestamp({
+        date: lmov.date,
+        time: lmov.time,
+        createdAt: lmov.createdAt,
+        timestamp: lmov.timestamp,
+        id: lmov.id,
+      }),
+      title: isGive
+        ? `Lent Out → ${lmov.borrowerName}`
+        : `Recovered Lent · ${lmov.borrowerName}`,
+      subtitle:
+        lmov.notes ||
+        (isGive
+          ? `Lent from ${locLabel} to ${lmov.borrowerName} (Held Up)`
+          : `Recovered from ${lmov.borrowerName} into ${locLabel}`),
+      reference: isGive ? 'Held Up Out' : 'Held Up Recovered',
+      amount: lmov.amount,
+      amountTone: isGive ? 'outflow' : 'inflow',
+      badgeLabel: isGive ? 'Lent Out' : 'Lent In',
+      locationLabel: locLabel,
+      snapshotLine,
+      notes: lmov.notes,
+      searchText: `lent held up ${lmov.borrowerName} ${locLabel} ${lmov.notes || ''}`.toLowerCase(),
+      lentLoan: lentLoanById.get(lmov.lentLoanId),
+      lentLoanMovement: lmov,
+    });
+  }
+
+  for (const tx of input.cashTransactions) {
+    if (tx.type !== 'LENT_OUT' && tx.type !== 'LENT_REPAYMENT') continue;
+    if (tx.relatedEntityId && seenLentMovIds.has(tx.relatedEntityId)) continue;
+    const isGive = tx.type === 'LENT_OUT';
+    const loc = isGive
+      ? tx.fromLocation || channelToLocation(tx.paymentMode)
+      : tx.toLocation || channelToLocation(tx.paymentMode);
+    const locLabel = MONEY_LOCATION_LABELS[loc];
+    const timeDisplay = formatTime24h(tx);
+    entries.push({
+      uid: `LENT_TX:${tx.id}`,
+      entityId: tx.relatedEntityId || tx.id,
+      kind: isGive ? 'LENT_OUT' : 'LENT_REPAYMENT',
+      filterGroup: 'LOANS',
+      date: tx.date,
+      timeDisplay,
+      timestamp: computeSortableTimestamp({
+        date: tx.date,
+        time: tx.time,
+        createdAt: tx.createdAt,
+        timestamp: tx.timestamp,
+        id: tx.id,
+      }),
+      title: isGive ? `Lent Out (${locLabel})` : `Lent Recovered (${locLabel})`,
+      subtitle: tx.description,
+      reference: isGive ? 'Held Up Out' : 'Held Up Recovered',
+      amount: tx.amount,
+      amountTone: isGive ? 'outflow' : 'inflow',
+      badgeLabel: isGive ? 'Lent Out' : 'Lent In',
+      locationLabel: locLabel,
+      notes: tx.description,
+      searchText: `lent held up ${locLabel} ${tx.description}`.toLowerCase(),
       cashTx: tx,
     });
   }

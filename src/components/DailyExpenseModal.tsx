@@ -4,6 +4,7 @@ import { CashTransaction } from '../types';
 import {
   EXPENSE_CATEGORIES,
   channelToLocation,
+  getOwnCashAtLocation,
   MONEY_LOCATION_LABELS,
   roundMoney,
 } from '../utils/treasuryMath';
@@ -55,6 +56,8 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
     drawerCash,
     bankBalance,
     walletBalance,
+    loanCashByLocation,
+    buyerAdvanceCashByLocation,
     recordCashExpense,
     updateCashExpense,
   } = useChili();
@@ -64,6 +67,8 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
   const [amountInput, setAmountInput] = useState<string>('');
   const [date, setDate] = useState<string>(defaultDate || todayDate);
   const [paymentMode, setPaymentMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET'>('CASH_DRAWER');
+  const [coverShortfallFromLoan, setCoverShortfallFromLoan] = useState(false);
+  const [payFullyFromLoan, setPayFullyFromLoan] = useState(false);
   const [description, setDescription] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
@@ -87,6 +92,10 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
       setAmountInput(String(editingExpense.amount));
       setDate(editingExpense.date || defaultDate || todayDate);
       setPaymentMode(editingExpense.paymentMode);
+      const oldLoanPortion = editingExpense.loanMoneyPortion || 0;
+      const oldOwnPortion = editingExpense.ownCashPortion ?? (editingExpense.amount - oldLoanPortion);
+      setCoverShortfallFromLoan(oldLoanPortion > 0 && oldOwnPortion > 0);
+      setPayFullyFromLoan(oldLoanPortion > 0 && oldOwnPortion <= 0.001);
       setDescription(editingExpense.description || '');
     } else {
       setSelectedPreset('Food & Tea');
@@ -94,6 +103,8 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
       setAmountInput('');
       setDate(defaultDate || todayDate);
       setPaymentMode('CASH_DRAWER');
+      setCoverShortfallFromLoan(false);
+      setPayFullyFromLoan(false);
       setDescription('');
     }
   }, [isOpen, editingExpense, defaultDate, todayDate]);
@@ -114,15 +125,45 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
   // Calculate available balance per channel (accounting for reversal when editing)
   const oldMode = editingExpense?.paymentMode;
   const oldAmt = editingExpense?.amount || 0;
+  const oldLoanAmt = editingExpense?.loanMoneyPortion || 0;
   const availableByMode: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
     CASH_DRAWER: drawerCash + (isEditMode && oldMode === 'CASH_DRAWER' ? oldAmt : 0),
     BANK_UPI: bankBalance + (isEditMode && oldMode === 'BANK_UPI' ? oldAmt : 0),
     WALLET: walletBalance + (isEditMode && oldMode === 'WALLET' ? oldAmt : 0),
   };
+  const availableLoanByMode: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
+    CASH_DRAWER:
+      Math.min(availableByMode.CASH_DRAWER, (loanCashByLocation.DRAWER || 0) + (isEditMode && oldMode === 'CASH_DRAWER' ? oldLoanAmt : 0)),
+    BANK_UPI:
+      Math.min(availableByMode.BANK_UPI, (loanCashByLocation.BANK || 0) + (isEditMode && oldMode === 'BANK_UPI' ? oldLoanAmt : 0)),
+    WALLET:
+      Math.min(availableByMode.WALLET, (loanCashByLocation.WALLET || 0) + (isEditMode && oldMode === 'WALLET' ? oldLoanAmt : 0)),
+  };
+
+  const availableAdvanceByMode: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
+    CASH_DRAWER: Math.min(availableByMode.CASH_DRAWER, buyerAdvanceCashByLocation.DRAWER || 0),
+    BANK_UPI: Math.min(availableByMode.BANK_UPI, buyerAdvanceCashByLocation.BANK || 0),
+    WALLET: Math.min(availableByMode.WALLET, buyerAdvanceCashByLocation.WALLET || 0),
+  };
 
   const selectedLocationLabel = MONEY_LOCATION_LABELS[channelToLocation(paymentMode)];
-  const selectedBalance = availableByMode[paymentMode];
+  const selectedAdvanceBalance = availableAdvanceByMode[paymentMode];
+  const selectedBalance = roundMoney(Math.max(0, availableByMode[paymentMode] - selectedAdvanceBalance));
+  const selectedLoanBalance = availableLoanByMode[paymentMode];
+  const selectedOwnBalance = getOwnCashAtLocation(
+    availableByMode[paymentMode],
+    selectedLoanBalance,
+    selectedAdvanceBalance
+  );
   const exceedsSelectedBalance = parsedAmount > 0 && parsedAmount > selectedBalance;
+  const needsLoanShortfallCover =
+    parsedAmount > 0 &&
+    !exceedsSelectedBalance &&
+    selectedLoanBalance > 0 &&
+    parsedAmount > selectedOwnBalance + 0.005;
+  const canPayFullFromLoan =
+    parsedAmount > 0 && selectedLoanBalance + 0.005 >= parsedAmount;
+  const shortfallAmt = roundMoney(Math.max(0, parsedAmount - selectedOwnBalance));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,8 +183,13 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
             description,
             mode: paymentMode,
             date,
+            coverShortfallFromLoan,
+            payFullyFromLoan,
           })
-        : recordCashExpense(effectiveCategory, parsedAmount, description, paymentMode, date);
+        : recordCashExpense(effectiveCategory, parsedAmount, description, paymentMode, date, {
+            coverShortfallFromLoan,
+            payFullyFromLoan,
+          });
 
     if (!res.success) {
       setError(res.message);
@@ -292,6 +338,8 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
                 type="button"
                 onClick={() => {
                   setPaymentMode('CASH_DRAWER');
+                  setCoverShortfallFromLoan(false);
+                  setPayFullyFromLoan(false);
                   setError(null);
                 }}
                 className={`px-2 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
@@ -307,12 +355,21 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
                 <div className="text-[10px] sm:text-[11px] font-mono text-emerald-300 mt-0.5 tabular-nums whitespace-nowrap">
                   {formatCurrency(availableByMode.CASH_DRAWER)}
                 </div>
+                {(availableLoanByMode.CASH_DRAWER > 0 || availableAdvanceByMode.CASH_DRAWER > 0) && (
+                  <div className="text-[9px] font-mono text-amber-300 mt-0.5 leading-tight">
+                    Own {formatCurrency(getOwnCashAtLocation(availableByMode.CASH_DRAWER, availableLoanByMode.CASH_DRAWER, availableAdvanceByMode.CASH_DRAWER))}
+                    {availableLoanByMode.CASH_DRAWER > 0 ? ` · Loan ${formatCurrency(availableLoanByMode.CASH_DRAWER)}` : ''}
+                    {availableAdvanceByMode.CASH_DRAWER > 0 ? ` · Adv ${formatCurrency(availableAdvanceByMode.CASH_DRAWER)}` : ''}
+                  </div>
+                )}
               </button>
 
               <button
                 type="button"
                 onClick={() => {
                   setPaymentMode('BANK_UPI');
+                  setCoverShortfallFromLoan(false);
+                  setPayFullyFromLoan(false);
                   setError(null);
                 }}
                 className={`px-2 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
@@ -328,12 +385,21 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
                 <div className="text-[10px] sm:text-[11px] font-mono text-blue-300 mt-0.5 tabular-nums whitespace-nowrap">
                   {formatCurrency(availableByMode.BANK_UPI)}
                 </div>
+                {(availableLoanByMode.BANK_UPI > 0 || availableAdvanceByMode.BANK_UPI > 0) && (
+                  <div className="text-[9px] font-mono text-amber-300 mt-0.5 leading-tight">
+                    Own {formatCurrency(getOwnCashAtLocation(availableByMode.BANK_UPI, availableLoanByMode.BANK_UPI, availableAdvanceByMode.BANK_UPI))}
+                    {availableLoanByMode.BANK_UPI > 0 ? ` · Loan ${formatCurrency(availableLoanByMode.BANK_UPI)}` : ''}
+                    {availableAdvanceByMode.BANK_UPI > 0 ? ` · Adv ${formatCurrency(availableAdvanceByMode.BANK_UPI)}` : ''}
+                  </div>
+                )}
               </button>
 
               <button
                 type="button"
                 onClick={() => {
                   setPaymentMode('WALLET');
+                  setCoverShortfallFromLoan(false);
+                  setPayFullyFromLoan(false);
                   setError(null);
                 }}
                 className={`px-2 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
@@ -349,12 +415,63 @@ export const DailyExpenseModal: React.FC<DailyExpenseModalProps> = ({
                 <div className="text-[10px] sm:text-[11px] font-mono text-violet-300 mt-0.5 tabular-nums whitespace-nowrap">
                   {formatCurrency(availableByMode.WALLET)}
                 </div>
+                {(availableLoanByMode.WALLET > 0 || availableAdvanceByMode.WALLET > 0) && (
+                  <div className="text-[9px] font-mono text-amber-300 mt-0.5 leading-tight">
+                    Own {formatCurrency(getOwnCashAtLocation(availableByMode.WALLET, availableLoanByMode.WALLET, availableAdvanceByMode.WALLET))}
+                    {availableLoanByMode.WALLET > 0 ? ` · Loan ${formatCurrency(availableLoanByMode.WALLET)}` : ''}
+                    {availableAdvanceByMode.WALLET > 0 ? ` · Adv ${formatCurrency(availableAdvanceByMode.WALLET)}` : ''}
+                  </div>
+                )}
               </button>
             </div>
             {!isEditMode && exceedsSelectedBalance && (
               <p className="text-[11px] text-rose-400 mt-1">
-                Amount exceeds {selectedLocationLabel} balance ({formatCurrency(selectedBalance)} available).
+                Amount exceeds spendable {selectedLocationLabel} balance ({formatCurrency(selectedBalance)} available{selectedAdvanceBalance > 0 ? `; ${formatCurrency(selectedAdvanceBalance)} earmarked for Buyer Advances` : ''}).
               </p>
+            )}
+            {(needsLoanShortfallCover || (canPayFullFromLoan && selectedLoanBalance > 0)) && (
+              <div className="mt-2 p-2.5 rounded-lg bg-amber-950/35 border border-amber-700/60 space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                  <span className="text-emerald-300">
+                    Own Cash: {formatCurrency(selectedOwnBalance)}
+                  </span>
+                  <span className="text-amber-300">
+                    Loan Money (Unused / Available): {formatCurrency(selectedLoanBalance)}
+                  </span>
+                </div>
+                {needsLoanShortfallCover && (
+                  <label className="flex items-start gap-2 cursor-pointer text-amber-100">
+                    <input
+                      type="checkbox"
+                      checked={coverShortfallFromLoan}
+                      onChange={(e) => {
+                        setCoverShortfallFromLoan(e.target.checked);
+                        if (e.target.checked) setPayFullyFromLoan(false);
+                      }}
+                      className="mt-0.5 accent-amber-500"
+                    />
+                    <span>
+                      Cover remaining <strong className="font-mono text-amber-300">{formatCurrency(shortfallAmt)}</strong> shortfall from Loan Money
+                    </span>
+                  </label>
+                )}
+                {canPayFullFromLoan && (
+                  <label className="flex items-start gap-2 cursor-pointer text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={payFullyFromLoan}
+                      onChange={(e) => {
+                        setPayFullyFromLoan(e.target.checked);
+                        if (e.target.checked) setCoverShortfallFromLoan(false);
+                      }}
+                      className="mt-0.5 accent-amber-500"
+                    />
+                    <span>
+                      Pay full <strong className="font-mono text-amber-300">{formatCurrency(parsedAmount)}</strong> from Loan Money
+                    </span>
+                  </label>
+                )}
+              </div>
             )}
           </div>
 

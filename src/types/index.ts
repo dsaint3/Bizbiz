@@ -39,6 +39,11 @@ export interface FarmerPurchase {
   unpaidPayableToFarmer: number; // Amount remaining to pay farmer later
   paymentDueDate?: string; // Expected date to pay farmer
   paymentSettledDate?: string; // Date when settled
+  paymentMode?: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET';
+  ownCashPaid?: number;
+  loanMoneyPaid?: number;
+  buyerAdvanceId?: string;
+  buyerAdvancePaid?: number;
   notes?: string;
 }
 
@@ -69,6 +74,7 @@ export interface StockLot {
   remainingBags: number;
   initialWeightKg: number;
   remainingWeightKg: number;
+  isOpeningBaseline?: boolean;
 }
 
 export interface LotAllocation {
@@ -114,6 +120,8 @@ export interface BuyerSale {
   dueDate: string;
   status: SalePaymentStatus;
   paymentHistory: CreditPaymentRecord[];
+  buyerAdvanceId?: string;
+  buyerAdvanceAppliedAmount?: number;
   notes?: string;
 }
 
@@ -144,6 +152,51 @@ export interface BuyerSummary {
 
 export type MoneyLocation = 'DRAWER' | 'BANK' | 'WALLET';
 
+export type LoanCashByLocation = Record<MoneyLocation, number>;
+
+export type BuyerAdvanceCashByLocation = Record<MoneyLocation, number>;
+
+export interface BuyerAdvanceRecord {
+  id: string;
+  buyerName: string;
+  buyerPhone: string;
+  date: string;
+  time?: string;
+  createdAt?: string;
+  timestamp?: number;
+  originalAmount: number;
+  location: MoneyLocation;
+  cashSpentOnPurchases: number;
+  deliveredBilledAmount: number;
+  refundedAmount: number;
+  remainingPurchaseCash: number;
+  remainingDeliveryBalance: number;
+  status: 'ACTIVE' | 'SETTLED';
+  notes?: string;
+  updatedAt?: string;
+}
+
+export type BuyerAdvanceMovementKind =
+  | 'ADVANCE_DEPOSIT'
+  | 'ADVANCE_PURCHASE'
+  | 'ADVANCE_DELIVERY'
+  | 'ADVANCE_REFUND';
+
+export interface BuyerAdvanceMovement {
+  id: string;
+  advanceId: string;
+  buyerName: string;
+  kind: BuyerAdvanceMovementKind;
+  amount: number;
+  location?: MoneyLocation;
+  relatedEntityId?: string;
+  date: string;
+  time: string;
+  createdAt?: string;
+  timestamp?: number;
+  notes?: string;
+}
+
 export type CashTxType =
   | 'FARMER_PAYOUT'
   | 'BUYER_CASH_SALE'
@@ -154,7 +207,11 @@ export type CashTxType =
   | 'TRANSFER'
   | 'PROFIT_PAYOUT'
   | 'LOAN_ALLOCATION'
-  | 'LOAN_REPAYMENT';
+  | 'LOAN_REPAYMENT'
+  | 'LENT_OUT'
+  | 'LENT_REPAYMENT'
+  | 'BUYER_ADVANCE_IN'
+  | 'BUYER_ADVANCE_REFUND';
 
 export interface CashTransaction {
   id: string;
@@ -174,6 +231,10 @@ export interface CashTransaction {
   fromAfter?: number;
   toBefore?: number;
   toAfter?: number;
+  ownCashPortion?: number;
+  loanMoneyPortion?: number;
+  buyerAdvancePortion?: number;
+  loanRepaySource?: 'OWN_CASH' | 'LOAN_MONEY';
 }
 
 export interface MoneyTransfer {
@@ -185,6 +246,7 @@ export interface MoneyTransfer {
   fromLocation: MoneyLocation;
   toLocation: MoneyLocation;
   amount: number;
+  loanMoneyMoved?: number;
   fromBefore?: number;
   fromAfter?: number;
   toBefore?: number;
@@ -224,9 +286,59 @@ export interface LoanMovement {
   timestamp?: number;
   location: MoneyLocation;
   amount: number;
+  ownCashPortion?: number;
+  loanMoneyPortion?: number;
+  loanRepaySource?: 'OWN_CASH' | 'LOAN_MONEY';
   locationBefore?: number;
   locationAfter?: number;
   notes?: string;
+}
+
+export interface LentLoanRecord {
+  id: string;
+  date: string;
+  time?: string;
+  createdAt?: string;
+  timestamp?: number;
+  borrowerName: string;
+  totalAmount: number;
+  repaidAmount: number;
+  remainingBalance: number;
+  sourceLocation: MoneyLocation;
+  sourceOwnCash: number;
+  sourceLoanMoney: number;
+  status: LoanStatus;
+  notes?: string;
+  updatedAt?: string;
+}
+
+export type LentLoanMovementKind = 'GIVE_LOAN' | 'RECOVER_LOAN';
+
+export interface LentLoanMovement {
+  id: string;
+  lentLoanId: string;
+  borrowerName: string;
+  kind: LentLoanMovementKind;
+  date: string;
+  time: string;
+  createdAt?: string;
+  timestamp?: number;
+  location: MoneyLocation;
+  amount: number;
+  ownCashPortion?: number;
+  loanMoneyPortion?: number;
+  locationBefore?: number;
+  locationAfter?: number;
+  heldUpBefore?: number;
+  heldUpAfter?: number;
+  notes?: string;
+}
+
+export interface DeveloperOverrides {
+  enabled: boolean;
+  previousDaysProfitOverride: number | null;
+  baseCapitalOverride: number | null;
+  cumulativeKgSoldOverride: number | null;
 }
 
 export interface DailyCashLocationSnapshot {
@@ -269,6 +381,9 @@ export interface ShrinkageLog {
   estimatedCostLoss: number;
   lotIds?: string[];
   ratePerKg?: number;
+  disposalCashFee?: number;
+  disposalFeeLocation?: MoneyLocation;
+  linkedExpenseTxId?: string;
   notes?: string;
 }
 

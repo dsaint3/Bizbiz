@@ -9,6 +9,7 @@ import {
   MoneyLocation,
   LoanRecord,
   LoanMovement,
+  BuyerAdvanceRecord,
 } from '../types';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency, formatWeight, getSalePaymentTotals } from '../utils/tradingMath';
@@ -17,6 +18,8 @@ import {
   EXPENSE_CATEGORIES,
   MONEY_LOCATION_LABELS,
   channelToLocation,
+  computeLoanCoveredPaymentSplit,
+  getOwnCashAtLocation,
   locationToChannel,
   roundMoney,
 } from '../utils/treasuryMath';
@@ -28,6 +31,8 @@ export type EditableLedgerEntry =
   | { kind: 'SALE'; sale: BuyerSale }
   | { kind: 'OPERATING_EXPENSE'; expense: CashTransaction }
   | { kind: 'CAPITAL_IN'; capitalTx: CashTransaction }
+  | { kind: 'CAPITAL_OUT'; capitalOutTx: CashTransaction }
+  | { kind: 'BUYER_ADVANCE'; buyerAdvance: BuyerAdvanceRecord }
   | { kind: 'TRANSFER'; transfer: MoneyTransfer }
   | { kind: 'MOISTURE_LOSS'; shrinkage: ShrinkageLog }
   | { kind: 'PROFIT_PAYOUT'; payout: ProfitPayout }
@@ -70,10 +75,18 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
   const {
     varieties,
     cashTransactions,
+    drawerCash,
+    bankBalance,
+    walletBalance,
+    loanCashByLocation,
+    buyerAdvanceCashByLocation,
+    loanUsageSummary,
     updateFarmerPurchase,
     updateBuyerSale,
     updateCashExpense,
     updateCapitalDeposit,
+    updateCapitalWithdrawal,
+    updateBuyerAdvance,
     updateMoneyTransfer,
     updateShrinkageLog,
     updateProfitPayout,
@@ -98,7 +111,9 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
   const [scaleFee, setScaleFee] = useState<string>('0');
   const [purchasePayType, setPurchasePayType] = useState<'FULL_CASH' | 'PAY_LATER' | 'SPLIT'>('FULL_CASH');
   const [purchaseCashPaid, setPurchaseCashPaid] = useState<string>('');
-  const [purchasePayMode, setPurchasePayMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET'>('CASH_DRAWER');
+  const [purchasePayMode, setPurchasePayMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' | ''>('');
+  const [purchaseCoverFromLoan, setPurchaseCoverFromLoan] = useState(false);
+  const [purchasePayFullyFromLoan, setPurchasePayFullyFromLoan] = useState(false);
   const [purchaseDueDate, setPurchaseDueDate] = useState('');
 
   // Sale state
@@ -107,7 +122,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
   const [saleLines, setSaleLines] = useState<EditableSaleLine[]>([]);
   const [salePayType, setSalePayType] = useState<'FULL_CASH' | 'FULL_CREDIT' | 'SPLIT'>('FULL_CASH');
   const [saleCashPaid, setSaleCashPaid] = useState<string>('');
-  const [salePayMode, setSalePayMode] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
+  const [salePayMode, setSalePayMode] = useState<'CASH' | 'BANK_UPI' | 'WALLET' | ''>('');
   const [saleDueDate, setSaleDueDate] = useState('');
 
   // Expense, Capital, Payout & Loan state
@@ -152,16 +167,24 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         setPurchasePayType('SPLIT');
       }
       setPurchaseCashPaid(String(paid));
+      setPurchaseCoverFromLoan(false);
+      setPurchasePayFullyFromLoan(false);
       const linkedTx = cashTransactions.find(
         (tx) => tx.type === 'FARMER_PAYOUT' && tx.relatedEntityId === p.id
       );
-      setPurchasePayMode(
-        linkedTx?.paymentMode === 'WALLET'
-          ? 'WALLET'
-          : linkedTx?.paymentMode === 'BANK_UPI'
-          ? 'BANK_UPI'
-          : 'CASH_DRAWER'
-      );
+      if (linkedTx) {
+        setPurchasePayMode(
+          linkedTx.paymentMode === 'WALLET'
+            ? 'WALLET'
+            : linkedTx.paymentMode === 'BANK_UPI'
+            ? 'BANK_UPI'
+            : 'CASH_DRAWER'
+        );
+      } else if (p.paymentMode) {
+        setPurchasePayMode(p.paymentMode);
+      } else {
+        setPurchasePayMode('');
+      }
       setPurchaseDueDate(p.paymentDueDate || p.date);
       setNotes(p.notes || '');
     } else if (entry.kind === 'SALE') {
@@ -211,14 +234,14 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       const firstMode =
         s.paymentHistory && s.paymentHistory.length > 0
           ? s.paymentHistory[0].paymentMode
-          : linkedSaleTx?.paymentMode === 'WALLET'
-          ? 'WALLET'
-          : linkedSaleTx?.paymentMode === 'BANK_UPI'
-          ? 'BANK_UPI'
-          : 'CASH';
-      setSalePayMode(
-        firstMode === 'WALLET' ? 'WALLET' : firstMode === 'BANK_UPI' ? 'BANK_UPI' : 'CASH'
-      );
+          : linkedSaleTx?.paymentMode;
+      if (firstMode) {
+        setSalePayMode(
+          firstMode === 'WALLET' ? 'WALLET' : firstMode === 'BANK_UPI' ? 'BANK_UPI' : 'CASH'
+        );
+      } else {
+        setSalePayMode('');
+      }
       setSaleDueDate(s.dueDate || s.date);
       setNotes(s.notes || '');
     } else if (entry.kind === 'OPERATING_EXPENSE') {
@@ -233,6 +256,19 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       setTxAmount(String(entry.capitalTx.amount));
       setTxLocation(channelToLocation(entry.capitalTx.paymentMode));
       setNotes(entry.capitalTx.description || '');
+    } else if (entry.kind === 'CAPITAL_OUT') {
+      setDate(entry.capitalOutTx.date);
+      setTxCategory(entry.capitalOutTx.category || 'Capital Withdrawal');
+      setTxAmount(String(entry.capitalOutTx.amount));
+      setTxLocation(entry.capitalOutTx.fromLocation || channelToLocation(entry.capitalOutTx.paymentMode));
+      setNotes(entry.capitalOutTx.description || '');
+    } else if (entry.kind === 'BUYER_ADVANCE') {
+      setDate(entry.buyerAdvance.date);
+      setBuyerName(entry.buyerAdvance.buyerName);
+      setBuyerPhone(entry.buyerAdvance.buyerPhone || '');
+      setTxAmount(String(entry.buyerAdvance.originalAmount));
+      setTxLocation(entry.buyerAdvance.location);
+      setNotes(entry.buyerAdvance.notes || '');
     } else if (entry.kind === 'TRANSFER') {
       setDate(entry.transfer.date);
       setTrfFrom(entry.transfer.fromLocation);
@@ -338,6 +374,12 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         return;
       }
 
+      const isBuyerAdvPurchase = Boolean(entry.purchase.buyerAdvanceId);
+      if (!isBuyerAdvPurchase && pActualPaid > 0 && !purchasePayMode) {
+        setError('Please select which money location paid this purchase (Drawer, Bank Account, or Wallet).');
+        return;
+      }
+
       const res = updateFarmerPurchase({
         id: entry.purchase.id,
         date,
@@ -351,7 +393,10 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         unloadingLaborFee: pLabor,
         weighScaleFee: pScale,
         cashPaidTotal: pActualPaid,
-        paymentMode: purchasePayMode,
+        paymentMode: isBuyerAdvPurchase ? undefined : purchasePayMode || undefined,
+        buyerAdvanceId: isBuyerAdvPurchase ? entry.purchase.buyerAdvanceId : undefined,
+        coverShortfallFromLoan: purchaseCoverFromLoan,
+        payFullyFromLoan: purchasePayFullyFromLoan,
         paymentDueDate: pUnpaid > 0 ? purchaseDueDate || date : date,
         notes: notes.trim(),
       });
@@ -387,14 +432,21 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         return;
       }
 
+      const isBuyerAdvSale = Boolean(entry.sale.buyerAdvanceId && (entry.sale.buyerAdvanceAppliedAmount || 0) > 0);
+      if (!isBuyerAdvSale && sActualPaid > 0 && !salePayMode) {
+        setError('Please select which money location received this payment (Drawer, Bank Account, or Wallet).');
+        return;
+      }
+
       const res = updateBuyerSale({
         id: entry.sale.id,
         date,
         buyerName: buyerName.trim(),
         buyerPhone: buyerPhone.trim(),
         items: cleanedItems,
-        cashPaidTotal: sActualPaid,
-        paymentMode: salePayMode,
+        cashPaidTotal: isBuyerAdvSale ? 0 : sActualPaid,
+        paymentMode: isBuyerAdvSale ? undefined : salePayMode || undefined,
+        applyBuyerAdvanceId: isBuyerAdvSale ? entry.sale.buyerAdvanceId : undefined,
         dueDate: saleDueDate || date,
         notes: notes.trim(),
       });
@@ -444,6 +496,56 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         mode: locationToChannel(txLocation),
         date: date.trim(),
         category: txCategory.trim() || 'Capital Addition',
+      });
+      if (!res.success) {
+        setError(res.message);
+        return;
+      }
+      onSaved?.(res.message);
+      onClose();
+      return;
+    }
+
+    if (entry.kind === 'CAPITAL_OUT') {
+      const amt = roundMoney(parseNum(txAmount));
+      if (amt <= 0) {
+        setError('Capital withdrawal amount must be greater than zero.');
+        return;
+      }
+      const res = updateCapitalWithdrawal({
+        id: entry.capitalOutTx.id,
+        amount: amt,
+        location: txLocation,
+        date: date.trim(),
+        description: notes.trim(),
+      });
+      if (!res.success) {
+        setError(res.message);
+        return;
+      }
+      onSaved?.(res.message);
+      onClose();
+      return;
+    }
+
+    if (entry.kind === 'BUYER_ADVANCE') {
+      const amt = roundMoney(parseNum(txAmount));
+      if (!buyerName.trim()) {
+        setError('Buyer name is required.');
+        return;
+      }
+      if (amt <= 0) {
+        setError('Buyer Advance amount must be greater than zero.');
+        return;
+      }
+      const res = updateBuyerAdvance({
+        id: entry.buyerAdvance.id,
+        buyerName: buyerName.trim(),
+        buyerPhone: buyerPhone.trim(),
+        originalAmount: amt,
+        location: txLocation,
+        date: date.trim(),
+        notes: notes.trim(),
       });
       if (!res.success) {
         setError(res.message);
@@ -578,6 +680,10 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       ? 'Edit Operating Expense'
       : entry.kind === 'CAPITAL_IN'
       ? 'Edit Capital Deposit'
+      : entry.kind === 'CAPITAL_OUT'
+      ? 'Edit Capital Return / Withdrawal'
+      : entry.kind === 'BUYER_ADVANCE'
+      ? `Edit Buyer Advance (${entry.buyerAdvance.buyerName})`
       : entry.kind === 'TRANSFER'
       ? 'Edit Internal Transfer'
       : entry.kind === 'MOISTURE_LOSS'
@@ -606,7 +712,11 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       aria-modal="true"
       aria-label={titleLabel}
     >
-      <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-2xl w-full text-slate-100 shadow-2xl my-3 sm:my-6 flex flex-col max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] overflow-hidden">
+      <div
+        className={`bg-slate-900 border border-slate-800 rounded-xl ${
+          entry.kind === 'LOAN' ? 'max-w-3xl' : 'max-w-2xl'
+        } w-full text-slate-100 shadow-2xl my-3 sm:my-6 flex flex-col max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] overflow-hidden`}
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-800 bg-slate-900/95 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -879,34 +989,153 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </div>
                 )}
 
-                {purchasePayType !== 'PAY_LATER' && (
-                  <div className="flex flex-wrap items-center gap-4 text-xs pt-1">
-                    <span className="text-slate-400">Paid from:</span>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={purchasePayMode === 'CASH_DRAWER'}
-                        onChange={() => setPurchasePayMode('CASH_DRAWER')}
-                      />
-                      <span>Drawer</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={purchasePayMode === 'BANK_UPI'}
-                        onChange={() => setPurchasePayMode('BANK_UPI')}
-                      />
-                      <span>Bank Account</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={purchasePayMode === 'WALLET'}
-                        onChange={() => setPurchasePayMode('WALLET')}
-                      />
-                      <span>Wallet</span>
-                    </label>
+                {purchasePayType !== 'PAY_LATER' && pActualPaid > 0 && (
+                  entry.purchase.buyerAdvanceId ? (
+                    <div className="p-2.5 rounded-lg bg-cyan-950/35 border border-cyan-700/50 text-[11px] text-cyan-200">
+                      Funded from <strong>Buyer Advance Fund</strong> — Own Cash &amp; Loan buckets are not affected when updating this amount.
+                    </div>
+                  ) : (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-4 text-xs">
+                      <span className="text-slate-400">Paid from:</span>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={purchasePayMode === 'CASH_DRAWER'}
+                          onChange={() => {
+                            setPurchasePayMode('CASH_DRAWER');
+                            setPurchaseCoverFromLoan(false);
+                            setPurchasePayFullyFromLoan(false);
+                          }}
+                        />
+                        <span>Drawer</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={purchasePayMode === 'BANK_UPI'}
+                          onChange={() => {
+                            setPurchasePayMode('BANK_UPI');
+                            setPurchaseCoverFromLoan(false);
+                            setPurchasePayFullyFromLoan(false);
+                          }}
+                        />
+                        <span>Bank Account</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={purchasePayMode === 'WALLET'}
+                          onChange={() => {
+                            setPurchasePayMode('WALLET');
+                            setPurchaseCoverFromLoan(false);
+                            setPurchasePayFullyFromLoan(false);
+                          }}
+                        />
+                        <span>Wallet</span>
+                      </label>
+                    </div>
+
+                    {!purchasePayMode && (
+                      <p className="text-[11px] text-amber-300">
+                        Select Drawer, Bank Account, or Wallet explicitly before saving.
+                      </p>
+                    )}
+
+                    {purchasePayMode && (() => {
+                      const loc = channelToLocation(purchasePayMode);
+                      const oldLinked = cashTransactions.find(
+                        (tx) => tx.type === 'FARMER_PAYOUT' && tx.relatedEntityId === entry.purchase.id
+                      );
+                      const oldPaid = oldLinked ? oldLinked.amount : entry.purchase.netCashPaidToFarmer || 0;
+                      const oldLoc = oldLinked
+                        ? channelToLocation(oldLinked.paymentMode)
+                        : entry.purchase.paymentMode
+                        ? channelToLocation(entry.purchase.paymentMode)
+                        : null;
+                      const netNeeded =
+                        oldLoc === loc
+                          ? Math.max(0, roundMoney(pActualPaid - oldPaid))
+                          : pActualPaid;
+                      if (netNeeded <= 0) return null;
+
+                      const totalBal =
+                        loc === 'DRAWER'
+                          ? drawerCash
+                          : loc === 'BANK'
+                          ? bankBalance
+                          : walletBalance;
+                      const loanBal = loanCashByLocation[loc] || 0;
+                      const advBal = buyerAdvanceCashByLocation[loc] || 0;
+                      const ownBal = getOwnCashAtLocation(totalBal, loanBal, advBal);
+                      const split = computeLoanCoveredPaymentSplit({
+                        locationLabel: MONEY_LOCATION_LABELS[loc],
+                        amount: netNeeded,
+                        ownCash: ownBal,
+                        loanCash: loanBal,
+                        coverShortfallFromLoan: purchaseCoverFromLoan,
+                        payFullyFromLoan: purchasePayFullyFromLoan,
+                      });
+                      const isTotalInsufficient = !split.ok && !split.needsLoanCoverPrompt;
+
+                      if (isTotalInsufficient) {
+                        return (
+                          <p className="text-[11px] text-rose-300">
+                            Additional Rs. {netNeeded.toLocaleString('en-LK')} exceeds available {MONEY_LOCATION_LABELS[loc]} balance (Own: {formatCurrency(ownBal)}, Loan: {formatCurrency(loanBal)}).
+                          </p>
+                        );
+                      }
+
+                      const hasPurchaseShortfall =
+                        loanBal > 0 && !isTotalInsufficient && netNeeded > ownBal + 0.005;
+                      const purchaseShortfallAmt = roundMoney(Math.max(0, netNeeded - ownBal));
+
+                      if (loanBal > 0 && (hasPurchaseShortfall || loanBal + 0.005 >= netNeeded)) {
+                        return (
+                          <div className="p-2.5 rounded-lg bg-amber-950/35 border border-amber-700/50 space-y-1.5 text-[11px]">
+                            <div className="text-amber-200 font-mono">
+                              {MONEY_LOCATION_LABELS[loc]}: Own {formatCurrency(ownBal)} · Loan {formatCurrency(loanBal)}
+                            </div>
+                            {hasPurchaseShortfall && (
+                              <label className="flex items-start gap-2 cursor-pointer text-amber-100">
+                                <input
+                                  type="checkbox"
+                                  checked={purchaseCoverFromLoan}
+                                  onChange={(e) => {
+                                    setPurchaseCoverFromLoan(e.target.checked);
+                                    if (e.target.checked) setPurchasePayFullyFromLoan(false);
+                                  }}
+                                  className="mt-0.5 accent-amber-500"
+                                />
+                                <span>
+                                  Cover remaining <strong className="font-mono">{formatCurrency(purchaseShortfallAmt)}</strong> shortfall from Loan Money
+                                </span>
+                              </label>
+                            )}
+                            {loanBal + 0.005 >= netNeeded && (
+                              <label className="flex items-start gap-2 cursor-pointer text-amber-200">
+                                <input
+                                  type="checkbox"
+                                  checked={purchasePayFullyFromLoan}
+                                  onChange={(e) => {
+                                    setPurchasePayFullyFromLoan(e.target.checked);
+                                    if (e.target.checked) setPurchaseCoverFromLoan(false);
+                                  }}
+                                  className="mt-0.5 accent-amber-500"
+                                />
+                                <span>
+                                  Pay full <strong className="font-mono">{formatCurrency(netNeeded)}</strong> additional payment from Loan Money
+                                </span>
+                              </label>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      return null;
+                    })()}
                   </div>
+                  )
                 )}
 
                 {pUnpaid > 0 && (
@@ -1152,6 +1381,16 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 })}
               </div>
 
+              {entry.sale.buyerAdvanceId && (entry.sale.buyerAdvanceAppliedAmount || 0) > 0 ? (
+                <div className="bg-cyan-950/35 border border-cyan-700/60 rounded-xl p-4 space-y-1 text-xs">
+                  <div className="font-bold text-cyan-200">
+                    Settled via Buyer Advance (Rs. 0 Cash Due)
+                  </div>
+                  <p className="text-[11px] text-cyan-300/80">
+                    Editing weights or rates automatically updates the Buyer Advance delivery balance without adding or removing cash from Drawer, Bank, or Wallet.
+                  </p>
+                </div>
+              ) : (
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
                 <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
                   <Banknote className="w-4 h-4 text-emerald-400" />
@@ -1221,33 +1460,40 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </div>
                 )}
 
-                {salePayType !== 'FULL_CREDIT' && (
-                  <div className="flex flex-wrap items-center gap-4 text-xs pt-1">
-                    <span className="text-slate-400">Deposited to:</span>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={salePayMode === 'CASH'}
-                        onChange={() => setSalePayMode('CASH')}
-                      />
-                      <span>Drawer</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={salePayMode === 'BANK_UPI'}
-                        onChange={() => setSalePayMode('BANK_UPI')}
-                      />
-                      <span>Bank Account</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={salePayMode === 'WALLET'}
-                        onChange={() => setSalePayMode('WALLET')}
-                      />
-                      <span>Wallet</span>
-                    </label>
+                {salePayType !== 'FULL_CREDIT' && sActualPaid > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex flex-wrap items-center gap-4 text-xs">
+                      <span className="text-slate-400">Deposited to:</span>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={salePayMode === 'CASH'}
+                          onChange={() => setSalePayMode('CASH')}
+                        />
+                        <span>Drawer</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={salePayMode === 'BANK_UPI'}
+                          onChange={() => setSalePayMode('BANK_UPI')}
+                        />
+                        <span>Bank Account</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={salePayMode === 'WALLET'}
+                          onChange={() => setSalePayMode('WALLET')}
+                        />
+                        <span>Wallet</span>
+                      </label>
+                    </div>
+                    {!salePayMode && (
+                      <p className="text-[11px] text-amber-300">
+                        Select Drawer, Bank Account, or Wallet explicitly before saving.
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -1265,6 +1511,7 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </div>
                 )}
               </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
@@ -1288,15 +1535,24 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   <span className="text-slate-300">Total Invoice Amount:</span>
                   <span className="text-white">{formatCurrency(saleInvoiceTotal)}</span>
                 </div>
-                <div className="flex justify-between text-emerald-400">
-                  <span>Collected:</span>
-                  <span className="font-bold">{formatCurrency(sActualPaid)}</span>
-                </div>
-                {sRemainingCredit > 0 && (
-                  <div className="flex justify-between text-amber-400 font-bold">
-                    <span>Remaining Buyer Credit:</span>
-                    <span>{formatCurrency(sRemainingCredit)}</span>
+                {entry.sale.buyerAdvanceId && (entry.sale.buyerAdvanceAppliedAmount || 0) > 0 ? (
+                  <div className="flex justify-between text-cyan-300">
+                    <span>Applied via Buyer Advance:</span>
+                    <span className="font-bold">{formatCurrency(saleInvoiceTotal)} (Rs. 0 Due)</span>
                   </div>
+                ) : (
+                  <>
+                    <div className="flex justify-between text-emerald-400">
+                      <span>Collected:</span>
+                      <span className="font-bold">{formatCurrency(sActualPaid)}</span>
+                    </div>
+                    {sRemainingCredit > 0 && (
+                      <div className="flex justify-between text-amber-400 font-bold">
+                        <span>Remaining Buyer Credit:</span>
+                        <span>{formatCurrency(sRemainingCredit)}</span>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </>
@@ -1462,6 +1718,178 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 Updating this deposit adjusts <strong className="text-white">Base Capital</strong>{' '}
                 and <strong className="text-white">{MONEY_LOCATION_LABELS[txLocation]}</strong> by
                 the safe amount difference only.
+              </div>
+            </>
+          )}
+
+          {entry.kind === 'CAPITAL_OUT' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Return Amount (Rs.) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    value={txAmount}
+                    onChange={(e) => setTxAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Returned From Account *
+                </label>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  {ALL_MONEY_LOCATIONS.map((loc) => (
+                    <button
+                      key={loc}
+                      type="button"
+                      onClick={() => setTxLocation(loc)}
+                      className={`py-2 px-2 rounded-lg border font-semibold cursor-pointer ${
+                        txLocation === loc
+                          ? 'bg-emerald-600 border-emerald-500 text-white'
+                          : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {MONEY_LOCATION_LABELS[loc]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Description / Note
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
+              </div>
+
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-400">
+                Updating this Capital Return adjusts <strong className="text-white">Net Base Capital</strong>{' '}
+                and <strong className="text-white">{MONEY_LOCATION_LABELS[txLocation]} Own Cash</strong> without altering Daily Profit or Profit Payouts.
+              </div>
+            </>
+          )}
+
+          {entry.kind === 'BUYER_ADVANCE' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Buyer Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={buyerName}
+                    onChange={(e) => setBuyerName(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-sm font-bold text-white focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Phone (Optional)
+                  </label>
+                  <input
+                    type="tel"
+                    value={buyerPhone}
+                    onChange={(e) => setBuyerPhone(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Original Advance Amount (Rs.) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    value={txAmount}
+                    onChange={(e) => setTxAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-600 focus:border-white rounded-lg text-base font-extrabold text-white font-mono focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Deposit Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Held In Location *
+                </label>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  {ALL_MONEY_LOCATIONS.map((loc) => (
+                    <button
+                      key={loc}
+                      type="button"
+                      onClick={() => setTxLocation(loc)}
+                      className={`py-2 px-2 rounded-lg border font-semibold cursor-pointer ${
+                        txLocation === loc
+                          ? 'bg-cyan-600 border-cyan-500 text-white'
+                          : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {MONEY_LOCATION_LABELS[loc]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
+              </div>
+
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-400 font-mono flex flex-wrap justify-between gap-2">
+                <span>Spent on Stock: {formatCurrency(entry.buyerAdvance.cashSpentOnPurchases)}</span>
+                <span>Delivered Bills: {formatCurrency(entry.buyerAdvance.deliveredBilledAmount)}</span>
               </div>
             </>
           )}
@@ -1743,6 +2171,80 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   />
                 </div>
               </div>
+
+              {(() => {
+                const loanUsage = loanUsageSummary.byLoanId[entry.loan.id];
+                if (!loanUsage) return null;
+                return (
+                  <div
+                    data-testid={`edit-modal-loan-breakdown-${entry.loan.id}`}
+                    className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-800">
+                      <span className="font-semibold text-slate-200">
+                        Loan Money Breakdown by Location
+                      </span>
+                      <span className="font-mono text-[11px] text-amber-300">
+                        Unallocated: {formatCurrency(entry.loan.unallocatedBalance)} · Remaining Owed:{' '}
+                        {formatCurrency(entry.loan.remainingBalance)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-[11px]">
+                      <div className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2 text-emerald-400 font-bold pb-1 border-b border-slate-800">
+                          <span className="font-sans text-[10px] uppercase tracking-wide whitespace-nowrap">Where Sent</span>
+                          <span className="whitespace-nowrap shrink-0">{formatCurrency(loanUsage.totalSent)}</span>
+                        </div>
+                        {ALL_MONEY_LOCATIONS.map((loc) => (
+                          <div
+                            key={loc}
+                            className={`flex justify-between gap-2 ${
+                              loanUsage.sentByLocation[loc] > 0 ? 'text-emerald-300' : 'text-slate-500'
+                            }`}
+                          >
+                            <span>{loc === 'BANK' ? 'Bank' : MONEY_LOCATION_LABELS[loc]}:</span>
+                            <span className="whitespace-nowrap">{formatCurrency(loanUsage.sentByLocation[loc])}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2 text-rose-400 font-bold pb-1 border-b border-slate-800">
+                          <span className="font-sans text-[10px] uppercase tracking-wide whitespace-nowrap">Used / Spent</span>
+                          <span className="whitespace-nowrap shrink-0">{formatCurrency(loanUsage.totalUsed)}</span>
+                        </div>
+                        {ALL_MONEY_LOCATIONS.map((loc) => (
+                          <div
+                            key={loc}
+                            className={`flex justify-between gap-2 ${
+                              loanUsage.usedByLocation[loc] > 0 ? 'text-rose-300' : 'text-slate-500'
+                            }`}
+                          >
+                            <span>{loc === 'BANK' ? 'Bank' : MONEY_LOCATION_LABELS[loc]}:</span>
+                            <span className="whitespace-nowrap">{formatCurrency(loanUsage.usedByLocation[loc])}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2 text-amber-300 font-bold pb-1 border-b border-slate-800">
+                          <span className="font-sans text-[10px] uppercase tracking-wide whitespace-nowrap">Unused / Remaining</span>
+                          <span className="whitespace-nowrap shrink-0">{formatCurrency(loanUsage.totalUnused)}</span>
+                        </div>
+                        {ALL_MONEY_LOCATIONS.map((loc) => (
+                          <div
+                            key={loc}
+                            className={`flex justify-between gap-2 ${
+                              loanUsage.unusedByLocation[loc] > 0 ? 'text-amber-200' : 'text-slate-500'
+                            }`}
+                          >
+                            <span>{loc === 'BANK' ? 'Bank' : MONEY_LOCATION_LABELS[loc]}:</span>
+                            <span className="whitespace-nowrap">{formatCurrency(loanUsage.unusedByLocation[loc])}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </>
           )}
 

@@ -55,7 +55,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, sal
   const totalBags = items.reduce((acc, it) => acc + it.bagsCount, 0);
   const totalWeight = items.reduce((acc, it) => acc + it.netWeightKg, 0);
 
-  const { totalPaid, remainingCredit, isPaidInFull } = getSalePaymentTotals(sale);
+  const { totalPaid, advanceApplied, remainingCredit, isPaidInFull } = getSalePaymentTotals(sale);
+  const isAdvanceSettled = Boolean(sale.buyerAdvanceId) || advanceApplied > 0;
 
   const handleCopyText = () => {
     const text = generateReceiptWhatsAppText(sale, businessName);
@@ -222,8 +223,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, sal
                 <span className="font-bold">Rs. {totalPaid.toLocaleString('en-LK')}</span>
               </div>
 
+              {advanceApplied > 0 && (
+                <div className="flex justify-between items-center text-cyan-700 bg-cyan-50 px-2 py-1 rounded border border-cyan-200">
+                  <span className="font-sans font-semibold">Applied via Buyer Advance:</span>
+                  <span className="font-bold">Rs. {advanceApplied.toLocaleString('en-LK')}</span>
+                </div>
+              )}
+
               <div className="flex justify-between items-center text-sm border-t border-slate-200 pt-2">
-                <span className="font-sans font-bold text-slate-800">Remaining Balance:</span>
+                <span className="font-sans font-bold text-slate-800">Remaining Cash Due:</span>
                 <span className={`font-bold ${remainingCredit > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
                   Rs. {remainingCredit.toLocaleString('en-LK')}
                 </span>
@@ -248,12 +256,18 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, sal
               {/* Verified Stamp Badge */}
               <div
                 className={`px-3 py-1.5 rounded-lg border text-xs font-mono font-bold tracking-wider uppercase shrink-0 ${
-                  isPaidInFull
+                  isAdvanceSettled
+                    ? 'border-cyan-600 bg-cyan-50 text-cyan-800'
+                    : isPaidInFull
                     ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
                     : 'border-amber-600 bg-amber-50 text-amber-700'
                 }`}
               >
-                {isPaidInFull ? 'PAID IN FULL ✓' : 'CREDIT / UNPAID'}
+                {isAdvanceSettled
+                  ? 'BUYER ADVANCE · Rs. 0 DUE ✓'
+                  : isPaidInFull
+                  ? 'PAID IN FULL ✓'
+                  : 'CREDIT / UNPAID'}
               </div>
             </div>
           </div>

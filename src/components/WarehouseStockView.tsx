@@ -7,7 +7,12 @@ import { exportWarehouseStockCSV, exportFarmerPurchasesCSV } from '../utils/expo
 import { StockTileActionModal } from './StockTileActionModal';
 import { EditEntryModal, EditableLedgerEntry } from './EditEntryModal';
 import { handleFocusCenterScroll, scrollElementIntoCenter } from '../utils/scrollHelpers';
-import { roundMoney } from '../utils/treasuryMath';
+import {
+  channelToLocation,
+  computeLoanCoveredPaymentSplit,
+  getOwnCashAtLocation,
+  roundMoney,
+} from '../utils/treasuryMath';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   Droplets,
@@ -37,6 +42,8 @@ export const WarehouseStockView: React.FC = () => {
     drawerCash,
     bankBalance,
     walletBalance,
+    loanCashByLocation,
+    buyerAdvanceCashByLocation,
     todayDate,
   } = useChili();
 
@@ -65,7 +72,9 @@ export const WarehouseStockView: React.FC = () => {
   const [purchaseSearch, setPurchaseSearch] = useState<string>('');
   const [settlingPurchase, setSettlingPurchase] = useState<FarmerPurchase | null>(null);
   const [settleAmount, setSettleAmount] = useState<string>('');
-  const [settleMode, setSettleMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET'>('CASH_DRAWER');
+  const [settleMode, setSettleMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' | ''>('');
+  const [settleCoverFromLoan, setSettleCoverFromLoan] = useState(false);
+  const [settlePayFullyFromLoan, setSettlePayFullyFromLoan] = useState(false);
   const [settleNotes, setSettleNotes] = useState('');
   const [settleError, setSettleError] = useState<string | null>(null);
   const [settleSuccess, setSettleSuccess] = useState<string | null>(null);
@@ -251,7 +260,9 @@ export const WarehouseStockView: React.FC = () => {
   const handleOpenSettleModal = (purchase: FarmerPurchase) => {
     setSettlingPurchase(purchase);
     setSettleAmount(String(purchase.unpaidPayableToFarmer || 0));
-    setSettleMode('CASH_DRAWER');
+    setSettleMode('');
+    setSettleCoverFromLoan(false);
+    setSettlePayFullyFromLoan(false);
     setSettleNotes('');
     setSettleError(null);
     setSettleSuccess(null);
@@ -268,7 +279,15 @@ export const WarehouseStockView: React.FC = () => {
       return;
     }
 
-    const res = settleFarmerPayment(settlingPurchase.id, amt, settleMode, settleNotes);
+    if (!settleMode) {
+      setSettleError('Please select a money location (Drawer, Bank Account, or Wallet) first.');
+      return;
+    }
+
+    const res = settleFarmerPayment(settlingPurchase.id, amt, settleMode, settleNotes, {
+      coverShortfallFromLoan: settleCoverFromLoan,
+      payFullyFromLoan: settlePayFullyFromLoan,
+    });
     if (!res.success) {
       setSettleError(res.message);
     } else {
@@ -805,79 +824,153 @@ export const WarehouseStockView: React.FC = () => {
                   Pay from Money Location *
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSettleMode('CASH_DRAWER');
-                      setSettleError(null);
-                    }}
-                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
-                      settleMode === 'CASH_DRAWER'
-                        ? 'bg-emerald-600 border-emerald-500 text-white font-bold shadow-sm'
-                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    <div>Drawer</div>
-                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${settleMode === 'CASH_DRAWER' ? 'text-emerald-100' : 'text-slate-400'}`}>
-                      {formatCurrency(drawerCash)}
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSettleMode('BANK_UPI');
-                      setSettleError(null);
-                    }}
-                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
-                      settleMode === 'BANK_UPI'
-                        ? 'bg-blue-600 border-blue-500 text-white font-bold shadow-sm'
-                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    <div>Bank Account</div>
-                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${settleMode === 'BANK_UPI' ? 'text-blue-100' : 'text-slate-400'}`}>
-                      {formatCurrency(bankBalance)}
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSettleMode('WALLET');
-                      setSettleError(null);
-                    }}
-                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
-                      settleMode === 'WALLET'
-                        ? 'bg-violet-600 border-violet-500 text-white font-bold shadow-sm'
-                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    <div>Wallet</div>
-                    <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${settleMode === 'WALLET' ? 'text-violet-100' : 'text-slate-400'}`}>
-                      {formatCurrency(walletBalance)}
-                    </div>
-                  </button>
+                  {([
+                    {
+                      mode: 'CASH_DRAWER' as const,
+                      loc: 'DRAWER' as const,
+                      label: 'Drawer',
+                      total: drawerCash,
+                      activeCls: 'bg-emerald-600 border-emerald-500 text-white font-bold shadow-sm',
+                      subCls: 'text-emerald-100',
+                    },
+                    {
+                      mode: 'BANK_UPI' as const,
+                      loc: 'BANK' as const,
+                      label: 'Bank Account',
+                      total: bankBalance,
+                      activeCls: 'bg-blue-600 border-blue-500 text-white font-bold shadow-sm',
+                      subCls: 'text-blue-100',
+                    },
+                    {
+                      mode: 'WALLET' as const,
+                      loc: 'WALLET' as const,
+                      label: 'Wallet',
+                      total: walletBalance,
+                      activeCls: 'bg-violet-600 border-violet-500 text-white font-bold shadow-sm',
+                      subCls: 'text-violet-100',
+                    },
+                  ]).map((item) => {
+                    const selected = settleMode === item.mode;
+                    const loanBal = loanCashByLocation[item.loc] || 0;
+                    const advBal = buyerAdvanceCashByLocation[item.loc] || 0;
+                    const ownBal = getOwnCashAtLocation(item.total, loanBal, advBal);
+                    return (
+                      <button
+                        key={item.mode}
+                        type="button"
+                        data-testid={`settle-location-${item.loc}`}
+                        onClick={() => {
+                          setSettleMode(item.mode);
+                          setSettleCoverFromLoan(false);
+                          setSettlePayFullyFromLoan(false);
+                          setSettleError(null);
+                        }}
+                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                          selected
+                            ? item.activeCls
+                            : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <div>{item.label}</div>
+                        <div className={`text-[10px] font-mono tabular-nums mt-0.5 ${selected ? item.subCls : 'text-slate-400'}`}>
+                          {formatCurrency(item.total)}
+                        </div>
+                        {loanBal > 0 && (
+                          <div className="text-[9px] font-mono tabular-nums mt-0.5 text-amber-200">
+                            Own {formatCurrency(ownBal)} · Loan (Unused) {formatCurrency(loanBal)}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
-                {(() => {
+
+                {!settleMode && (
+                  <p className="text-[11px] text-amber-300 mt-1.5">
+                    Select Drawer, Bank Account, or Wallet explicitly before confirming payout.
+                  </p>
+                )}
+
+                {settleMode && (() => {
                   const parsedSettleAmt = roundMoney(parseFloat(settleAmount) || 0);
-                  const maxLocBal =
-                    settleMode === 'CASH_DRAWER'
-                      ? drawerCash
-                      : settleMode === 'BANK_UPI'
-                      ? bankBalance
-                      : walletBalance;
-                  return parsedSettleAmt > 0 && parsedSettleAmt > maxLocBal ? (
-                    <p className="text-[11px] text-amber-300 mt-1.5">
-                      Insufficient balance in{' '}
-                      {settleMode === 'CASH_DRAWER'
-                        ? 'Drawer'
-                        : settleMode === 'BANK_UPI'
-                        ? 'Bank Account'
-                        : 'Wallet'}{' '}
-                      for {formatCurrency(parsedSettleAmt)}. Choose another money location or reduce the amount.
-                    </p>
-                  ) : null;
+                  const loc = channelToLocation(settleMode);
+                  const totalBal =
+                    loc === 'DRAWER' ? drawerCash : loc === 'BANK' ? bankBalance : walletBalance;
+                  const loanBal = loanCashByLocation[loc] || 0;
+                  const advBal = buyerAdvanceCashByLocation[loc] || 0;
+                  const ownBal = getOwnCashAtLocation(totalBal, loanBal, advBal);
+                  const split = computeLoanCoveredPaymentSplit({
+                    locationLabel: loc === 'DRAWER' ? 'Drawer' : loc === 'BANK' ? 'Bank Account' : 'Wallet',
+                    amount: parsedSettleAmt,
+                    ownCash: ownBal,
+                    loanCash: loanBal,
+                    coverShortfallFromLoan: settleCoverFromLoan,
+                    payFullyFromLoan: settlePayFullyFromLoan,
+                  });
+                  const isTotalInsufficient = !split.ok && !split.needsLoanCoverPrompt;
+
+                  if (parsedSettleAmt <= 0) return null;
+
+                  if (isTotalInsufficient) {
+                    return (
+                      <p className="text-[11px] text-rose-300 mt-1.5 font-medium">
+                        Insufficient funds in {loc === 'DRAWER' ? 'Drawer' : loc === 'BANK' ? 'Bank Account' : 'Wallet'} (Own Cash: {formatCurrency(ownBal)}, Loan Money: {formatCurrency(loanBal)}, Total: {formatCurrency(totalBal)}).
+                      </p>
+                    );
+                  }
+
+                  const hasSettleShortfall =
+                    loanBal > 0 && !isTotalInsufficient && parsedSettleAmt > ownBal + 0.005;
+                  const settleShortfallAmt = roundMoney(Math.max(0, parsedSettleAmt - ownBal));
+
+                  if (loanBal > 0 && (hasSettleShortfall || loanBal + 0.005 >= parsedSettleAmt)) {
+                    return (
+                      <div
+                        data-testid="settle-loan-cover-box"
+                        className="mt-2 p-2.5 rounded-lg bg-amber-950/35 border border-amber-700/50 space-y-1.5 text-[11px]"
+                      >
+                        <div className="text-amber-200 font-mono">
+                          Own Cash: {formatCurrency(ownBal)} · Loan Money (Unused / Available): {formatCurrency(loanBal)}
+                        </div>
+                        {hasSettleShortfall && (
+                          <label className="flex items-start gap-2 cursor-pointer text-amber-100">
+                            <input
+                              type="checkbox"
+                              data-testid="settle-cover-from-loan-checkbox"
+                              checked={settleCoverFromLoan}
+                              onChange={(e) => {
+                                setSettleCoverFromLoan(e.target.checked);
+                                if (e.target.checked) setSettlePayFullyFromLoan(false);
+                              }}
+                              className="mt-0.5 accent-amber-500"
+                            />
+                            <span>
+                              Cover remaining <strong className="font-mono">{formatCurrency(settleShortfallAmt)}</strong> shortfall from Loan Money
+                            </span>
+                          </label>
+                        )}
+                        {loanBal + 0.005 >= parsedSettleAmt && (
+                          <label className="flex items-start gap-2 cursor-pointer text-amber-200">
+                            <input
+                              type="checkbox"
+                              data-testid="settle-pay-fully-loan-checkbox"
+                              checked={settlePayFullyFromLoan}
+                              onChange={(e) => {
+                                setSettlePayFullyFromLoan(e.target.checked);
+                                if (e.target.checked) setSettleCoverFromLoan(false);
+                              }}
+                              className="mt-0.5 accent-amber-500"
+                            />
+                            <span>
+                              Pay full <strong className="font-mono">{formatCurrency(parsedSettleAmt)}</strong> from Loan Money
+                            </span>
+                          </label>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  return null;
                 })()}
               </div>
 
@@ -894,21 +987,59 @@ export const WarehouseStockView: React.FC = () => {
                 />
               </div>
 
-              <div className="pt-2 flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSettlingPurchase(null)}
-                  className="w-1/3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="w-2/3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                >
-                  Confirm Payout
-                </button>
-              </div>
+              {(() => {
+                const parsedSettleAmt = roundMoney(parseFloat(settleAmount) || 0);
+                const loc = settleMode ? channelToLocation(settleMode) : null;
+                const totalBal =
+                  loc === 'DRAWER'
+                    ? drawerCash
+                    : loc === 'BANK'
+                    ? bankBalance
+                    : loc === 'WALLET'
+                    ? walletBalance
+                    : 0;
+                const loanBal = loc ? loanCashByLocation[loc] || 0 : 0;
+                const advBal = loc ? buyerAdvanceCashByLocation[loc] || 0 : 0;
+                const ownBal = loc ? getOwnCashAtLocation(totalBal, loanBal, advBal) : 0;
+                const split = loc
+                  ? computeLoanCoveredPaymentSplit({
+                      locationLabel: loc === 'DRAWER' ? 'Drawer' : loc === 'BANK' ? 'Bank Account' : 'Wallet',
+                      amount: parsedSettleAmt,
+                      ownCash: ownBal,
+                      loanCash: loanBal,
+                      coverShortfallFromLoan: settleCoverFromLoan,
+                      payFullyFromLoan: settlePayFullyFromLoan,
+                    })
+                  : null;
+                const submitDisabled =
+                  !settleMode ||
+                  parsedSettleAmt <= 0 ||
+                  Boolean(split && !split.ok && !split.needsLoanCoverPrompt) ||
+                  Boolean(split?.needsLoanCoverPrompt && !settleCoverFromLoan && !settlePayFullyFromLoan);
+
+                return (
+                  <div className="pt-2 flex gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setSettlingPurchase(null)}
+                      className="w-1/3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitDisabled}
+                      className={`w-2/3 py-2 rounded-lg text-xs font-bold transition-colors ${
+                        submitDisabled
+                          ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
+                          : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                      }`}
+                    >
+                      Confirm Payout
+                    </button>
+                  </div>
+                );
+              })()}
             </form>
           </div>
         </div>

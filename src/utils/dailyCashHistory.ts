@@ -3,6 +3,7 @@ import {
   DailyCashHistoryEntry,
   DailyCashLocationSnapshot,
   EodReconciliation,
+  LentLoanMovement,
   LoanMovement,
   MoneyLocation,
   MoneyTransfer,
@@ -61,6 +62,7 @@ export function computeDailyCashHistory(input: {
   cashTransactions: CashTransaction[];
   moneyTransfers?: MoneyTransfer[];
   loanMovements?: LoanMovement[];
+  lentLoanMovements?: LentLoanMovement[];
   eodHistory?: Pick<EodReconciliation, 'date'>[];
   existingHistory?: DailyCashHistoryEntry[];
 }): DailyCashHistoryEntry[] {
@@ -83,6 +85,7 @@ export function computeDailyCashHistory(input: {
 
   const coveredTransferIds = new Set<string>();
   const coveredLoanMovIds = new Set<string>();
+  const coveredLentMovIds = new Set<string>();
 
   for (const tx of input.cashTransactions || []) {
     const cleanDate = (tx.date || '').trim();
@@ -110,9 +113,10 @@ export function computeDailyCashHistory(input: {
       case 'TRANSFER': {
         if (tx.relatedEntityId) coveredTransferIds.add(tx.relatedEntityId);
         const fromLoc = tx.fromLocation || channelToLocation(tx.paymentMode);
-        const toLoc = tx.toLocation || 'BANK';
         addDelta(deltaByDate, cleanDate, fromLoc, -amt);
-        addDelta(deltaByDate, cleanDate, toLoc, amt);
+        if (tx.toLocation) {
+          addDelta(deltaByDate, cleanDate, tx.toLocation, amt);
+        }
         break;
       }
       case 'LOAN_ALLOCATION': {
@@ -123,6 +127,28 @@ export function computeDailyCashHistory(input: {
       }
       case 'LOAN_REPAYMENT': {
         if (tx.relatedEntityId) coveredLoanMovIds.add(tx.relatedEntityId);
+        const fromLoc = tx.fromLocation || channelToLocation(tx.paymentMode);
+        addDelta(deltaByDate, cleanDate, fromLoc, -amt);
+        break;
+      }
+      case 'LENT_OUT': {
+        if (tx.relatedEntityId) coveredLentMovIds.add(tx.relatedEntityId);
+        const fromLoc = tx.fromLocation || channelToLocation(tx.paymentMode);
+        addDelta(deltaByDate, cleanDate, fromLoc, -amt);
+        break;
+      }
+      case 'LENT_REPAYMENT': {
+        if (tx.relatedEntityId) coveredLentMovIds.add(tx.relatedEntityId);
+        const toLoc = tx.toLocation || channelToLocation(tx.paymentMode);
+        addDelta(deltaByDate, cleanDate, toLoc, amt);
+        break;
+      }
+      case 'BUYER_ADVANCE_IN': {
+        const toLoc = tx.toLocation || channelToLocation(tx.paymentMode);
+        addDelta(deltaByDate, cleanDate, toLoc, amt);
+        break;
+      }
+      case 'BUYER_ADVANCE_REFUND': {
         const fromLoc = tx.fromLocation || channelToLocation(tx.paymentMode);
         addDelta(deltaByDate, cleanDate, fromLoc, -amt);
         break;
@@ -151,6 +177,20 @@ export function computeDailyCashHistory(input: {
       cleanDate,
       mov.location,
       mov.kind === 'ALLOCATE_TO_LOCATION' ? amt : -amt
+    );
+  }
+
+  for (const lmov of input.lentLoanMovements || []) {
+    const cleanDate = (lmov.date || '').trim();
+    if (!cleanDate) continue;
+    activeDates.add(cleanDate);
+    if (coveredLentMovIds.has(lmov.id)) continue;
+    const amt = Number.isFinite(lmov.amount) ? lmov.amount : 0;
+    addDelta(
+      deltaByDate,
+      cleanDate,
+      lmov.location,
+      lmov.kind === 'RECOVER_LOAN' ? amt : -amt
     );
   }
 

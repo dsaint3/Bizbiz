@@ -17,7 +17,7 @@ export function generateReceiptWhatsAppText(sale: BuyerSale, businessName: strin
         },
       ];
 
-  const { totalPaid, remainingCredit } = getSalePaymentTotals(sale);
+  const { totalPaid, advanceApplied, remainingCredit } = getSalePaymentTotals(sale);
 
   let text = `🌶️ *${businessName.toUpperCase()}*\n`;
   text += `*WHOLESALE TRADE RECEIPT / INVOICE*\n`;
@@ -42,11 +42,16 @@ export function generateReceiptWhatsAppText(sale: BuyerSale, businessName: strin
   text += `💰 *TOTAL INVOICE AMOUNT:* Rs. ${sale.totalAmount.toLocaleString('en-LK')}\n`;
   text += `──────────────────────\n`;
   text += `💵 *Paid on Pickup / Transfer:* Rs. ${totalPaid.toLocaleString('en-LK')}\n`;
+  if (advanceApplied > 0) {
+    text += `🤝 *Applied from Buyer Advance:* Rs. ${advanceApplied.toLocaleString('en-LK')}\n`;
+  }
 
   if (remainingCredit > 0) {
     text += `⏳ *Credit Balance Due:* Rs. ${remainingCredit.toLocaleString('en-LK')}\n`;
     text += `📌 *Agreed Due Date:* ${sale.dueDate}\n`;
     text += `⚠️ *Status:* PAYMENT PENDING (CREDIT)\n`;
+  } else if (advanceApplied > 0) {
+    text += `✅ *Status:* SETTLED VIA BUYER ADVANCE (Rs. 0 CASH DUE) ✓\n`;
   } else {
     text += `✅ *Status:* FULLY PAID IN FULL ✓\n`;
   }
@@ -239,7 +244,7 @@ export function downloadReceiptPNG(
   ctx.strokeStyle = '#cbd5e1';
   ctx.strokeRect(width - 300, y - 15, 268, 125);
 
-  const { totalPaid, remainingCredit } = getSalePaymentTotals(sale);
+  const { totalPaid, advanceApplied, remainingCredit } = getSalePaymentTotals(sale);
 
   // Invoice Total
   ctx.textAlign = 'left';
@@ -251,22 +256,26 @@ export function downloadReceiptPNG(
   ctx.font = 'bold 15px monospace';
   ctx.fillText(`Rs. ${sale.totalAmount.toLocaleString('en-LK')}`, width - 45, y);
 
-  // Cash Paid on Pickup
+  // Cash Paid on Pickup or Buyer Advance
   y += 28;
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#16a34a'; // Emerald
+  ctx.fillStyle = advanceApplied > 0 ? '#0e7490' : '#16a34a';
   ctx.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Cash Paid on Pickup:', width - 285, y);
+  ctx.fillText(advanceApplied > 0 ? 'Applied Buyer Advance:' : 'Cash Paid on Pickup:', width - 285, y);
   ctx.textAlign = 'right';
   ctx.font = 'bold 13px monospace';
-  ctx.fillText(`Rs. ${totalPaid.toLocaleString('en-LK')}`, width - 45, y);
+  ctx.fillText(
+    `Rs. ${(advanceApplied > 0 ? advanceApplied : totalPaid).toLocaleString('en-LK')}`,
+    width - 45,
+    y
+  );
 
   // Balance Due
   y += 28;
   ctx.textAlign = 'left';
   ctx.fillStyle = remainingCredit > 0 ? '#dc2626' : '#16a34a';
   ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Credit Balance Due:', width - 285, y);
+  ctx.fillText('Cash Balance Due:', width - 285, y);
   ctx.textAlign = 'right';
   ctx.font = 'bold 14px monospace';
   ctx.fillText(`Rs. ${remainingCredit.toLocaleString('en-LK')}`, width - 45, y);
@@ -278,6 +287,9 @@ export function downloadReceiptPNG(
   if (remainingCredit > 0) {
     ctx.fillStyle = '#b45309';
     ctx.fillText(`Payment Due: ${sale.dueDate}`, width - 45, y);
+  } else if (advanceApplied > 0) {
+    ctx.fillStyle = '#0e7490';
+    ctx.fillText('Settled via Buyer Advance (Rs. 0 Due) ✓', width - 45, y);
   } else {
     ctx.fillStyle = '#16a34a';
     ctx.fillText('100% Fully Settled ✓', width - 45, y);
@@ -296,13 +308,21 @@ export function downloadReceiptPNG(
   ctx.save();
   ctx.translate(140, y - 10);
   ctx.rotate(-0.08);
-  ctx.strokeStyle = remainingCredit > 0 ? '#f59e0b' : '#10b981';
+  ctx.strokeStyle = remainingCredit > 0 ? '#f59e0b' : advanceApplied > 0 ? '#06b6d4' : '#10b981';
   ctx.lineWidth = 2;
-  ctx.strokeRect(-80, -18, 160, 36);
-  ctx.fillStyle = remainingCredit > 0 ? '#b45309' : '#047857';
-  ctx.font = 'bold 12px monospace';
+  ctx.strokeRect(-85, -18, 170, 36);
+  ctx.fillStyle = remainingCredit > 0 ? '#b45309' : advanceApplied > 0 ? '#0e7490' : '#047857';
+  ctx.font = 'bold 11px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(remainingCredit > 0 ? 'CREDIT / UNPAID' : 'PAID IN FULL', 0, 5);
+  ctx.fillText(
+    remainingCredit > 0
+      ? 'CREDIT / UNPAID'
+      : advanceApplied > 0
+      ? 'ADVANCE SETTLED'
+      : 'PAID IN FULL',
+    0,
+    5
+  );
   ctx.restore();
 
   // Notes if available

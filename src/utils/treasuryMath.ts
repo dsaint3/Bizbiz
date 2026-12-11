@@ -1,6 +1,8 @@
 import {
+  BuyerAdvanceCashByLocation,
   BuyerSale,
   CashTransaction,
+  LoanCashByLocation,
   MoneyLocation,
   MoneyTransfer,
   ProfitPayout,
@@ -12,6 +14,12 @@ export interface MoneyBalances {
   BANK: number;
   WALLET: number;
 }
+
+export const EMPTY_LOAN_CASH_BY_LOCATION: LoanCashByLocation = {
+  DRAWER: 0,
+  BANK: 0,
+  WALLET: 0,
+};
 
 export const ALL_MONEY_LOCATIONS: MoneyLocation[] = ['DRAWER', 'BANK', 'WALLET'];
 
@@ -50,6 +58,175 @@ export function formatRupees(amount: number): string {
   })}`;
 }
 
+export function getOwnCashAtLocation(
+  totalBalance: number,
+  loanMoneyBalance: number,
+  buyerAdvanceBalance = 0
+): number {
+  const total = Math.max(0, roundMoney(totalBalance));
+  const loan = Math.max(0, Math.min(total, roundMoney(loanMoneyBalance)));
+  const maxAdv = Math.max(0, roundMoney(total - loan));
+  const adv = Math.max(0, Math.min(maxAdv, roundMoney(buyerAdvanceBalance)));
+  return roundMoney(Math.max(0, total - loan - adv));
+}
+
+export function clampLoanCashByLocation(
+  balances: MoneyBalances,
+  loanCash?: Partial<LoanCashByLocation>
+): LoanCashByLocation {
+  const src = loanCash || {};
+  const clamp = (val: unknown, max: number) => {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return roundMoney(Math.min(Math.max(0, max), n));
+  };
+  return {
+    DRAWER: clamp(src.DRAWER, balances.DRAWER),
+    BANK: clamp(src.BANK, balances.BANK),
+    WALLET: clamp(src.WALLET, balances.WALLET),
+  };
+}
+
+export function getLocationSplitBreakdown(
+  balances: MoneyBalances,
+  loanCashByLocation?: Partial<LoanCashByLocation>,
+  buyerAdvanceCashByLocation?: Partial<BuyerAdvanceCashByLocation>
+): {
+  ownCash: MoneyBalances;
+  loanCash: LoanCashByLocation;
+  advanceCash: BuyerAdvanceCashByLocation;
+  totalOwnCash: number;
+  totalLoanCash: number;
+  totalAdvanceCash: number;
+} {
+  const loanCash = clampLoanCashByLocation(balances, loanCashByLocation);
+  const srcAdv = buyerAdvanceCashByLocation || {};
+  const clampAdv = (loc: MoneyLocation) => {
+    const n = Number(srcAdv[loc]);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    const maxAvail = Math.max(0, roundMoney((balances[loc] ?? 0) - loanCash[loc]));
+    return roundMoney(Math.min(maxAvail, n));
+  };
+  const advanceCash: BuyerAdvanceCashByLocation = {
+    DRAWER: clampAdv('DRAWER'),
+    BANK: clampAdv('BANK'),
+    WALLET: clampAdv('WALLET'),
+  };
+  const ownCash: MoneyBalances = {
+    DRAWER: getOwnCashAtLocation(balances.DRAWER, loanCash.DRAWER, advanceCash.DRAWER),
+    BANK: getOwnCashAtLocation(balances.BANK, loanCash.BANK, advanceCash.BANK),
+    WALLET: getOwnCashAtLocation(balances.WALLET, loanCash.WALLET, advanceCash.WALLET),
+  };
+  return {
+    ownCash,
+    loanCash,
+    advanceCash,
+    totalOwnCash: roundMoney(ownCash.DRAWER + ownCash.BANK + ownCash.WALLET),
+    totalLoanCash: roundMoney(loanCash.DRAWER + loanCash.BANK + loanCash.WALLET),
+    totalAdvanceCash: roundMoney(advanceCash.DRAWER + advanceCash.BANK + advanceCash.WALLET),
+  };
+}
+
+export interface LoanCoveredPaymentSplitResult {
+  ok: boolean;
+  ownCashPaid: number;
+  loanMoneyPaid: number;
+  needsLoanCoverPrompt: boolean;
+  shortfall: number;
+  message?: string;
+}
+
+/**
+ * Resolves how a cash outflow from a single money location should be funded between
+ * Shop/Own Cash and Borrowed Loan Money sitting in that location.
+ * Always checks Own Cash first unless `payFullyFromLoan` is explicitly chosen.
+ */
+export function computeLoanCoveredPaymentSplit(input: {
+  locationLabel?: string;
+  ownCash: number;
+  loanCash: number;
+  amount: number;
+  coverShortfallFromLoan?: boolean;
+  payFullyFromLoan?: boolean;
+}): LoanCoveredPaymentSplitResult {
+  const locName = input.locationLabel || 'selected location';
+  const amount = roundMoney(Math.max(0, input.amount));
+  const ownCash = roundMoney(Math.max(0, input.ownCash));
+  const loanCash = roundMoney(Math.max(0, input.loanCash));
+
+  if (amount <= 0) {
+    return {
+      ok: true,
+      ownCashPaid: 0,
+      loanMoneyPaid: 0,
+      needsLoanCoverPrompt: false,
+      shortfall: 0,
+    };
+  }
+
+  if (input.payFullyFromLoan) {
+    if (loanCash + 0.001 >= amount) {
+      return {
+        ok: true,
+        ownCashPaid: 0,
+        loanMoneyPaid: amount,
+        needsLoanCoverPrompt: false,
+        shortfall: 0,
+      };
+    }
+    return {
+      ok: false,
+      ownCashPaid: 0,
+      loanMoneyPaid: 0,
+      needsLoanCoverPrompt: false,
+      shortfall: roundMoney(amount - loanCash),
+      message: `Insufficient Loan Money in ${locName} (${formatRupees(loanCash)} Loan Money available, requested ${formatRupees(amount)}).`,
+    };
+  }
+
+  if (ownCash + 0.001 >= amount) {
+    return {
+      ok: true,
+      ownCashPaid: amount,
+      loanMoneyPaid: 0,
+      needsLoanCoverPrompt: false,
+      shortfall: 0,
+    };
+  }
+
+  const shortfall = roundMoney(Math.max(0, amount - ownCash));
+  const combined = roundMoney(ownCash + loanCash);
+
+  if (combined + 0.001 >= amount) {
+    if (input.coverShortfallFromLoan) {
+      return {
+        ok: true,
+        ownCashPaid: ownCash,
+        loanMoneyPaid: roundMoney(Math.min(loanCash, shortfall)),
+        needsLoanCoverPrompt: false,
+        shortfall,
+      };
+    }
+    return {
+      ok: false,
+      ownCashPaid: 0,
+      loanMoneyPaid: 0,
+      needsLoanCoverPrompt: true,
+      shortfall,
+      message: `${locName} only has ${formatRupees(ownCash)} Own Cash (short by ${formatRupees(shortfall)}). Check "Cover remaining shortfall from Loan Money" (${formatRupees(loanCash)} available) or switch location.`,
+    };
+  }
+
+  return {
+    ok: false,
+    ownCashPaid: 0,
+    loanMoneyPaid: 0,
+    needsLoanCoverPrompt: false,
+    shortfall,
+    message: `Insufficient funds in ${locName}! Own Cash: ${formatRupees(ownCash)} · Loan Money: ${formatRupees(loanCash)} (Total ${formatRupees(combined)}, requested ${formatRupees(amount)}).`,
+  };
+}
+
 export interface RetainedProfitSummary {
   totalEarnedNetProfit: number;
   totalPaidOut: number;
@@ -57,30 +234,52 @@ export interface RetainedProfitSummary {
 }
 
 /**
- * Computes total earned net profit strictly from trading gross profit minus operating expenses.
+ * Computes total earned net profit strictly from trading gross profit minus operating expenses & stock losses.
  * Profit payouts and internal transfers NEVER affect earned business profit.
  */
 export function calculateRetainedProfitSummary(
-  buyerSales: Pick<BuyerSale, 'grossProfit'>[],
-  cashTransactions: Pick<CashTransaction, 'type' | 'amount'>[],
+  buyerSales: Array<Pick<BuyerSale, 'grossProfit'> & { date?: string }>,
+  cashTransactions: Array<Pick<CashTransaction, 'type' | 'amount'> & { date?: string }>,
   profitPayouts: Pick<ProfitPayout, 'amount'>[],
-  shrinkageLogs: Pick<ShrinkageLog, 'reason' | 'estimatedCostLoss'>[] = []
+  shrinkageLogs: Array<Pick<ShrinkageLog, 'reason' | 'estimatedCostLoss'> & { date?: string }> = [],
+  options?: { todayDate?: string; previousDaysProfitOverride?: number | null }
 ): RetainedProfitSummary {
-  const grossTradingProfit = buyerSales.reduce(
-    (sum, sale) => sum + (Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0),
-    0
-  );
-  const operatingExpenses = cashTransactions
-    .filter((tx) => tx.type === 'OPERATING_EXPENSE')
-    .reduce((sum, tx) => sum + (Number.isFinite(tx.amount) ? tx.amount : 0), 0);
-  const shrinkageAndSpoilageLosses = shrinkageLogs.reduce(
-    (sum, log) => sum + (Number.isFinite(log.estimatedCostLoss) ? Math.max(0, log.estimatedCostLoss) : 0),
-    0
-  );
+  const overridePrev = options?.previousDaysProfitOverride;
+  const todayDate = options?.todayDate;
 
-  const totalEarnedNetProfit = roundMoney(
-    grossTradingProfit - operatingExpenses - shrinkageAndSpoilageLosses
-  );
+  let totalEarnedNetProfit: number;
+  if (
+    typeof overridePrev === 'number' &&
+    Number.isFinite(overridePrev) &&
+    todayDate
+  ) {
+    const todayGross = buyerSales
+      .filter((s) => (s.date || '') >= todayDate)
+      .reduce((sum, sale) => sum + (Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0), 0);
+    const todayExp = cashTransactions
+      .filter((tx) => tx.type === 'OPERATING_EXPENSE' && (tx.date || '') >= todayDate)
+      .reduce((sum, tx) => sum + (Number.isFinite(tx.amount) ? tx.amount : 0), 0);
+    const todayShrink = shrinkageLogs
+      .filter((log) => (log.date || '') >= todayDate)
+      .reduce((sum, log) => sum + (Number.isFinite(log.estimatedCostLoss) ? Math.max(0, log.estimatedCostLoss) : 0), 0);
+    totalEarnedNetProfit = roundMoney(overridePrev + (todayGross - todayExp - todayShrink));
+  } else {
+    const grossTradingProfit = buyerSales.reduce(
+      (sum, sale) => sum + (Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0),
+      0
+    );
+    const operatingExpenses = cashTransactions
+      .filter((tx) => tx.type === 'OPERATING_EXPENSE')
+      .reduce((sum, tx) => sum + (Number.isFinite(tx.amount) ? tx.amount : 0), 0);
+    const shrinkageAndSpoilageLosses = shrinkageLogs.reduce(
+      (sum, log) => sum + (Number.isFinite(log.estimatedCostLoss) ? Math.max(0, log.estimatedCostLoss) : 0),
+      0
+    );
+    totalEarnedNetProfit = roundMoney(
+      grossTradingProfit - operatingExpenses - shrinkageAndSpoilageLosses
+    );
+  }
+
   const totalPaidOut = roundMoney(
     profitPayouts.reduce(
       (sum, payout) => sum + (Number.isFinite(payout.amount) ? payout.amount : 0),
@@ -112,6 +311,32 @@ export function calculateDepositedBaseCapital(
   );
 }
 
+/**
+ * Sums total capital returned/withdrawn directly via "Return Capital" ("Capital Withdrawal") entries.
+ * Distinct from Profit Payouts and never reduces earned profit or inflates Payouts Taken.
+ */
+export function calculateCapitalWithdrawalsTotal(
+  cashTransactions: Pick<CashTransaction, 'type' | 'category' | 'amount'>[]
+): number {
+  return roundMoney(
+    cashTransactions
+      .filter((tx) => tx.type === 'CAPITAL_OUT' && tx.category === 'Capital Withdrawal')
+      .reduce(
+        (sum, tx) => sum + (Number.isFinite(tx.amount) && tx.amount > 0 ? tx.amount : 0),
+        0
+      )
+  );
+}
+
+export function calculateNetBaseCapital(
+  cashTransactions: Pick<CashTransaction, 'type' | 'category' | 'amount'>[]
+): number {
+  return roundMoney(
+    calculateDepositedBaseCapital(cashTransactions) -
+      calculateCapitalWithdrawalsTotal(cashTransactions)
+  );
+}
+
 export interface PriorDayProfitEntry {
   date: string;
   salesRevenue: number;
@@ -126,9 +351,11 @@ export interface WorkingCapitalBreakdown {
   drawerCash: number;
   bankBalance: number;
   walletBalance: number;
+  heldUpBalance: number;
   inventoryValue: number;
   uncollectedCredits: number;
   totalFarmerPayables: number;
+  unspentBuyerAdvances: number;
   previousDaysNetProfit: number;
   previousDaysGrossProfit: number;
   previousDaysExpenses: number;
@@ -145,7 +372,7 @@ export interface WorkingCapitalBreakdown {
 
 /**
  * Reconciles Live Business Net Working Capital from BOTH sides:
- * 1) Asset side: Liquid Cash (Drawer + Bank + Wallet) + Stock Valuation + Buyer Credits = totalWorkingCapital
+ * 1) Asset side: Liquid Cash (Drawer + Bank + Wallet) + Held Up (Money Lent Out) + Stock Valuation + Buyer Credits - Unspent Buyer Advances = totalWorkingCapital
  * 2) Origin side: Base Working Capital + Retained Profits (Previous Days' Profits + Today's Profit - Owner Payouts) = totalWorkingCapital
  */
 export function calculateWorkingCapitalBreakdown(input: {
@@ -153,25 +380,33 @@ export function calculateWorkingCapitalBreakdown(input: {
   drawerCash: number;
   bankBalance: number;
   walletBalance: number;
+  heldUpBalance?: number;
   inventoryValue: number;
   uncollectedCredits: number;
   totalFarmerPayables: number;
+  unspentBuyerAdvances?: number;
   buyerSales: Pick<BuyerSale, 'date' | 'totalAmount' | 'grossProfit'>[];
   cashTransactions: Pick<CashTransaction, 'date' | 'type' | 'amount'>[];
   profitPayouts: Pick<ProfitPayout, 'amount'>[];
   shrinkageLogs?: Pick<ShrinkageLog, 'date' | 'reason' | 'estimatedCostLoss'>[];
+  previousDaysProfitOverride?: number | null;
 }): WorkingCapitalBreakdown {
   const drawerCash = Math.max(0, input.drawerCash);
   const bankBalance = Math.max(0, input.bankBalance);
   const walletBalance = Math.max(0, input.walletBalance);
+  const heldUpBalance = Math.max(0, roundMoney(input.heldUpBalance || 0));
   const totalLiquidCash = drawerCash + bankBalance + walletBalance;
   const inventoryValue = Math.max(0, input.inventoryValue);
   const uncollectedCredits = Math.max(0, input.uncollectedCredits);
   const totalFarmerPayables = Math.max(0, input.totalFarmerPayables);
+  const unspentBuyerAdvances = Math.max(0, roundMoney(input.unspentBuyerAdvances || 0));
   const shrinkageLogs = input.shrinkageLogs || [];
 
   const totalWorkingCapital =
-    Math.round((totalLiquidCash + inventoryValue + uncollectedCredits) * 100) / 100;
+    Math.round(
+      (totalLiquidCash + heldUpBalance + inventoryValue + uncollectedCredits - unspentBuyerAdvances) *
+        100
+    ) / 100;
 
   // Group sales, operating expenses, and spoilage write-offs by date
   const dayMap = new Map<
@@ -237,14 +472,23 @@ export function calculateWorkingCapitalBreakdown(input: {
 
   previousDaysBreakdown.sort((a, b) => b.date.localeCompare(a.date));
 
-  const previousDaysNetProfit = Math.round(previousDaysGrossProfit - previousDaysExpenses);
+  const computedPreviousDaysNetProfit = Math.round(previousDaysGrossProfit - previousDaysExpenses);
+  const hasPrevOverride =
+    typeof input.previousDaysProfitOverride === 'number' &&
+    Number.isFinite(input.previousDaysProfitOverride);
+  const previousDaysNetProfit = hasPrevOverride
+    ? roundMoney(input.previousDaysProfitOverride!)
+    : computedPreviousDaysNetProfit;
   const todayNetProfit = Math.round(todayGrossProfit - todayExpenses);
 
   const retainedSummary = calculateRetainedProfitSummary(
-    input.buyerSales,
-    input.cashTransactions,
+    input.buyerSales as Pick<BuyerSale, 'grossProfit' | 'date'>[],
+    input.cashTransactions as Pick<CashTransaction, 'type' | 'amount' | 'date'>[],
     input.profitPayouts,
-    shrinkageLogs
+    shrinkageLogs as Pick<ShrinkageLog, 'reason' | 'estimatedCostLoss' | 'date'>[],
+    hasPrevOverride
+      ? { todayDate: input.todayDate, previousDaysProfitOverride: previousDaysNetProfit }
+      : undefined
   );
 
   // Use retainedSummary.totalEarnedNetProfit so future-dated entries (if any) stay consistent,
@@ -259,9 +503,11 @@ export function calculateWorkingCapitalBreakdown(input: {
     drawerCash,
     bankBalance,
     walletBalance,
+    heldUpBalance,
     inventoryValue,
     uncollectedCredits,
     totalFarmerPayables,
+    unspentBuyerAdvances,
     previousDaysNetProfit,
     previousDaysGrossProfit: Math.round(previousDaysGrossProfit),
     previousDaysExpenses: Math.round(previousDaysExpenses),
@@ -279,6 +525,8 @@ export function calculateWorkingCapitalBreakdown(input: {
 
 export interface TransferState {
   balances: MoneyBalances;
+  loanCashByLocation?: LoanCashByLocation;
+  buyerAdvanceCashByLocation?: BuyerAdvanceCashByLocation;
   moneyTransfers: MoneyTransfer[];
   cashTransactions: CashTransaction[];
 }
@@ -305,6 +553,13 @@ export function applyMoneyTransfer(
   const { fromLocation, toLocation, description, date, time } = input;
   const amount = roundMoney(input.amount);
 
+  if (!ALL_MONEY_LOCATIONS.includes(fromLocation) || !ALL_MONEY_LOCATIONS.includes(toLocation)) {
+    return {
+      success: false,
+      message: 'Please select valid source and destination money locations.',
+    };
+  }
+
   if (fromLocation === toLocation) {
     return {
       success: false,
@@ -320,7 +575,15 @@ export function applyMoneyTransfer(
   }
 
   const availableSource = roundMoney(state.balances[fromLocation] ?? 0);
-  if (amount > availableSource + 0.0001) {
+  const sourceAdvCash = roundMoney(state.buyerAdvanceCashByLocation?.[fromLocation] ?? 0);
+  const maxTransferable = roundMoney(Math.max(0, availableSource - sourceAdvCash));
+  if (amount > maxTransferable + 0.0001) {
+    if (sourceAdvCash > 0 && amount <= availableSource + 0.0001) {
+      return {
+        success: false,
+        message: `${MONEY_LOCATION_LABELS[fromLocation]} holds ${formatRupees(sourceAdvCash)} in earmarked Buyer Advance Cash. Max transferable Own+Loan funds: ${formatRupees(maxTransferable)}.`,
+      };
+    }
     return {
       success: false,
       message: `Insufficient balance in ${MONEY_LOCATION_LABELS[fromLocation]} (${formatRupees(availableSource)} available).`,
@@ -338,6 +601,19 @@ export function applyMoneyTransfer(
   const fromAfter = roundMoney(fromBefore - amount);
   const toAfter = roundMoney(toBefore + amount);
 
+  const prevLoanCash = clampLoanCashByLocation(state.balances, state.loanCashByLocation);
+  const sourceOwnCash = getOwnCashAtLocation(availableSource, prevLoanCash[fromLocation], sourceAdvCash);
+  const loanMoneyMoved =
+    amount > sourceOwnCash
+      ? roundMoney(Math.min(prevLoanCash[fromLocation], amount - sourceOwnCash))
+      : 0;
+  const ownCashMoved = roundMoney(amount - loanMoneyMoved);
+  const nextLoanCash: LoanCashByLocation = {
+    ...prevLoanCash,
+    [fromLocation]: roundMoney(Math.max(0, prevLoanCash[fromLocation] - loanMoneyMoved)),
+    [toLocation]: roundMoney(prevLoanCash[toLocation] + loanMoneyMoved),
+  };
+
   const transfer: MoneyTransfer = {
     id: `trf-${seed}`,
     date,
@@ -347,6 +623,7 @@ export function applyMoneyTransfer(
     fromLocation,
     toLocation,
     amount,
+    loanMoneyMoved: loanMoneyMoved > 0 ? loanMoneyMoved : undefined,
     fromBefore,
     fromAfter,
     toBefore,
@@ -375,6 +652,8 @@ export function applyMoneyTransfer(
     fromAfter,
     toBefore,
     toAfter,
+    ownCashPortion: ownCashMoved,
+    loanMoneyPortion: loanMoneyMoved > 0 ? loanMoneyMoved : 0,
   };
 
   const nextBalances: MoneyBalances = {
@@ -389,6 +668,7 @@ export function applyMoneyTransfer(
     transfer,
     nextState: {
       balances: nextBalances,
+      loanCashByLocation: nextLoanCash,
       moneyTransfers: [transfer, ...state.moneyTransfers],
       cashTransactions: [tx, ...state.cashTransactions],
     },
@@ -447,20 +727,58 @@ export function applyUpdateMoneyTransfer(
     existingTransfer?.fromLocation ||
     existingTx?.fromLocation ||
     channelToLocation(existingTx!.paymentMode);
-  const oldTo: MoneyLocation =
-    existingTransfer?.toLocation || existingTx?.toLocation || 'BANK';
+  const oldTo: MoneyLocation | undefined =
+    existingTransfer?.toLocation || existingTx?.toLocation;
+  if (!oldTo) {
+    return {
+      success: false,
+      message: 'Transfer destination location is missing on the existing record.',
+    };
+  }
   const oldAmount = existingTransfer?.amount ?? existingTx?.amount ?? 0;
+  const oldLoanMoved =
+    existingTransfer?.loanMoneyMoved ?? existingTx?.loanMoneyPortion ?? 0;
 
   // Pure delta math: reverse old transfer effect and apply new transfer effect without blocking on intermediate balances
   const nextBalances: MoneyBalances = { ...state.balances };
   nextBalances[oldFrom] = roundMoney((nextBalances[oldFrom] ?? 0) + oldAmount);
   nextBalances[oldTo] = roundMoney((nextBalances[oldTo] ?? 0) - oldAmount);
+
+  const nextLoanCash: LoanCashByLocation = clampLoanCashByLocation(
+    {
+      ...state.balances,
+      [oldFrom]: Math.max(0, nextBalances[oldFrom]),
+      [oldTo]: Math.max(0, nextBalances[oldTo]),
+    },
+    state.loanCashByLocation
+  );
+  if (oldLoanMoved > 0) {
+    nextLoanCash[oldFrom] = roundMoney(nextLoanCash[oldFrom] + oldLoanMoved);
+    nextLoanCash[oldTo] = roundMoney(Math.max(0, nextLoanCash[oldTo] - oldLoanMoved));
+  }
+
+  const fromOwnAfterRestore = getOwnCashAtLocation(
+    nextBalances[input.fromLocation] ?? 0,
+    nextLoanCash[input.fromLocation]
+  );
+  const newLoanMoved =
+    newAmount > fromOwnAfterRestore
+      ? roundMoney(Math.min(nextLoanCash[input.fromLocation], newAmount - fromOwnAfterRestore))
+      : 0;
+  const newOwnMoved = roundMoney(newAmount - newLoanMoved);
+
   nextBalances[input.fromLocation] = roundMoney(
     (nextBalances[input.fromLocation] ?? 0) - newAmount
   );
   nextBalances[input.toLocation] = roundMoney(
     (nextBalances[input.toLocation] ?? 0) + newAmount
   );
+  if (newLoanMoved > 0) {
+    nextLoanCash[input.fromLocation] = roundMoney(
+      Math.max(0, nextLoanCash[input.fromLocation] - newLoanMoved)
+    );
+    nextLoanCash[input.toLocation] = roundMoney(nextLoanCash[input.toLocation] + newLoanMoved);
+  }
 
   const samePair = oldFrom === input.fromLocation && oldTo === input.toLocation;
   const prevFromBefore = existingTransfer?.fromBefore ?? existingTx?.fromBefore;
@@ -491,6 +809,7 @@ export function applyUpdateMoneyTransfer(
     fromLocation: input.fromLocation,
     toLocation: input.toLocation,
     amount: newAmount,
+    loanMoneyMoved: newLoanMoved > 0 ? newLoanMoved : undefined,
     fromBefore,
     fromAfter,
     toBefore,
@@ -523,6 +842,8 @@ export function applyUpdateMoneyTransfer(
               fromAfter,
               toBefore,
               toAfter,
+              ownCashPortion: newOwnMoved,
+              loanMoneyPortion: newLoanMoved > 0 ? newLoanMoved : 0,
               relatedEntityId: updatedTransfer.id,
             }
           : t
@@ -535,6 +856,7 @@ export function applyUpdateMoneyTransfer(
     transfer: updatedTransfer,
     nextState: {
       balances: nextBalances,
+      loanCashByLocation: nextLoanCash,
       moneyTransfers: nextTransfers,
       cashTransactions: nextTransactions,
     },
@@ -566,13 +888,34 @@ export function applyDeleteMoneyTransfer(
     existingTransfer?.fromLocation ||
     existingTx?.fromLocation ||
     channelToLocation(existingTx!.paymentMode);
-  const toLoc: MoneyLocation =
-    existingTransfer?.toLocation || existingTx?.toLocation || 'BANK';
+  const toLoc: MoneyLocation | undefined =
+    existingTransfer?.toLocation || existingTx?.toLocation;
+  if (!toLoc) {
+    return {
+      success: false,
+      message: 'Transfer destination location is missing on the existing record.',
+    };
+  }
   const amount = existingTransfer?.amount ?? existingTx?.amount ?? 0;
+  const loanMoved =
+    existingTransfer?.loanMoneyMoved ?? existingTx?.loanMoneyPortion ?? 0;
 
   const nextBalances: MoneyBalances = { ...state.balances };
-  nextBalances[fromLoc] = (nextBalances[fromLoc] ?? 0) + amount;
-  nextBalances[toLoc] = (nextBalances[toLoc] ?? 0) - amount;
+  nextBalances[fromLoc] = roundMoney((nextBalances[fromLoc] ?? 0) + amount);
+  nextBalances[toLoc] = roundMoney((nextBalances[toLoc] ?? 0) - amount);
+
+  const nextLoanCash: LoanCashByLocation = clampLoanCashByLocation(
+    {
+      ...state.balances,
+      [fromLoc]: Math.max(0, nextBalances[fromLoc]),
+      [toLoc]: Math.max(0, nextBalances[toLoc]),
+    },
+    state.loanCashByLocation
+  );
+  if (loanMoved > 0) {
+    nextLoanCash[fromLoc] = roundMoney(nextLoanCash[fromLoc] + loanMoved);
+    nextLoanCash[toLoc] = roundMoney(Math.max(0, nextLoanCash[toLoc] - loanMoved));
+  }
 
   return {
     success: true,
@@ -580,6 +923,7 @@ export function applyDeleteMoneyTransfer(
     transfer: existingTransfer,
     nextState: {
       balances: nextBalances,
+      loanCashByLocation: nextLoanCash,
       moneyTransfers: state.moneyTransfers.filter(
         (t) => t.id !== resolvedTransferId
       ),
@@ -598,6 +942,8 @@ export function applyDeleteMoneyTransfer(
 
 export interface PayoutState {
   balances: MoneyBalances;
+  loanCashByLocation?: LoanCashByLocation;
+  buyerAdvanceCashByLocation?: BuyerAdvanceCashByLocation;
   profitPayouts: ProfitPayout[];
   cashTransactions: CashTransaction[];
   buyerSales: Pick<BuyerSale, 'grossProfit'>[];
@@ -620,8 +966,13 @@ function validatePayoutRules(
   availableRetainedProfit: number,
   location: MoneyLocation,
   amount: number,
-  date: string
+  date: string,
+  loanCashByLocation?: LoanCashByLocation,
+  buyerAdvanceCashByLocation?: BuyerAdvanceCashByLocation
 ): string | null {
+  if (!ALL_MONEY_LOCATIONS.includes(location)) {
+    return 'Please select a valid payout location (Drawer, Bank Account, or Wallet).';
+  }
   if (!Number.isFinite(amount) || amount <= 0) {
     return 'Payout amount must be greater than zero.';
   }
@@ -636,7 +987,16 @@ function validatePayoutRules(
     return `Payout exceeds available earned profit! Available profit for withdrawal: ${formatRupees(eligibleProfit)} (requested ${formatRupees(amount)}). Working capital cannot be withdrawn as profit.`;
   }
 
-  if (amount > locationCash) {
+  if (loanCashByLocation || buyerAdvanceCashByLocation) {
+    const ownCash = getOwnCashAtLocation(
+      locationCash,
+      loanCashByLocation?.[location] ?? 0,
+      buyerAdvanceCashByLocation?.[location] ?? 0
+    );
+    if (amount > ownCash + 0.01) {
+      return `Insufficient Shop Own Cash in ${MONEY_LOCATION_LABELS[location]}! Own Cash: ${formatRupees(ownCash)} (Total ${formatRupees(locationCash)} includes Loan/Advance funds).`;
+    }
+  } else if (amount > locationCash) {
     return `Insufficient cash in ${MONEY_LOCATION_LABELS[location]}! Available: ${formatRupees(locationCash)} (requested ${formatRupees(amount)}).`;
   }
 
@@ -651,7 +1011,7 @@ export function applyCreatePayout(
     date: string;
     time: string;
     description?: string;
-  idSeed?: number;
+    idSeed?: number;
   }
 ): PayoutMutationResult {
   const amount = roundMoney(input.amount);
@@ -667,7 +1027,9 @@ export function applyCreatePayout(
     summary.availableRetainedProfit,
     input.location,
     amount,
-    input.date
+    input.date,
+    state.loanCashByLocation,
+    state.buyerAdvanceCashByLocation
   );
   if (error) {
     return { success: false, message: error };
@@ -893,6 +1255,8 @@ export const EXPENSE_CATEGORIES: ExpenseCategoryPreset[] = [
 
 export interface ExpenseState {
   balances: MoneyBalances;
+  loanCashByLocation?: LoanCashByLocation;
+  buyerAdvanceCashByLocation?: BuyerAdvanceCashByLocation;
   cashTransactions: CashTransaction[];
 }
 
@@ -908,8 +1272,12 @@ function validateExpenseInput(
   location: MoneyLocation,
   category: string,
   amount: number,
-  date: string
+  date: string,
+  buyerAdvanceCashByLocation?: BuyerAdvanceCashByLocation
 ): string | null {
+  if (!ALL_MONEY_LOCATIONS.includes(location)) {
+    return 'Please select an expense payment location (Drawer, Bank Account, or Wallet).';
+  }
   if (!category.trim()) {
     return 'Please select or enter an expense category.';
   }
@@ -920,9 +1288,12 @@ function validateExpenseInput(
     return 'Please select a valid expense date.';
   }
 
-  const available = balances[location] ?? 0;
-  if (amount > available) {
-    return `Insufficient funds in ${MONEY_LOCATION_LABELS[location]}! Available: ${formatRupees(available)} (requested ${formatRupees(amount)}).`;
+  const advCash = roundMoney(buyerAdvanceCashByLocation?.[location] ?? 0);
+  const available = roundMoney(Math.max(0, (balances[location] ?? 0) - advCash));
+  if (amount > available + 0.001) {
+    return advCash > 0
+      ? `Insufficient Own + Loan funds in ${MONEY_LOCATION_LABELS[location]}! Available (excluding Buyer Advance cash): ${formatRupees(available)} (requested ${formatRupees(amount)}).`
+      : `Insufficient funds in ${MONEY_LOCATION_LABELS[location]}! Available: ${formatRupees(available)} (requested ${formatRupees(amount)}).`;
   }
 
   return null;
@@ -937,6 +1308,8 @@ export function applyCreateExpense(
     location: MoneyLocation;
     date: string;
     time: string;
+    coverShortfallFromLoan?: boolean;
+    payFullyFromLoan?: boolean;
     idSeed?: number;
   }
 ): ExpenseMutationResult {
@@ -947,16 +1320,62 @@ export function applyCreateExpense(
     input.location,
     cleanCategory,
     amount,
-    input.date
+    input.date,
+    state.buyerAdvanceCashByLocation
   );
   if (error) {
     return { success: false, message: error };
   }
 
+  const locationLabel = MONEY_LOCATION_LABELS[input.location];
+  const hasLoanTracking = Boolean(state.loanCashByLocation);
+  const baseLoanCash = clampLoanCashByLocation(
+    state.balances,
+    state.loanCashByLocation || EMPTY_LOAN_CASH_BY_LOCATION
+  );
+  const locTotal = roundMoney(state.balances[input.location] ?? 0);
+  const locLoan = hasLoanTracking ? baseLoanCash[input.location] : 0;
+  const locAdv = roundMoney(state.buyerAdvanceCashByLocation?.[input.location] ?? 0);
+  const locOwn = getOwnCashAtLocation(locTotal, locLoan, locAdv);
+
+  let ownCashPaid = amount;
+  let loanMoneyPaid = 0;
+
+  if (hasLoanTracking) {
+    const autoCoverIfUnspecified =
+      input.coverShortfallFromLoan === undefined && !input.payFullyFromLoan;
+    const split = computeLoanCoveredPaymentSplit({
+      locationLabel,
+      ownCash: locOwn,
+      loanCash: locLoan,
+      amount,
+      coverShortfallFromLoan: autoCoverIfUnspecified ? true : Boolean(input.coverShortfallFromLoan),
+      payFullyFromLoan: Boolean(input.payFullyFromLoan),
+    });
+    if (!split.ok) {
+      return {
+        success: false,
+        message: split.message || `Insufficient funds in ${locationLabel}.`,
+      };
+    }
+    ownCashPaid = split.ownCashPaid;
+    loanMoneyPaid = split.loanMoneyPaid;
+  }
+
   const seed = input.idSeed ?? Date.now();
   const createdAt = new Date(seed).toISOString();
   const cleanDescription = input.description?.trim() || cleanCategory;
-  const locationLabel = MONEY_LOCATION_LABELS[input.location];
+
+  const nextBalances: MoneyBalances = {
+    ...state.balances,
+    [input.location]: roundMoney((state.balances[input.location] ?? 0) - amount),
+  };
+  const nextLoanCash: LoanCashByLocation | undefined = hasLoanTracking
+    ? {
+        ...baseLoanCash,
+        [input.location]: roundMoney(Math.max(0, locLoan - loanMoneyPaid)),
+      }
+    : undefined;
 
   const tx: CashTransaction = {
     id: `tx-exp-${seed}`,
@@ -969,6 +1388,12 @@ export function applyCreateExpense(
     amount,
     description: cleanDescription,
     paymentMode: locationToChannel(input.location),
+    ...(hasLoanTracking
+      ? {
+          ownCashPortion: ownCashPaid,
+          loanMoneyPortion: loanMoneyPaid,
+        }
+      : {}),
   };
 
   return {
@@ -976,10 +1401,8 @@ export function applyCreateExpense(
     message: `Recorded ${cleanCategory} expense of ${formatRupees(amount)} from ${locationLabel} (deducted from ${tx.date} profit).`,
     expense: tx,
     nextState: {
-      balances: {
-        ...state.balances,
-        [input.location]: roundMoney(state.balances[input.location] - amount),
-      },
+      balances: nextBalances,
+      ...(nextLoanCash ? { loanCashByLocation: nextLoanCash } : {}),
       cashTransactions: [tx, ...state.cashTransactions],
     },
   };
@@ -994,6 +1417,8 @@ export function applyUpdateExpense(
     description?: string;
     location: MoneyLocation;
     date: string;
+    coverShortfallFromLoan?: boolean;
+    payFullyFromLoan?: boolean;
   }
 ): ExpenseMutationResult {
   const existing = state.cashTransactions.find(
@@ -1017,13 +1442,61 @@ export function applyUpdateExpense(
 
   const oldLocation = channelToLocation(existing.paymentMode);
   const nextBalances: MoneyBalances = { ...state.balances };
-  if (oldLocation === input.location) {
-    const delta = newAmount - existing.amount;
-    nextBalances[oldLocation] = roundMoney((nextBalances[oldLocation] ?? 0) - delta);
-  } else {
-    nextBalances[oldLocation] = roundMoney((nextBalances[oldLocation] ?? 0) + existing.amount);
-    nextBalances[input.location] = roundMoney((nextBalances[input.location] ?? 0) - newAmount);
+  nextBalances[oldLocation] = roundMoney((nextBalances[oldLocation] ?? 0) + existing.amount);
+
+  const hasLoanTracking = Boolean(state.loanCashByLocation);
+  const nextLoanCash: LoanCashByLocation | undefined = hasLoanTracking
+    ? clampLoanCashByLocation(
+        nextBalances,
+        {
+          ...state.loanCashByLocation!,
+          [oldLocation]: roundMoney(
+            (state.loanCashByLocation![oldLocation] || 0) + (existing.loanMoneyPortion || 0)
+          ),
+        }
+      )
+    : undefined;
+
+  let nextOwnPortion = newAmount;
+  let nextLoanPortion = 0;
+  if (hasLoanTracking && nextLoanCash) {
+    const targetAvail = roundMoney(
+      Math.max(0, (nextBalances[input.location] ?? 0) - (state.buyerAdvanceCashByLocation?.[input.location] ?? 0))
+    );
+    const targetLoan = Math.min(Math.max(0, targetAvail), nextLoanCash[input.location] || 0);
+    const targetOwn = getOwnCashAtLocation(targetAvail, targetLoan);
+    if (newAmount <= targetAvail) {
+      const autoCoverIfUnspecified =
+        input.coverShortfallFromLoan === undefined && !input.payFullyFromLoan;
+      const split = computeLoanCoveredPaymentSplit({
+        locationLabel: MONEY_LOCATION_LABELS[input.location],
+        ownCash: targetOwn,
+        loanCash: targetLoan,
+        amount: newAmount,
+        coverShortfallFromLoan: autoCoverIfUnspecified ? true : Boolean(input.coverShortfallFromLoan),
+        payFullyFromLoan: Boolean(input.payFullyFromLoan),
+      });
+      if (!split.ok) {
+        return {
+          success: false,
+          message: split.message || `Insufficient funds in ${MONEY_LOCATION_LABELS[input.location]}.`,
+        };
+      }
+      nextOwnPortion = split.ownCashPaid;
+      nextLoanPortion = split.loanMoneyPaid;
+      nextLoanCash[input.location] = roundMoney(Math.max(0, targetLoan - nextLoanPortion));
+    } else {
+      // Preserve pure-delta edit behavior if amount exceeds current balance
+      const cappedLoan = input.payFullyFromLoan
+        ? Math.min(targetLoan, newAmount)
+        : Math.min(targetLoan, Math.max(0, newAmount - targetOwn));
+      nextLoanPortion = roundMoney(cappedLoan);
+      nextOwnPortion = roundMoney(newAmount - nextLoanPortion);
+      nextLoanCash[input.location] = roundMoney(Math.max(0, targetLoan - nextLoanPortion));
+    }
   }
+
+  nextBalances[input.location] = roundMoney((nextBalances[input.location] ?? 0) - newAmount);
 
   const cleanDescription = input.description?.trim() || cleanCategory;
   const updatedTx: CashTransaction = {
@@ -1033,6 +1506,12 @@ export function applyUpdateExpense(
     amount: newAmount,
     description: cleanDescription,
     paymentMode: locationToChannel(input.location),
+    ...(hasLoanTracking
+      ? {
+          ownCashPortion: nextOwnPortion,
+          loanMoneyPortion: nextLoanPortion,
+        }
+      : {}),
   };
 
   const nextTransactions = state.cashTransactions.map((t) =>
@@ -1045,6 +1524,7 @@ export function applyUpdateExpense(
     expense: updatedTx,
     nextState: {
       balances: nextBalances,
+      ...(nextLoanCash ? { loanCashByLocation: nextLoanCash } : {}),
       cashTransactions: nextTransactions,
     },
   };
@@ -1067,6 +1547,19 @@ export function applyDeleteExpense(
     [location]: roundMoney((state.balances[location] ?? 0) + existing.amount),
   };
 
+  const hasLoanTracking = Boolean(state.loanCashByLocation);
+  const nextLoanCash: LoanCashByLocation | undefined = hasLoanTracking
+    ? clampLoanCashByLocation(
+        nextBalances,
+        {
+          ...state.loanCashByLocation!,
+          [location]: roundMoney(
+            (state.loanCashByLocation![location] || 0) + (existing.loanMoneyPortion || 0)
+          ),
+        }
+      )
+    : undefined;
+
   const nextTransactions = state.cashTransactions.filter((t) => t.id !== expenseId);
 
   return {
@@ -1075,6 +1568,7 @@ export function applyDeleteExpense(
     expense: existing,
     nextState: {
       balances: nextBalances,
+      ...(nextLoanCash ? { loanCashByLocation: nextLoanCash } : {}),
       cashTransactions: nextTransactions,
     },
   };
@@ -1097,6 +1591,9 @@ export function applyUpdateCapitalDeposit(
   if (!existing) {
     return { success: false, message: 'Capital deposit record not found.' };
   }
+  if (!ALL_MONEY_LOCATIONS.includes(input.location)) {
+    return { success: false, message: 'Please select a valid destination location.' };
+  }
 
   const newAmount = roundMoney(input.amount);
   if (!Number.isFinite(newAmount) || newAmount <= 0) {
@@ -1109,11 +1606,24 @@ export function applyUpdateCapitalDeposit(
   const oldLocation = channelToLocation(existing.paymentMode);
   const nextBalances: MoneyBalances = { ...state.balances };
   if (oldLocation === input.location) {
-    const delta = newAmount - existing.amount;
-    nextBalances[oldLocation] = (nextBalances[oldLocation] ?? 0) + delta;
+    const delta = roundMoney(newAmount - existing.amount);
+    nextBalances[oldLocation] = roundMoney((nextBalances[oldLocation] ?? 0) + delta);
   } else {
-    nextBalances[oldLocation] = (nextBalances[oldLocation] ?? 0) - existing.amount;
-    nextBalances[input.location] = (nextBalances[input.location] ?? 0) + newAmount;
+    nextBalances[oldLocation] = roundMoney((nextBalances[oldLocation] ?? 0) - existing.amount);
+    nextBalances[input.location] = roundMoney((nextBalances[input.location] ?? 0) + newAmount);
+  }
+
+  if (state.loanCashByLocation || state.buyerAdvanceCashByLocation) {
+    const protectedOld = roundMoney(
+      (state.loanCashByLocation?.[oldLocation] ?? 0) +
+        (state.buyerAdvanceCashByLocation?.[oldLocation] ?? 0)
+    );
+    if (nextBalances[oldLocation] + 0.01 < protectedOld) {
+      return {
+        success: false,
+        message: `Cannot reduce or move this deposit from ${MONEY_LOCATION_LABELS[oldLocation]} because ${formatRupees(protectedOld)} in Loan/Buyer Advance funds must remain protected in ${MONEY_LOCATION_LABELS[oldLocation]}.`,
+      };
+    }
   }
 
   const cleanCategory = input.category?.trim() || existing.category || 'Capital Addition';
@@ -1156,8 +1666,21 @@ export function applyDeleteCapitalDeposit(
   const location = channelToLocation(existing.paymentMode);
   const nextBalances: MoneyBalances = {
     ...state.balances,
-    [location]: (state.balances[location] ?? 0) - existing.amount,
+    [location]: roundMoney((state.balances[location] ?? 0) - existing.amount),
   };
+
+  if (state.loanCashByLocation || state.buyerAdvanceCashByLocation) {
+    const protectedCash = roundMoney(
+      (state.loanCashByLocation?.[location] ?? 0) +
+        (state.buyerAdvanceCashByLocation?.[location] ?? 0)
+    );
+    if (nextBalances[location] + 0.01 < protectedCash) {
+      return {
+        success: false,
+        message: `Cannot delete this capital deposit because ${MONEY_LOCATION_LABELS[location]} needs ${formatRupees(protectedCash)} to stay intact for Loan/Buyer Advance funds.`,
+      };
+    }
+  }
 
   const nextTransactions = state.cashTransactions.filter((t) => t.id !== txId);
 
@@ -1168,6 +1691,184 @@ export function applyDeleteCapitalDeposit(
     nextState: {
       balances: nextBalances,
       cashTransactions: nextTransactions,
+    },
+  };
+}
+
+export function applyCreateCapitalWithdrawal(
+  state: ExpenseState,
+  input: {
+    location: MoneyLocation;
+    amount: number;
+    date: string;
+    time: string;
+    description?: string;
+    idSeed?: number;
+  }
+): ExpenseMutationResult {
+  if (!ALL_MONEY_LOCATIONS.includes(input.location)) {
+    return {
+      success: false,
+      message: 'Please select which money location to return capital from (Drawer, Bank Account, or Wallet).',
+    };
+  }
+  const amount = roundMoney(input.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { success: false, message: 'Capital withdrawal amount must be greater than zero.' };
+  }
+  const cleanDate = input.date.trim();
+  if (!cleanDate) {
+    return { success: false, message: 'Please select a valid withdrawal date.' };
+  }
+
+  const loc = input.location;
+  const locTotal = roundMoney(state.balances[loc] ?? 0);
+  const locLoan = roundMoney(state.loanCashByLocation?.[loc] ?? 0);
+  const locAdv = roundMoney(state.buyerAdvanceCashByLocation?.[loc] ?? 0);
+  const ownCash = getOwnCashAtLocation(locTotal, locLoan, locAdv);
+  const locLabel = MONEY_LOCATION_LABELS[loc];
+
+  if (amount > ownCash + 0.01) {
+    return {
+      success: false,
+      message: `Insufficient Shop Own Cash in ${locLabel}! Available Own Cash: ${formatRupees(ownCash)} (Loan/Buyer Advance funds cannot be withdrawn as Capital).`,
+    };
+  }
+
+  const seed = input.idSeed ?? Date.now();
+  const createdAt = new Date(seed).toISOString();
+  const cleanDescription =
+    input.description?.trim() || `Capital returned / withdrawn from ${locLabel}`;
+
+  const tx: CashTransaction = {
+    id: `tx-capout-${seed}`,
+    date: cleanDate,
+    time: input.time,
+    createdAt,
+    timestamp: seed,
+    type: 'CAPITAL_OUT',
+    category: 'Capital Withdrawal',
+    amount,
+    description: cleanDescription,
+    paymentMode: locationToChannel(loc),
+    fromLocation: loc,
+    ownCashPortion: amount,
+    loanMoneyPortion: 0,
+    buyerAdvancePortion: 0,
+  };
+
+  return {
+    success: true,
+    message: `Returned ${formatRupees(amount)} of capital from ${locLabel}. Net Base Capital reduced without affecting profit.`,
+    expense: tx,
+    nextState: {
+      balances: {
+        ...state.balances,
+        [loc]: roundMoney(locTotal - amount),
+      },
+      cashTransactions: [tx, ...state.cashTransactions],
+    },
+  };
+}
+
+export function applyUpdateCapitalWithdrawal(
+  state: ExpenseState,
+  input: {
+    id: string;
+    amount: number;
+    location: MoneyLocation;
+    date: string;
+    description?: string;
+  }
+): ExpenseMutationResult {
+  const existing = state.cashTransactions.find(
+    (t) => t.id === input.id && t.type === 'CAPITAL_OUT' && t.category === 'Capital Withdrawal'
+  );
+  if (!existing) {
+    return { success: false, message: 'Capital withdrawal record not found.' };
+  }
+  if (!ALL_MONEY_LOCATIONS.includes(input.location)) {
+    return { success: false, message: 'Please select a valid source location.' };
+  }
+  const newAmount = roundMoney(input.amount);
+  if (!Number.isFinite(newAmount) || newAmount <= 0) {
+    return { success: false, message: 'Capital withdrawal amount must be greater than zero.' };
+  }
+  const cleanDate = input.date.trim();
+  if (!cleanDate) {
+    return { success: false, message: 'Please select a valid date.' };
+  }
+
+  const oldLocation = existing.fromLocation || channelToLocation(existing.paymentMode);
+  const nextBalances: MoneyBalances = { ...state.balances };
+  nextBalances[oldLocation] = roundMoney((nextBalances[oldLocation] ?? 0) + existing.amount);
+
+  const targetTotal = roundMoney(nextBalances[input.location] ?? 0);
+  const targetLoan = roundMoney(state.loanCashByLocation?.[input.location] ?? 0);
+  const targetAdv = roundMoney(state.buyerAdvanceCashByLocation?.[input.location] ?? 0);
+  const targetOwn = getOwnCashAtLocation(targetTotal, targetLoan, targetAdv);
+
+  if (newAmount > targetOwn + 0.01) {
+    return {
+      success: false,
+      message: `Insufficient Shop Own Cash in ${MONEY_LOCATION_LABELS[input.location]}! Available Own Cash: ${formatRupees(targetOwn)}.`,
+    };
+  }
+
+  nextBalances[input.location] = roundMoney(targetTotal - newAmount);
+
+  const locLabel = MONEY_LOCATION_LABELS[input.location];
+  const cleanDescription =
+    input.description?.trim() || `Capital returned / withdrawn from ${locLabel}`;
+  const updatedTx: CashTransaction = {
+    ...existing,
+    date: cleanDate,
+    amount: newAmount,
+    description: cleanDescription,
+    paymentMode: locationToChannel(input.location),
+    fromLocation: input.location,
+    ownCashPortion: newAmount,
+    loanMoneyPortion: 0,
+    buyerAdvancePortion: 0,
+  };
+
+  return {
+    success: true,
+    message: `Updated capital withdrawal to ${formatRupees(newAmount)} (${locLabel}).`,
+    expense: updatedTx,
+    nextState: {
+      balances: nextBalances,
+      cashTransactions: state.cashTransactions.map((t) =>
+        t.id === existing.id ? updatedTx : t
+      ),
+    },
+  };
+}
+
+export function applyDeleteCapitalWithdrawal(
+  state: ExpenseState,
+  txId: string
+): ExpenseMutationResult {
+  const existing = state.cashTransactions.find(
+    (t) => t.id === txId && t.type === 'CAPITAL_OUT' && t.category === 'Capital Withdrawal'
+  );
+  if (!existing) {
+    return { success: false, message: 'Capital withdrawal record not found.' };
+  }
+
+  const location = existing.fromLocation || channelToLocation(existing.paymentMode);
+  const nextBalances: MoneyBalances = {
+    ...state.balances,
+    [location]: roundMoney((state.balances[location] ?? 0) + existing.amount),
+  };
+
+  return {
+    success: true,
+    message: `Deleted capital withdrawal (${formatRupees(existing.amount)}) and restored ${MONEY_LOCATION_LABELS[location]} & Net Base Capital.`,
+    expense: existing,
+    nextState: {
+      balances: nextBalances,
+      cashTransactions: state.cashTransactions.filter((t) => t.id !== txId),
     },
   };
 }

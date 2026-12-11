@@ -487,15 +487,18 @@ export function getSalePaymentTotals(sale: {
   totalAmount: number;
   cashReceivedNow?: number;
   paymentHistory?: Array<{ amount: number }>;
-}): { totalPaid: number; remainingCredit: number; isPaidInFull: boolean } {
+  buyerAdvanceAppliedAmount?: number;
+}): { totalPaid: number; advanceApplied: number; remainingCredit: number; isPaidInFull: boolean } {
   const history = sale.paymentHistory || [];
   const totalPaid =
     history.length > 0
       ? history.reduce((acc, p) => acc + p.amount, 0)
       : sale.cashReceivedNow || 0;
-  const remainingCredit = Math.max(0, sale.totalAmount - totalPaid);
+  const advanceApplied = Math.max(0, sale.buyerAdvanceAppliedAmount || 0);
+  const remainingCredit = Math.max(0, Math.round((sale.totalAmount - totalPaid - advanceApplied) * 100) / 100);
   return {
     totalPaid,
+    advanceApplied,
     remainingCredit,
     isPaidInFull: remainingCredit <= 0,
   };

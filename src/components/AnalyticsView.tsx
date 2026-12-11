@@ -45,6 +45,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     drawerCash,
     bankBalance,
     walletBalance,
+    heldUpBalance,
     inventoryValue,
     uncollectedCredits,
     creditAging,
@@ -56,6 +57,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     buyersDirectory,
     varieties,
     stockLots,
+    developerOverrides,
     exportDataJson,
     importDataJson,
   } = useChili();
@@ -75,7 +77,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
   // Cumulative numbers
   const totalPurchasedKg = farmerPurchases.reduce((acc, p) => acc + p.netWeightKg, 0);
-  const totalSoldKg = buyerSales.reduce((acc, s) => acc + s.netWeightKg, 0);
+  const computedSoldKg = buyerSales.reduce((acc, s) => acc + s.netWeightKg, 0);
+  const hasSoldKgOverride =
+    developerOverrides.enabled &&
+    typeof developerOverrides.cumulativeKgSoldOverride === 'number' &&
+    Number.isFinite(developerOverrides.cumulativeKgSoldOverride);
+  const totalSoldKg = hasSoldKgOverride
+    ? developerOverrides.cumulativeKgSoldOverride!
+    : computedSoldKg;
   const totalRealizedProfit = buyerSales.reduce((acc, s) => acc + s.grossProfit, 0);
   const totalShrinkageLostKg = shrinkageLogs.reduce((acc, s) => acc + s.lostKg, 0);
   const totalShrinkageLossValue = Math.round(
@@ -228,8 +237,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
-          <span className="text-xs text-slate-400">Cumulative Volume Traded</span>
-          <div className="text-xl font-bold text-white font-mono mt-1 tabular-nums">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-slate-400">Cumulative Volume Traded</span>
+            {hasSoldKgOverride && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-semibold text-amber-300">
+                Override
+              </span>
+            )}
+          </div>
+          <div
+            data-testid="analytics-cumulative-kg-sold"
+            className="text-xl font-bold text-white font-mono mt-1 tabular-nums"
+          >
             {formatWeight(totalSoldKg)}
           </div>
           <span className="text-[11px] text-slate-500 mt-0.5 block">Bought: {formatWeight(totalPurchasedKg)}</span>
@@ -295,6 +314,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <span>Wallet:</span>
                 <span className="font-mono text-violet-300 tabular-nums">{formatCurrency(walletBalance)}</span>
               </div>
+              {heldUpBalance > 0 && (
+                <div className="flex justify-between text-amber-300 pt-1 border-t border-slate-700/40">
+                  <span>Held Up (Lent Out):</span>
+                  <span className="font-mono tabular-nums">{formatCurrency(heldUpBalance)}</span>
+                </div>
+              )}
             </div>
           </div>
 

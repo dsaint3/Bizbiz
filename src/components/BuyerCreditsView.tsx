@@ -40,7 +40,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
 
   // Payment modal state
   const [paymentAmount, setPaymentAmount] = useState<string>('');
-  const [paymentMode, setPaymentMode] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
+  const [paymentMode, setPaymentMode] = useState<'CASH' | 'BANK_UPI' | 'WALLET' | ''>('');
   const [referenceNo, setReferenceNo] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
   const [paymentError, setPaymentError] = useState<string | null>(null);
@@ -88,7 +88,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
     const remaining = roundMoney(sale.creditAmount - totalPaid);
     setSelectedSaleForPayment(sale);
     setPaymentAmount(remaining > 0 ? String(remaining) : '');
-    setPaymentMode('CASH');
+    setPaymentMode('');
     setReferenceNo('');
     setPaymentNotes('');
     setPaymentError(null);
@@ -101,6 +101,11 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
     const amt = roundMoney(parseFloat(paymentAmount) || 0);
     if (amt <= 0) {
       setPaymentError('Please enter a valid amount');
+      return;
+    }
+
+    if (!paymentMode) {
+      setPaymentError('Please choose Drawer, Bank Account, or Wallet before confirming.');
       return;
     }
 
@@ -422,7 +427,10 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
-                    onClick={() => setPaymentMode('CASH')}
+                    onClick={() => {
+                      setPaymentMode('CASH');
+                      setPaymentError(null);
+                    }}
                     className={`py-2 px-2 rounded-lg text-[11px] sm:text-xs font-semibold border transition-all cursor-pointer text-left ${
                       paymentMode === 'CASH'
                         ? 'bg-emerald-600 border-emerald-500 text-white'
@@ -436,7 +444,10 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPaymentMode('BANK_UPI')}
+                    onClick={() => {
+                      setPaymentMode('BANK_UPI');
+                      setPaymentError(null);
+                    }}
                     className={`py-2 px-2 rounded-lg text-[11px] sm:text-xs font-semibold border transition-all cursor-pointer text-left ${
                       paymentMode === 'BANK_UPI'
                         ? 'bg-blue-600 border-blue-500 text-white'
@@ -450,7 +461,10 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPaymentMode('WALLET')}
+                    onClick={() => {
+                      setPaymentMode('WALLET');
+                      setPaymentError(null);
+                    }}
                     className={`py-2 px-2 rounded-lg text-[11px] sm:text-xs font-semibold border transition-all cursor-pointer text-left ${
                       paymentMode === 'WALLET'
                         ? 'bg-violet-600 border-violet-500 text-white'
@@ -463,6 +477,11 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                     </div>
                   </button>
                 </div>
+                {!paymentMode && (
+                  <p className="text-[11px] text-amber-300 mt-1.5">
+                    Choose Drawer, Bank Account, or Wallet explicitly.
+                  </p>
+                )}
               </div>
 
               {paymentMode === 'BANK_UPI' && (
@@ -503,7 +522,12 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                 </button>
                 <button
                   type="submit"
-                  className="w-2/3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                  disabled={!paymentMode}
+                  className={`w-2/3 py-2 rounded-lg text-xs font-bold transition-colors ${
+                    !paymentMode
+                      ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
+                      : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                  }`}
                 >
                   Confirm & Update Ledger
                 </button>

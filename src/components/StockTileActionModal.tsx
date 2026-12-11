@@ -10,7 +10,13 @@ import {
   formatWeight,
   shiftLocalDateString,
 } from '../utils/tradingMath';
-import { roundMoney } from '../utils/treasuryMath';
+import { MoneyLocation } from '../types';
+import {
+  ALL_MONEY_LOCATIONS,
+  MONEY_LOCATION_LABELS,
+  getOwnCashAtLocation,
+  roundMoney,
+} from '../utils/treasuryMath';
 import {
   X,
   ShoppingBag,
@@ -51,6 +57,11 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
     buyerSales,
     manualMarketRates,
     buyersDirectory,
+    drawerCash,
+    bankBalance,
+    walletBalance,
+    loanCashByLocation,
+    buyerAdvanceCashByLocation,
     todayDate,
     addBuyerSale,
     recordBatchSpoilage,
@@ -75,6 +86,8 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
   // Spoiled tab state
   const [spoiledInput, setSpoiledInput] = useState<string>('');
   const [spoiledUnit, setSpoiledUnit] = useState<WeightUnit>('kg');
+  const [disposalFeeInput, setDisposalFeeInput] = useState<string>('');
+  const [disposalFeeLocation, setDisposalFeeLocation] = useState<MoneyLocation | ''>('');
   const [spoilageNotes, setSpoilageNotes] = useState<string>('');
 
   // Submission feedback
@@ -113,6 +126,8 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
 
     setSpoiledUnit('kg');
     setSpoiledInput('');
+    setDisposalFeeInput('');
+    setDisposalFeeLocation('');
     setSpoilageNotes('');
     setError(null);
     setCompletedMessage(null);
@@ -165,6 +180,21 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
 
   const spoiledWeightKg = parseWeightToKg(spoiledInput, spoiledUnit);
   const estimatedSpoilageLoss = roundMoney(spoiledWeightKg * tile.ratePerKg);
+  const parsedDisposalFee = roundMoney(Math.max(0, parseFloat(disposalFeeInput) || 0));
+  const locationTotals: Record<MoneyLocation, number> = {
+    DRAWER: drawerCash,
+    BANK: bankBalance,
+    WALLET: walletBalance,
+  };
+  const selectedDisposalSpendable = disposalFeeLocation
+    ? roundMoney(
+        Math.max(
+          0,
+          (locationTotals[disposalFeeLocation] || 0) -
+            (buyerAdvanceCashByLocation[disposalFeeLocation] || 0)
+        )
+      )
+    : 0;
 
   const selectedSavedBuyer =
     customerMode === 'SAVED_OR_CREDIT' && selectedBuyerName !== '__CUSTOM__'
@@ -302,12 +332,27 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
       return;
     }
 
+    if (parsedDisposalFee > 0) {
+      if (!disposalFeeLocation) {
+        setError('Please select which money location paid the disposal fee (Drawer, Bank Account, or Wallet).');
+        return;
+      }
+      if (parsedDisposalFee > selectedDisposalSpendable + 0.01) {
+        setError(
+          `Insufficient Own + Loan funds in ${MONEY_LOCATION_LABELS[disposalFeeLocation]} (Rs. ${selectedDisposalSpendable.toLocaleString('en-LK')} spendable).`
+        );
+        return;
+      }
+    }
+
     const res = recordBatchSpoilage({
       varietyId: tile.varietyId,
       itemName: tile.itemName,
       lotIds: tile.lotIds,
       spoiledWeightKg: Math.min(spoiledWeightKg, tile.remainingWeightKg),
       batchRatePerKg: tile.ratePerKg,
+      disposalCashFee: parsedDisposalFee > 0 ? parsedDisposalFee : undefined,
+      disposalFeeLocation: parsedDisposalFee > 0 && disposalFeeLocation ? disposalFeeLocation : undefined,
       notes: spoilageNotes,
     });
 
@@ -861,6 +906,13 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                 </form>
               ) : (
                 <form onSubmit={handleConfirmSpoilage} className="space-y-4">
+                  {/* Zero-Cash Isolation Banner */}
+                  <div
+                    data-testid="spoilage-zero-cash-banner"
+                    className="p-3 rounded-xl bg-amber-950/35 border border-amber-700/60 text-xs text-amber-100 leading-relaxed"
+                  >
+                    <strong className="text-amber-300">Stock &amp; Profit Only:</strong> Write-off reduces physical stock &amp; profit only — <span className="underline decoration-amber-400/70">NEVER subtracts from Cash, Bank, Wallet, or Base Capital</span> (unless you enter an optional cash disposal fee below).
+                  </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
@@ -944,6 +996,88 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Optional Disposal Cash Fee + Explicit Location Picker */}
+                  <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2.5">
+                    <div>
+                      <label
+                        htmlFor="batch-disposal-fee"
+                        className="block text-xs font-medium text-slate-300 mb-1"
+                      >
+                        Disposal Cash Fee (Rs., Optional)
+                      </label>
+                      <input
+                        id="batch-disposal-fee"
+                        data-testid="spoilage-disposal-fee-input"
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0"
+                        placeholder="0 (leave empty if no cash paid to haul/dispose)"
+                        value={disposalFeeInput}
+                        onChange={(e) => {
+                          setDisposalFeeInput(e.target.value);
+                          setError(null);
+                        }}
+                        className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white font-mono focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+
+                    {parsedDisposalFee > 0 && (
+                      <div className="space-y-1.5 pt-1 border-t border-slate-800">
+                        <span className="block text-[11px] font-semibold text-amber-300">
+                          Which location paid this disposal fee? *
+                        </span>
+                        <div className="grid grid-cols-3 gap-2">
+                          {ALL_MONEY_LOCATIONS.map((loc) => {
+                            const totalBal = locationTotals[loc] || 0;
+                            const loanBal = loanCashByLocation[loc] || 0;
+                            const advBal = buyerAdvanceCashByLocation[loc] || 0;
+                            const ownBal = getOwnCashAtLocation(totalBal, loanBal, advBal);
+                            const spendable = roundMoney(Math.max(0, totalBal - advBal));
+                            const selected = disposalFeeLocation === loc;
+                            return (
+                              <button
+                                key={loc}
+                                type="button"
+                                data-testid={`spoilage-fee-loc-${loc}`}
+                                onClick={() => {
+                                  setDisposalFeeLocation(loc);
+                                  setError(null);
+                                }}
+                                className={`p-2 rounded-lg border text-left text-xs transition-all cursor-pointer ${
+                                  selected
+                                    ? loc === 'DRAWER'
+                                      ? 'bg-emerald-600 border-emerald-400 text-white font-bold'
+                                      : loc === 'BANK'
+                                      ? 'bg-blue-600 border-blue-400 text-white font-bold'
+                                      : 'bg-violet-600 border-violet-400 text-white font-bold'
+                                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                }`}
+                              >
+                                <div className="font-bold">
+                                  {loc === 'BANK' ? 'Bank' : MONEY_LOCATION_LABELS[loc]}
+                                </div>
+                                <div className="text-[10px] font-mono tabular-nums opacity-90">
+                                  {formatCurrency(spendable)}
+                                </div>
+                                {advBal > 0 && (
+                                  <div className="text-[9px] font-mono text-cyan-300">
+                                    Own {formatCurrency(ownBal)}
+                                  </div>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {!disposalFeeLocation && (
+                          <p className="text-[11px] text-amber-300">
+                            Pick Drawer, Bank, or Wallet explicitly before submitting.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <div>
                     <label
                       htmlFor="batch-spoiled-notes"
@@ -971,9 +1105,17 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                       <span className="font-sans">Weight to Write Off:</span>
                       <span className="text-white font-semibold">{formatWeight(spoiledWeightKg)}</span>
                     </div>
+                    <div className="flex justify-between text-slate-400">
+                      <span className="font-sans">Liquid Cash / Base Capital Deducted:</span>
+                      <span className="text-emerald-400 font-semibold">
+                        {parsedDisposalFee > 0 && disposalFeeLocation
+                          ? `${formatCurrency(parsedDisposalFee)} (${MONEY_LOCATION_LABELS[disposalFeeLocation]})`
+                          : 'Rs. 0'}
+                      </span>
+                    </div>
                     <div className="flex justify-between pt-1.5 border-t border-slate-800 text-sm">
                       <span className="font-sans font-semibold text-rose-300">
-                        Spoilage Loss (Profit &amp; Capital):
+                        Spoilage Loss (Stock &amp; Profit):
                       </span>
                       <span
                         data-testid="batch-spoilage-loss"
@@ -995,7 +1137,12 @@ export const StockTileActionModal: React.FC<StockTileActionModalProps> = ({
                     <button
                       type="submit"
                       data-testid="batch-spoilage-submit"
-                      className="w-2/3 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs sm:text-sm font-bold cursor-pointer shadow"
+                      disabled={parsedDisposalFee > 0 && !disposalFeeLocation}
+                      className={`w-2/3 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow ${
+                        parsedDisposalFee > 0 && !disposalFeeLocation
+                          ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
+                          : 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
+                      }`}
                     >
                       Log Spoilage Loss (-{formatCurrency(estimatedSpoilageLoss)})
                     </button>

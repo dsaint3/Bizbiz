@@ -14,6 +14,13 @@ import {
   LoanRecord,
   LoanMovement,
   DailyCashHistoryEntry,
+  LoanCashByLocation,
+  LentLoanRecord,
+  LentLoanMovement,
+  DeveloperOverrides,
+  BuyerAdvanceRecord,
+  BuyerAdvanceMovement,
+  BuyerAdvanceCashByLocation,
 } from '../types';
 import { normalizeLegacyNamesInSnapshot } from './legacyNameCleanup';
 
@@ -48,6 +55,14 @@ export interface PersistedLedgerSnapshot {
   loans?: LoanRecord[];
   loanMovements?: LoanMovement[];
   dailyCashHistory?: DailyCashHistoryEntry[];
+  loanCashByLocation?: LoanCashByLocation;
+  heldUpBalance?: number;
+  lentLoans?: LentLoanRecord[];
+  lentLoanMovements?: LentLoanMovement[];
+  developerOverrides?: DeveloperOverrides;
+  buyerAdvances?: BuyerAdvanceRecord[];
+  buyerAdvanceMovements?: BuyerAdvanceMovement[];
+  buyerAdvanceCashByLocation?: BuyerAdvanceCashByLocation;
 }
 
 export interface StorageLike {
@@ -75,7 +90,68 @@ const LEGACY_KEYS = [
   'loans',
   'loanMovements',
   'dailyCashHistory',
+  'loanCashByLocation',
+  'heldUpBalance',
+  'lentLoans',
+  'lentLoanMovements',
+  'developerOverrides',
+  'buyerAdvances',
+  'buyerAdvanceMovements',
+  'buyerAdvanceCashByLocation',
 ] as const;
+
+export const DEFAULT_LOAN_CASH_BY_LOCATION: LoanCashByLocation = {
+  DRAWER: 0,
+  BANK: 0,
+  WALLET: 0,
+};
+
+export const DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION: BuyerAdvanceCashByLocation = {
+  DRAWER: 0,
+  BANK: 0,
+  WALLET: 0,
+};
+
+export const DEFAULT_DEVELOPER_OVERRIDES: DeveloperOverrides = {
+  enabled: false,
+  previousDaysProfitOverride: null,
+  baseCapitalOverride: null,
+  cumulativeKgSoldOverride: null,
+};
+
+function normalizeLoanCashByLocation(
+  raw: unknown,
+  drawerCash: number,
+  bankBalance: number,
+  walletBalance: number
+): LoanCashByLocation {
+  const obj = raw && typeof raw === 'object' ? (raw as Partial<LoanCashByLocation>) : {};
+  const clamp = (val: unknown, max: number) => {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return Math.round(Math.min(Math.max(0, max), num) * 100) / 100;
+  };
+  return {
+    DRAWER: clamp(obj.DRAWER, drawerCash),
+    BANK: clamp(obj.BANK, bankBalance),
+    WALLET: clamp(obj.WALLET, walletBalance),
+  };
+}
+
+function normalizeDeveloperOverrides(raw: unknown): DeveloperOverrides {
+  const obj = raw && typeof raw === 'object' ? (raw as Partial<DeveloperOverrides>) : {};
+  const optNum = (v: unknown): number | null => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+  };
+  return {
+    enabled: Boolean(obj.enabled),
+    previousDaysProfitOverride: optNum(obj.previousDaysProfitOverride),
+    baseCapitalOverride: optNum(obj.baseCapitalOverride),
+    cumulativeKgSoldOverride: optNum(obj.cumulativeKgSoldOverride),
+  };
+}
 
 export function createEmptyLedgerSnapshot(
   baseVarieties: ChiliVariety[]
@@ -104,6 +180,14 @@ export function createEmptyLedgerSnapshot(
     loans: [],
     loanMovements: [],
     dailyCashHistory: [],
+    loanCashByLocation: { ...DEFAULT_LOAN_CASH_BY_LOCATION },
+    heldUpBalance: 0,
+    lentLoans: [],
+    lentLoanMovements: [],
+    developerOverrides: { ...DEFAULT_DEVELOPER_OVERRIDES },
+    buyerAdvances: [],
+    buyerAdvanceMovements: [],
+    buyerAdvanceCashByLocation: { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION },
   };
 }
 
@@ -212,6 +296,44 @@ export function normalizeLedgerSnapshot(
     loans: Array.isArray(raw.loans) ? raw.loans : [],
     loanMovements: Array.isArray(raw.loanMovements) ? raw.loanMovements : [],
     dailyCashHistory: Array.isArray(raw.dailyCashHistory) ? raw.dailyCashHistory : [],
+    loanCashByLocation: normalizeLoanCashByLocation(
+      raw.loanCashByLocation,
+      typeof raw.drawerCash === 'number' ? raw.drawerCash : 0,
+      typeof raw.bankBalance === 'number' ? raw.bankBalance : 0,
+      typeof raw.walletBalance === 'number' ? raw.walletBalance : 0
+    ),
+    heldUpBalance:
+      typeof raw.heldUpBalance === 'number' && Number.isFinite(raw.heldUpBalance)
+        ? Math.max(0, Math.round(raw.heldUpBalance * 100) / 100)
+        : 0,
+    lentLoans: Array.isArray(raw.lentLoans) ? raw.lentLoans : [],
+    lentLoanMovements: Array.isArray(raw.lentLoanMovements) ? raw.lentLoanMovements : [],
+    developerOverrides: normalizeDeveloperOverrides(raw.developerOverrides),
+    buyerAdvances: Array.isArray(raw.buyerAdvances) ? raw.buyerAdvances : [],
+    buyerAdvanceMovements: Array.isArray(raw.buyerAdvanceMovements) ? raw.buyerAdvanceMovements : [],
+    buyerAdvanceCashByLocation: (() => {
+      const loan = normalizeLoanCashByLocation(
+        raw.loanCashByLocation,
+        typeof raw.drawerCash === 'number' ? raw.drawerCash : 0,
+        typeof raw.bankBalance === 'number' ? raw.bankBalance : 0,
+        typeof raw.walletBalance === 'number' ? raw.walletBalance : 0
+      );
+      const src =
+        raw.buyerAdvanceCashByLocation && typeof raw.buyerAdvanceCashByLocation === 'object'
+          ? (raw.buyerAdvanceCashByLocation as Partial<BuyerAdvanceCashByLocation>)
+          : {};
+      const clampAdv = (val: unknown, total: number, loanAmt: number) => {
+        const num = Number(val);
+        if (!Number.isFinite(num) || num <= 0) return 0;
+        const maxAvail = Math.max(0, Math.round((total - loanAmt) * 100) / 100);
+        return Math.round(Math.min(maxAvail, num) * 100) / 100;
+      };
+      return {
+        DRAWER: clampAdv(src.DRAWER, typeof raw.drawerCash === 'number' ? raw.drawerCash : 0, loan.DRAWER),
+        BANK: clampAdv(src.BANK, typeof raw.bankBalance === 'number' ? raw.bankBalance : 0, loan.BANK),
+        WALLET: clampAdv(src.WALLET, typeof raw.walletBalance === 'number' ? raw.walletBalance : 0, loan.WALLET),
+      };
+    })(),
   };
   return normalizeLegacyNamesInSnapshot(normalized);
 }
@@ -238,7 +360,18 @@ export function isValidLedgerSnapshot(data: unknown): data is PersistedLedgerSna
     (candidate.manualMarketRates === undefined || Array.isArray(candidate.manualMarketRates)) &&
     (candidate.loans === undefined || Array.isArray(candidate.loans)) &&
     (candidate.loanMovements === undefined || Array.isArray(candidate.loanMovements)) &&
-    (candidate.dailyCashHistory === undefined || Array.isArray(candidate.dailyCashHistory))
+    (candidate.dailyCashHistory === undefined || Array.isArray(candidate.dailyCashHistory)) &&
+    (candidate.loanCashByLocation === undefined ||
+      (typeof candidate.loanCashByLocation === 'object' && candidate.loanCashByLocation !== null)) &&
+    (candidate.heldUpBalance === undefined || typeof candidate.heldUpBalance === 'number') &&
+    (candidate.lentLoans === undefined || Array.isArray(candidate.lentLoans)) &&
+    (candidate.lentLoanMovements === undefined || Array.isArray(candidate.lentLoanMovements)) &&
+    (candidate.developerOverrides === undefined ||
+      (typeof candidate.developerOverrides === 'object' && candidate.developerOverrides !== null)) &&
+    (candidate.buyerAdvances === undefined || Array.isArray(candidate.buyerAdvances)) &&
+    (candidate.buyerAdvanceMovements === undefined || Array.isArray(candidate.buyerAdvanceMovements)) &&
+    (candidate.buyerAdvanceCashByLocation === undefined ||
+      (typeof candidate.buyerAdvanceCashByLocation === 'object' && candidate.buyerAdvanceCashByLocation !== null))
   );
 }
 
@@ -364,6 +497,26 @@ export function readSnapshotFromLocalStorage(
       loans: readKey('loans', fallbackDefaults.loans ?? []),
       loanMovements: readKey('loanMovements', fallbackDefaults.loanMovements ?? []),
       dailyCashHistory: readKey('dailyCashHistory', fallbackDefaults.dailyCashHistory ?? []),
+      loanCashByLocation: readKey(
+        'loanCashByLocation',
+        fallbackDefaults.loanCashByLocation ?? { ...DEFAULT_LOAN_CASH_BY_LOCATION }
+      ),
+      heldUpBalance: readKey('heldUpBalance', fallbackDefaults.heldUpBalance ?? 0),
+      lentLoans: readKey('lentLoans', fallbackDefaults.lentLoans ?? []),
+      lentLoanMovements: readKey('lentLoanMovements', fallbackDefaults.lentLoanMovements ?? []),
+      developerOverrides: readKey(
+        'developerOverrides',
+        fallbackDefaults.developerOverrides ?? { ...DEFAULT_DEVELOPER_OVERRIDES }
+      ),
+      buyerAdvances: readKey('buyerAdvances', fallbackDefaults.buyerAdvances ?? []),
+      buyerAdvanceMovements: readKey(
+        'buyerAdvanceMovements',
+        fallbackDefaults.buyerAdvanceMovements ?? []
+      ),
+      buyerAdvanceCashByLocation: readKey(
+        'buyerAdvanceCashByLocation',
+        fallbackDefaults.buyerAdvanceCashByLocation ?? { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION }
+      ),
     };
 
     return isValidLedgerSnapshot(assembled) ? normalizeLedgerSnapshot(assembled) : null;
@@ -407,6 +560,35 @@ export function writeSnapshotToLocalStorage(
     storage.setItem(
       `${LEGACY_STORAGE_PREFIX}_dailyCashHistory`,
       JSON.stringify(snapshot.dailyCashHistory ?? [])
+    );
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_loanCashByLocation`,
+      JSON.stringify(snapshot.loanCashByLocation ?? DEFAULT_LOAN_CASH_BY_LOCATION)
+    );
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_heldUpBalance`,
+      JSON.stringify(snapshot.heldUpBalance ?? 0)
+    );
+    storage.setItem(`${LEGACY_STORAGE_PREFIX}_lentLoans`, JSON.stringify(snapshot.lentLoans ?? []));
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_lentLoanMovements`,
+      JSON.stringify(snapshot.lentLoanMovements ?? [])
+    );
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_developerOverrides`,
+      JSON.stringify(snapshot.developerOverrides ?? DEFAULT_DEVELOPER_OVERRIDES)
+    );
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_buyerAdvances`,
+      JSON.stringify(snapshot.buyerAdvances ?? [])
+    );
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_buyerAdvanceMovements`,
+      JSON.stringify(snapshot.buyerAdvanceMovements ?? [])
+    );
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_buyerAdvanceCashByLocation`,
+      JSON.stringify(snapshot.buyerAdvanceCashByLocation ?? DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION)
     );
     return true;
   } catch (err) {

@@ -53,6 +53,9 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
     stockLots,
     loans,
     loanMovements,
+    lentLoans,
+    lentLoanMovements,
+    buyerAdvances,
     varieties,
     deleteFarmerPurchase,
     deleteBuyerSale,
@@ -60,9 +63,12 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
     deleteShrinkageLog,
     deleteMoneyTransfer,
     deleteCapitalDeposit,
+    deleteCapitalWithdrawal,
+    deleteBuyerAdvance,
     deleteProfitPayout,
     deleteLoan,
     deleteLoanMovement,
+    deleteLentLoan,
   } = useChili();
 
   const [filterType, setFilterType] = useState<RecordsFilterTab>('ALL');
@@ -83,6 +89,9 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
       stockLots,
       loans,
       loanMovements,
+      lentLoans,
+      lentLoanMovements,
+      buyerAdvances,
     });
   }, [
     farmerPurchases,
@@ -94,6 +103,9 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
     stockLots,
     loans,
     loanMovements,
+    lentLoans,
+    lentLoanMovements,
+    buyerAdvances,
   ]);
 
   const tabCounts = useMemo(() => {
@@ -161,6 +173,14 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
       setEditingEntry({ kind: 'OPERATING_EXPENSE', expense: row.cashTx });
     } else if (row.kind === 'CAPITAL_IN' && row.cashTx) {
       setEditingEntry({ kind: 'CAPITAL_IN', capitalTx: row.cashTx });
+    } else if (row.kind === 'CAPITAL_OUT' && row.cashTx) {
+      setEditingEntry({ kind: 'CAPITAL_OUT', capitalOutTx: row.cashTx });
+    } else if (row.kind === 'BUYER_ADVANCE_IN') {
+      if (row.buyerAdvance) {
+        setEditingEntry({ kind: 'BUYER_ADVANCE', buyerAdvance: row.buyerAdvance });
+      } else {
+        setFeedback({ type: 'error', message: 'Buyer Advance record details could not be found for editing.' });
+      }
     } else if (row.kind === 'TRANSFER' && row.transfer) {
       setEditingEntry({ kind: 'TRANSFER', transfer: row.transfer });
     } else if (row.kind === 'MOISTURE_LOSS' && row.shrinkage) {
@@ -203,6 +223,12 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
       case 'CAPITAL_IN':
         res = deleteCapitalDeposit(deletingEntry.entityId);
         break;
+      case 'CAPITAL_OUT':
+        res = deleteCapitalWithdrawal(deletingEntry.cashTx?.id || deletingEntry.entityId);
+        break;
+      case 'BUYER_ADVANCE_IN':
+        res = deleteBuyerAdvance(deletingEntry.buyerAdvance?.id || deletingEntry.entityId);
+        break;
       case 'PROFIT_PAYOUT':
         res = deleteProfitPayout(deletingEntry.entityId);
         break;
@@ -213,6 +239,15 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
       case 'LOAN_REPAYMENT':
         res = deleteLoanMovement(deletingEntry.entityId);
         break;
+      case 'LENT_OUT':
+      case 'LENT_REPAYMENT': {
+        const lentId =
+          deletingEntry.lentLoan?.id ||
+          deletingEntry.lentLoanMovement?.lentLoanId ||
+          deletingEntry.entityId;
+        res = deleteLentLoan(lentId);
+        break;
+      }
     }
 
     setDeletingEntry(null);
@@ -270,6 +305,20 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
             <span>Capital</span>
           </span>
         );
+      case 'CAPITAL_OUT':
+        return (
+          <span className={`${baseCls} bg-rose-950/70 text-rose-300 border-rose-800/60`}>
+            <Landmark className="w-3 h-3 shrink-0" />
+            <span>Capital Out</span>
+          </span>
+        );
+      case 'BUYER_ADVANCE_IN':
+        return (
+          <span className={`${baseCls} bg-cyan-950/70 text-cyan-300 border-cyan-700/60`}>
+            <HandCoins className="w-3 h-3 shrink-0" />
+            <span>Buyer Advance</span>
+          </span>
+        );
       case 'PROFIT_PAYOUT':
         return (
           <span className={`${baseCls} bg-amber-950/70 text-amber-300 border-amber-700/60`}>
@@ -298,11 +347,31 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
             <span>Loan Repay</span>
           </span>
         );
+      case 'LENT_OUT':
+        return (
+          <span className={`${baseCls} bg-amber-950/70 text-amber-300 border-amber-700/60`}>
+            <ArrowUpRight className="w-3 h-3 shrink-0" />
+            <span>Lent Out</span>
+          </span>
+        );
+      case 'LENT_REPAYMENT':
+        return (
+          <span className={`${baseCls} bg-emerald-950/70 text-emerald-300 border-emerald-700/60`}>
+            <ArrowDownLeft className="w-3 h-3 shrink-0" />
+            <span>Lent In</span>
+          </span>
+        );
     }
   };
 
   const formatSignedAmount = (row: UnifiedRecordEntry): { text: string; cls: string } => {
-    if (row.kind === 'SALE' || row.kind === 'CAPITAL_IN' || row.kind === 'LOAN_ALLOCATION') {
+    if (
+      row.kind === 'SALE' ||
+      row.kind === 'CAPITAL_IN' ||
+      row.kind === 'BUYER_ADVANCE_IN' ||
+      row.kind === 'LOAN_ALLOCATION' ||
+      row.kind === 'LENT_REPAYMENT'
+    ) {
       return { text: `+${formatCurrency(row.amount)}`, cls: 'text-emerald-400' };
     }
     if (row.kind === 'TRANSFER' || row.kind === 'LOAN') {
@@ -328,6 +397,10 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
         return `Deleting this transfer (${entry.title}, ${formatCurrency(entry.amount)}) will return funds to the source account and deduct them from the destination account.`;
       case 'CAPITAL_IN':
         return `Deleting this Capital Deposit (${formatCurrency(entry.amount)}) will subtract it from ${entry.locationLabel || 'the account'} and reduce Base Capital.`;
+      case 'CAPITAL_OUT':
+        return `Deleting this Capital Return / Withdrawal (${formatCurrency(entry.amount)}) will return Own Cash to ${entry.locationLabel || 'the account'} and restore Net Base Capital.`;
+      case 'BUYER_ADVANCE_IN':
+        return `Deleting this Buyer Advance (${formatCurrency(entry.amount)}) is only allowed if no stock purchases or delivery bills are still linked to it, and will remove its remaining cash from ${entry.locationLabel || 'the account'}.`;
       case 'PROFIT_PAYOUT':
         return `Deleting this Profit Payout (${formatCurrency(entry.amount)}) will return cash to ${entry.locationLabel || 'the account'} and reduce Total Paid Out.`;
       case 'LOAN':
@@ -336,6 +409,9 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
         return `Deleting this loan allocation (${formatCurrency(entry.amount)}) will deduct it back from ${entry.locationLabel || 'the location'} and restore Unallocated Loan Balance.`;
       case 'LOAN_REPAYMENT':
         return `Deleting this loan repayment (${formatCurrency(entry.amount)}) will return the cash to ${entry.locationLabel || 'the location'} and restore the Remaining Loan Balance.`;
+      case 'LENT_OUT':
+      case 'LENT_REPAYMENT':
+        return `Deleting this Held Up lent-loan record (${entry.title}) will remove the entire lent-out loan and reverse its cash movements.`;
     }
   };
 
@@ -562,15 +638,17 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
                               <span>Receipt</span>
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => openEditForRow(row)}
-                            aria-label={`Edit ${row.kind.toLowerCase()} ${row.title}`}
-                            className="px-2.5 py-1.5 bg-slate-800 hover:bg-emerald-600/20 text-emerald-300 border border-emerald-700/60 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                            <span>Edit</span>
-                          </button>
+                          {row.kind !== 'LENT_OUT' && row.kind !== 'LENT_REPAYMENT' && (
+                            <button
+                              type="button"
+                              onClick={() => openEditForRow(row)}
+                              aria-label={`Edit ${row.kind.toLowerCase()} ${row.title}`}
+                              className="px-2.5 py-1.5 bg-slate-800 hover:bg-emerald-600/20 text-emerald-300 border border-emerald-700/60 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setDeletingEntry(row)}
@@ -654,15 +732,17 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
                             <span>Receipt</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => openEditForRow(row)}
-                          aria-label={`Edit ${row.kind.toLowerCase()} ${row.title}`}
-                          className="px-2.5 py-1.5 bg-slate-800 hover:bg-emerald-600/20 text-emerald-300 border border-emerald-700/60 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </button>
+                        {row.kind !== 'LENT_OUT' && row.kind !== 'LENT_REPAYMENT' && (
+                          <button
+                            type="button"
+                            onClick={() => openEditForRow(row)}
+                            aria-label={`Edit ${row.kind.toLowerCase()} ${row.title}`}
+                            className="px-2.5 py-1.5 bg-slate-800 hover:bg-emerald-600/20 text-emerald-300 border border-emerald-700/60 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setDeletingEntry(row)}

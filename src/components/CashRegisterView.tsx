@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency } from '../utils/tradingMath';
 import { CashTransaction, LoanMovement, MoneyLocation, MoneyTransfer } from '../types';
-import { EXPENSE_CATEGORIES, MONEY_LOCATION_LABELS, channelToLocation, roundMoney } from '../utils/treasuryMath';
+import { ALL_MONEY_LOCATIONS, EXPENSE_CATEGORIES, MONEY_LOCATION_LABELS, channelToLocation, getOwnCashAtLocation, roundMoney } from '../utils/treasuryMath';
 import { buildEodBackupFilename } from '../utils/ledgerStorage';
 import { formatTime24h, formatTransferSnapshotLine, sortRecordsNewestFirst } from '../utils/recordsFeed';
 import { handleFocusCenterScroll } from '../utils/scrollHelpers';
@@ -10,6 +10,7 @@ import { MoneyLocationModal } from './MoneyLocationModal';
 import { DailyExpenseModal } from './DailyExpenseModal';
 import { EditEntryModal, EditableLedgerEntry } from './EditEntryModal';
 import { LoansModal } from './LoansModal';
+import { BuyerAdvanceModal } from './BuyerAdvanceModal';
 import {
   Wallet,
   Calculator,
@@ -25,11 +26,15 @@ import {
   Trash2,
   HandCoins,
   CalendarClock,
+  Briefcase,
+  RotateCcw,
 } from 'lucide-react';
 
 type CashRegisterDeleteTarget =
   | { kind: 'EXPENSE'; tx: CashTransaction }
   | { kind: 'CAPITAL_IN'; tx: CashTransaction }
+  | { kind: 'CAPITAL_OUT'; tx: CashTransaction }
+  | { kind: 'BUYER_ADVANCE_IN'; id: string; tx: CashTransaction }
   | { kind: 'TRANSFER'; id: string; amount: number; label: string; date: string }
   | { kind: 'PAYOUT'; id: string; amount: number; label: string; date: string }
   | { kind: 'PURCHASE'; id: string; amount: number; label: string; date: string }
@@ -49,11 +54,20 @@ export const CashRegisterView: React.FC = () => {
     profitPayouts,
     loans,
     loanMovements,
+    loanCashByLocation,
+    buyerAdvances,
+    buyerAdvanceCashByLocation,
+    unspentBuyerAdvances,
+    heldUpBalance,
+    lentLoans,
     dailyCashHistory,
     recordCashExpense,
     deleteCashExpense,
     recordCapitalInjection,
     deleteCapitalDeposit,
+    recordCapitalWithdrawal,
+    deleteCapitalWithdrawal,
+    deleteBuyerAdvance,
     deleteMoneyTransfer,
     deleteProfitPayout,
     deleteFarmerPurchase,
@@ -67,6 +81,8 @@ export const CashRegisterView: React.FC = () => {
 
   const [logMode, setLogMode] = useState<'DAYBOOK' | 'TRANSFERS' | 'DAILY_HISTORY'>('DAYBOOK');
   const [isLoansOpen, setIsLoansOpen] = useState(false);
+  const [loansInitialTab, setLoansInitialTab] = useState<'BORROWED' | 'LENT_OUT'>('BORROWED');
+  const [isBuyerAdvanceOpen, setIsBuyerAdvanceOpen] = useState(false);
 
   // Opened Money Location modal (hosts Send & Fill actions inside each location)
   const [openedLocation, setOpenedLocation] = useState<MoneyLocation | null>(null);
@@ -79,11 +95,20 @@ export const CashRegisterView: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<CashRegisterDeleteTarget | null>(null);
   const [expenseFeedback, setExpenseFeedback] = useState<string | null>(null);
 
-  // Capital in modal
+  // Capital in modal (explicit selection — zero silent Drawer fallback)
   const [isCapitalInOpen, setIsCapitalInOpen] = useState(false);
   const [capitalAmount, setCapitalAmount] = useState<string>('');
-  const [capitalMode, setCapitalMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET'>('CASH_DRAWER');
-  const [capitalDesc, setCapitalDesc] = useState('Personal cash addition to drawer');
+  const [capitalMode, setCapitalMode] = useState<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' | ''>('');
+  const [capitalDesc, setCapitalDesc] = useState('Personal cash addition');
+  const [capitalInError, setCapitalInError] = useState<string | null>(null);
+
+  // Return Capital (Capital Withdrawal) modal
+  const [isCapitalOutOpen, setIsCapitalOutOpen] = useState(false);
+  const [capitalOutAmount, setCapitalOutAmount] = useState<string>('');
+  const [capitalOutLocation, setCapitalOutLocation] = useState<MoneyLocation | ''>('');
+  const [capitalOutDate, setCapitalOutDate] = useState<string>(todayDate);
+  const [capitalOutDesc, setCapitalOutDesc] = useState<string>('Returning Base Capital');
+  const [capitalOutError, setCapitalOutError] = useState<string | null>(null);
 
   // EOD Denomination modal
   const [isEodOpen, setIsEodOpen] = useState(false);
@@ -146,6 +171,14 @@ export const CashRegisterView: React.FC = () => {
       setEditingEntry({ kind: 'CAPITAL_IN', capitalTx: tx });
       return;
     }
+    if (tx.type === 'CAPITAL_OUT') {
+      setEditingEntry({ kind: 'CAPITAL_OUT', capitalOutTx: tx });
+      return;
+    }
+    if (tx.type === 'BUYER_ADVANCE_IN') {
+      setIsBuyerAdvanceOpen(true);
+      return;
+    }
     if (tx.type === 'TRANSFER') {
       setEditingEntry({ kind: 'TRANSFER', transfer: buildTransferForTx(tx) });
       return;
@@ -200,6 +233,14 @@ export const CashRegisterView: React.FC = () => {
     }
     if (tx.type === 'CAPITAL_IN') {
       setDeleteTarget({ kind: 'CAPITAL_IN', tx });
+      return;
+    }
+    if (tx.type === 'CAPITAL_OUT') {
+      setDeleteTarget({ kind: 'CAPITAL_OUT', tx });
+      return;
+    }
+    if (tx.type === 'BUYER_ADVANCE_IN' && tx.relatedEntityId) {
+      setDeleteTarget({ kind: 'BUYER_ADVANCE_IN', id: tx.relatedEntityId, tx });
       return;
     }
     if (tx.type === 'TRANSFER') {
@@ -264,10 +305,14 @@ export const CashRegisterView: React.FC = () => {
     if (
       tx.type === 'OPERATING_EXPENSE' ||
       tx.type === 'CAPITAL_IN' ||
+      tx.type === 'CAPITAL_OUT' ||
       tx.type === 'TRANSFER' ||
       tx.type === 'PROFIT_PAYOUT'
     ) {
       return true;
+    }
+    if (tx.type === 'BUYER_ADVANCE_IN' && tx.relatedEntityId) {
+      return (buyerAdvances || []).some((a) => a.id === tx.relatedEntityId);
     }
     if (tx.type === 'LOAN_ALLOCATION' || tx.type === 'LOAN_REPAYMENT') {
       return (loanMovements || []).some(
@@ -297,6 +342,12 @@ export const CashRegisterView: React.FC = () => {
       case 'CAPITAL_IN':
         res = deleteCapitalDeposit(deleteTarget.tx.id);
         break;
+      case 'CAPITAL_OUT':
+        res = deleteCapitalWithdrawal(deleteTarget.tx.id);
+        break;
+      case 'BUYER_ADVANCE_IN':
+        res = deleteBuyerAdvance(deleteTarget.id);
+        break;
       case 'TRANSFER':
         res = deleteMoneyTransfer(deleteTarget.id);
         break;
@@ -322,11 +373,48 @@ export const CashRegisterView: React.FC = () => {
 
   const handleCapitalSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setCapitalInError(null);
     const amt = roundMoney(parseFloat(capitalAmount) || 0);
-    if (amt <= 0) return;
+    if (amt <= 0) {
+      setCapitalInError('Amount must be greater than zero.');
+      return;
+    }
+    if (!capitalMode) {
+      setCapitalInError('Please select a destination location (Drawer, Bank, or Wallet).');
+      return;
+    }
     recordCapitalInjection(amt, capitalMode, capitalDesc);
     setIsCapitalInOpen(false);
     setCapitalAmount('');
+    setCapitalMode('');
+  };
+
+  const handleCapitalOutSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setCapitalOutError(null);
+    const amt = roundMoney(parseFloat(capitalOutAmount) || 0);
+    if (amt <= 0) {
+      setCapitalOutError('Withdrawal amount must be greater than zero.');
+      return;
+    }
+    if (!capitalOutLocation) {
+      setCapitalOutError('Please select which bucket is returning capital (Drawer, Bank, or Wallet).');
+      return;
+    }
+    const res = recordCapitalWithdrawal({
+      location: capitalOutLocation,
+      amount: amt,
+      date: capitalOutDate || todayDate,
+      description: capitalOutDesc,
+    });
+    if (!res.success) {
+      setCapitalOutError(res.message);
+      return;
+    }
+    setIsCapitalOutOpen(false);
+    setCapitalOutAmount('');
+    setCapitalOutLocation('');
+    setExpenseFeedback(res.message);
   };
 
   const handleEodSubmit = (e: React.FormEvent) => {
@@ -407,6 +495,10 @@ export const CashRegisterView: React.FC = () => {
     () => (loans || []).filter((l) => l.status !== 'SETTLED' && l.remainingBalance > 0),
     [loans]
   );
+  const activeLentLoans = useMemo(
+    () => (lentLoans || []).filter((l) => l.status !== 'SETTLED' && l.remainingBalance > 0),
+    [lentLoans]
+  );
   const totalLoanOwed = useMemo(
     () => (loans || []).reduce((acc, l) => acc + (l.remainingBalance || 0), 0),
     [loans]
@@ -437,11 +529,29 @@ export const CashRegisterView: React.FC = () => {
             <span>Expenses</span>
           </button>
           <button
-            onClick={() => setIsCapitalInOpen(true)}
+            onClick={() => {
+              setCapitalMode('');
+              setCapitalInError(null);
+              setIsCapitalInOpen(true);
+            }}
             className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-700"
           >
             <PlusCircle className="w-3.5 h-3.5 text-emerald-400" />
             <span>Deposit Capital</span>
+          </button>
+          <button
+            type="button"
+            data-testid="open-return-capital-btn"
+            onClick={() => {
+              setCapitalOutLocation('');
+              setCapitalOutDate(todayDate);
+              setCapitalOutError(null);
+              setIsCapitalOutOpen(true);
+            }}
+            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-amber-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border border-amber-500/40"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+            <span>Return Capital</span>
           </button>
           <button
             onClick={() => {
@@ -459,12 +569,15 @@ export const CashRegisterView: React.FC = () => {
         </div>
       </div>
 
-      {/* Standalone Loans Bar & Daily Cash History Shortcut (Sits Above Money Locations) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" data-testid="loans-section-bar">
+      {/* Standalone Loans, Buyer Advances & Daily Cash History Shortcuts */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" data-testid="loans-section-bar">
         <button
           type="button"
           data-testid="open-loans-btn"
-          onClick={() => setIsLoansOpen(true)}
+          onClick={() => {
+            setLoansInitialTab('BORROWED');
+            setIsLoansOpen(true);
+          }}
           className="bg-slate-900 hover:bg-slate-800/90 border border-amber-500/40 hover:border-amber-400/70 rounded-xl p-3.5 text-left transition-colors cursor-pointer flex items-center justify-between gap-3"
         >
           <div className="flex items-center gap-3 min-w-0">
@@ -475,15 +588,42 @@ export const CashRegisterView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="text-sm font-bold text-white">Loans</span>
                 <span className="text-[11px] font-mono text-amber-300">
-                  {activeLoans.length} active
+                  {activeLoans.length} in · {activeLentLoans.length} lent
                 </span>
               </div>
               <div className="text-[11px] text-slate-400 font-mono truncate">
-                Owed: {formatCurrency(totalLoanOwed)} · Unallocated: {formatCurrency(totalLoanUnallocated)}
+                Owed: {formatCurrency(totalLoanOwed)} · Unallocated: {formatCurrency(totalLoanUnallocated)} · Held Up: {formatCurrency(heldUpBalance)}
               </div>
             </div>
           </div>
           <span className="text-xs font-bold text-amber-300 shrink-0">
+            Manage →
+          </span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="open-buyer-advances-btn"
+          onClick={() => setIsBuyerAdvanceOpen(true)}
+          className="bg-slate-900 hover:bg-slate-800/90 border border-cyan-500/40 hover:border-cyan-400/70 rounded-xl p-3.5 text-left transition-colors cursor-pointer flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
+              <Briefcase className="w-4 h-4 text-cyan-400" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-white">Buyer Advances</span>
+                <span className="text-[11px] font-mono text-cyan-300">
+                  {(buyerAdvances || []).filter((a) => a.status !== 'SETTLED').length} active
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-400 font-mono truncate">
+                Earmarked Cash: {formatCurrency(unspentBuyerAdvances)}
+              </div>
+            </div>
+          </div>
+          <span className="text-xs font-bold text-cyan-300 shrink-0">
             Manage →
           </span>
         </button>
@@ -497,11 +637,11 @@ export const CashRegisterView: React.FC = () => {
               .getElementById('daybook-history-panel')
               ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }}
-          className="bg-slate-900 hover:bg-slate-800/90 border border-cyan-500/35 hover:border-cyan-400/70 rounded-xl p-3.5 text-left transition-colors cursor-pointer flex items-center justify-between gap-3"
+          className="bg-slate-900 hover:bg-slate-800/90 border border-emerald-500/35 hover:border-emerald-400/70 rounded-xl p-3.5 text-left transition-colors cursor-pointer flex items-center justify-between gap-3 sm:col-span-2 lg:col-span-1"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
-              <CalendarClock className="w-4 h-4 text-cyan-400" />
+            <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+              <CalendarClock className="w-4 h-4 text-emerald-400" />
             </div>
             <div className="min-w-0">
               <div className="text-sm font-bold text-white">Daily Cash History</div>
@@ -510,104 +650,235 @@ export const CashRegisterView: React.FC = () => {
               </div>
             </div>
           </div>
-          <span className="text-xs font-bold text-cyan-300 shrink-0">
+          <span className="text-xs font-bold text-emerald-300 shrink-0">
             View →
           </span>
         </button>
       </div>
 
-      {/* 3 Money Location Cards: Drawer, Bank Account, Wallet */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      {/* 4 Money Location Cards: Drawer, Bank Account, Wallet, Held Up */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         {/* Drawer */}
-        <div
-          role="button"
-          tabIndex={0}
-          data-testid="location-card-DRAWER"
-          onClick={() => openLocationModal('DRAWER', 'SEND')}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              openLocationModal('DRAWER', 'SEND');
-            }
-          }}
-          className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-emerald-500/50 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Banknote className="w-4 h-4 text-emerald-400" />
-              <span className="text-sm font-bold text-white">Drawer</span>
+        {(() => {
+          const loanBal = loanCashByLocation.DRAWER || 0;
+          const advBal = buyerAdvanceCashByLocation.DRAWER || 0;
+          const ownBal = getOwnCashAtLocation(drawerCash, loanBal, advBal);
+          return (
+            <div
+              role="button"
+              tabIndex={0}
+              data-testid="location-card-DRAWER"
+              onClick={() => openLocationModal('DRAWER', 'SEND')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openLocationModal('DRAWER', 'SEND');
+                }
+              }}
+              className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-emerald-500/50 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Banknote className="w-4 h-4 text-emerald-400" />
+                  <span className="text-sm font-bold text-white">Drawer</span>
+                </div>
+                <span className="text-[11px] font-semibold text-emerald-400 group-hover:underline">
+                  Send / Fill →
+                </span>
+              </div>
+              <div
+                data-testid="balance-DRAWER"
+                className="text-2xl font-bold text-emerald-400 font-mono mt-1.5 tabular-nums"
+              >
+                {formatCurrency(drawerCash)}
+              </div>
+              <div className="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums">
+                <span data-testid="own-cash-DRAWER" className="text-slate-300">
+                  Own Cash: <strong className="text-white">{formatCurrency(ownBal)}</strong>
+                </span>
+                <span
+                  data-testid="loan-cash-DRAWER"
+                  className={
+                    loanBal > 0
+                      ? 'px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 font-semibold'
+                      : 'text-slate-500'
+                  }
+                >
+                  Loan Money: {formatCurrency(loanBal)}
+                </span>
+                {advBal > 0 && (
+                  <span
+                    data-testid="adv-cash-DRAWER"
+                    className="px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/60 text-cyan-300 font-semibold"
+                  >
+                    Buyer Adv: {formatCurrency(advBal)}
+                  </span>
+                )}
+              </div>
             </div>
-            <span className="text-[11px] font-semibold text-emerald-400 group-hover:underline">
-              Open · Send / Fill →
-            </span>
-          </div>
-          <div
-            data-testid="balance-DRAWER"
-            className="text-2xl font-bold text-emerald-400 font-mono mt-1.5 tabular-nums"
-          >
-            {formatCurrency(drawerCash)}
-          </div>
-        </div>
+          );
+        })()}
 
         {/* Bank Account */}
-        <div
-          role="button"
-          tabIndex={0}
-          data-testid="location-card-BANK"
-          onClick={() => openLocationModal('BANK', 'SEND')}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              openLocationModal('BANK', 'SEND');
-            }
-          }}
-          className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-blue-500/50 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Landmark className="w-4 h-4 text-blue-400" />
-              <span className="text-sm font-bold text-white">Bank Account</span>
+        {(() => {
+          const loanBal = loanCashByLocation.BANK || 0;
+          const advBal = buyerAdvanceCashByLocation.BANK || 0;
+          const ownBal = getOwnCashAtLocation(bankBalance, loanBal, advBal);
+          return (
+            <div
+              role="button"
+              tabIndex={0}
+              data-testid="location-card-BANK"
+              onClick={() => openLocationModal('BANK', 'SEND')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openLocationModal('BANK', 'SEND');
+                }
+              }}
+              className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-blue-500/50 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Landmark className="w-4 h-4 text-blue-400" />
+                  <span className="text-sm font-bold text-white">Bank Account</span>
+                </div>
+                <span className="text-[11px] font-semibold text-blue-400 group-hover:underline">
+                  Send / Fill →
+                </span>
+              </div>
+              <div
+                data-testid="balance-BANK"
+                className="text-2xl font-bold text-blue-400 font-mono mt-1.5 tabular-nums"
+              >
+                {formatCurrency(bankBalance)}
+              </div>
+              <div className="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums">
+                <span data-testid="own-cash-BANK" className="text-slate-300">
+                  Own Cash: <strong className="text-white">{formatCurrency(ownBal)}</strong>
+                </span>
+                <span
+                  data-testid="loan-cash-BANK"
+                  className={
+                    loanBal > 0
+                      ? 'px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 font-semibold'
+                      : 'text-slate-500'
+                  }
+                >
+                  Loan Money: {formatCurrency(loanBal)}
+                </span>
+                {advBal > 0 && (
+                  <span
+                    data-testid="adv-cash-BANK"
+                    className="px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/60 text-cyan-300 font-semibold"
+                  >
+                    Buyer Adv: {formatCurrency(advBal)}
+                  </span>
+                )}
+              </div>
             </div>
-            <span className="text-[11px] font-semibold text-blue-400 group-hover:underline">
-              Open · Send / Fill →
-            </span>
-          </div>
-          <div
-            data-testid="balance-BANK"
-            className="text-2xl font-bold text-blue-400 font-mono mt-1.5 tabular-nums"
-          >
-            {formatCurrency(bankBalance)}
-          </div>
-        </div>
+          );
+        })()}
 
         {/* Wallet */}
+        {(() => {
+          const loanBal = loanCashByLocation.WALLET || 0;
+          const advBal = buyerAdvanceCashByLocation.WALLET || 0;
+          const ownBal = getOwnCashAtLocation(walletBalance, loanBal, advBal);
+          return (
+            <div
+              role="button"
+              tabIndex={0}
+              data-testid="location-card-WALLET"
+              onClick={() => openLocationModal('WALLET', 'SEND')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openLocationModal('WALLET', 'SEND');
+                }
+              }}
+              className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-violet-500/50 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-violet-400" />
+                  <span className="text-sm font-bold text-white">Wallet</span>
+                </div>
+                <span className="text-[11px] font-semibold text-violet-400 group-hover:underline">
+                  Send / Fill →
+                </span>
+              </div>
+              <div
+                data-testid="balance-WALLET"
+                className="text-2xl font-bold text-violet-400 font-mono mt-1.5 tabular-nums"
+              >
+                {formatCurrency(walletBalance)}
+              </div>
+              <div className="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums">
+                <span data-testid="own-cash-WALLET" className="text-slate-300">
+                  Own Cash: <strong className="text-white">{formatCurrency(ownBal)}</strong>
+                </span>
+                <span
+                  data-testid="loan-cash-WALLET"
+                  className={
+                    loanBal > 0
+                      ? 'px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 font-semibold'
+                      : 'text-slate-500'
+                  }
+                >
+                  Loan Money: {formatCurrency(loanBal)}
+                </span>
+                {advBal > 0 && (
+                  <span
+                    data-testid="adv-cash-WALLET"
+                    className="px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/60 text-cyan-300 font-semibold"
+                  >
+                    Buyer Adv: {formatCurrency(advBal)}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Held Up (Money Lent Out) */}
         <div
           role="button"
           tabIndex={0}
-          data-testid="location-card-WALLET"
-          onClick={() => openLocationModal('WALLET', 'SEND')}
+          data-testid="location-card-HELD_UP"
+          onClick={() => {
+            setLoansInitialTab('LENT_OUT');
+            setIsLoansOpen(true);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              openLocationModal('WALLET', 'SEND');
+              setLoansInitialTab('LENT_OUT');
+              setIsLoansOpen(true);
             }
           }}
-          className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-violet-500/50 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
+          className="bg-slate-900 hover:bg-slate-900/80 border border-amber-500/35 hover:border-amber-400/70 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Wallet className="w-4 h-4 text-violet-400" />
-              <span className="text-sm font-bold text-white">Wallet</span>
+              <HandCoins className="w-4 h-4 text-amber-400" />
+              <span className="text-sm font-bold text-white">Held Up</span>
             </div>
-            <span className="text-[11px] font-semibold text-violet-400 group-hover:underline">
-              Open · Send / Fill →
+            <span className="text-[11px] font-semibold text-amber-300 group-hover:underline">
+              Give / Recover →
             </span>
           </div>
           <div
-            data-testid="balance-WALLET"
-            className="text-2xl font-bold text-violet-400 font-mono mt-1.5 tabular-nums"
+            data-testid="balance-HELD_UP"
+            className="text-2xl font-bold text-amber-400 font-mono mt-1.5 tabular-nums"
           >
-            {formatCurrency(walletBalance)}
+            {formatCurrency(heldUpBalance)}
+          </div>
+          <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 text-[11px] font-mono">
+            <span className="text-slate-400">Money Lent Out</span>
+            <span className="text-amber-300 font-semibold">
+              {activeLentLoans.length} active
+            </span>
           </div>
         </div>
       </div>
@@ -942,7 +1213,9 @@ export const CashRegisterView: React.FC = () => {
                   (tx.type === 'BUYER_CASH_SALE' ||
                     tx.type === 'CREDIT_COLLECTION' ||
                     tx.type === 'CAPITAL_IN' ||
-                    tx.type === 'LOAN_ALLOCATION');
+                    tx.type === 'LOAN_ALLOCATION' ||
+                    tx.type === 'LENT_REPAYMENT' ||
+                    tx.type === 'BUYER_ADVANCE_IN');
 
                 const channelLabel = isTransfer
                   ? `${MONEY_LOCATION_LABELS[tx.fromLocation!]} → ${MONEY_LOCATION_LABELS[tx.toLocation!]}`
@@ -977,11 +1250,11 @@ export const CashRegisterView: React.FC = () => {
                       toBefore: linkedTransfer?.toBefore ?? tx.toBefore,
                       toAfter: linkedTransfer?.toAfter ?? tx.toAfter,
                     })
-                  : tx.type === 'LOAN_ALLOCATION' &&
+                  : (tx.type === 'LOAN_ALLOCATION' || tx.type === 'LENT_REPAYMENT') &&
                     typeof tx.toBefore === 'number' &&
                     typeof tx.toAfter === 'number'
                   ? `${channelLabel}: ${formatCurrency(tx.toBefore)} → ${formatCurrency(tx.toAfter)}`
-                  : tx.type === 'LOAN_REPAYMENT' &&
+                  : (tx.type === 'LOAN_REPAYMENT' || tx.type === 'LENT_OUT') &&
                     typeof tx.fromBefore === 'number' &&
                     typeof tx.fromAfter === 'number'
                   ? `${channelLabel}: ${formatCurrency(tx.fromBefore)} → ${formatCurrency(tx.fromAfter)}`
@@ -1107,22 +1380,29 @@ export const CashRegisterView: React.FC = () => {
                 <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
                   Delete{' '}
                   <strong className="text-white">
-                    {deleteTarget.kind === 'EXPENSE'
-                      ? deleteTarget.tx.category
-                      : deleteTarget.kind === 'CAPITAL_IN'
+                    {deleteTarget.kind === 'EXPENSE' ||
+                    deleteTarget.kind === 'CAPITAL_IN' ||
+                    deleteTarget.kind === 'CAPITAL_OUT' ||
+                    deleteTarget.kind === 'BUYER_ADVANCE_IN'
                       ? deleteTarget.tx.category
                       : deleteTarget.label}
                   </strong>{' '}
                   of{' '}
                   <strong className="text-rose-400 font-mono">
                     {formatCurrency(
-                      deleteTarget.kind === 'EXPENSE' || deleteTarget.kind === 'CAPITAL_IN'
+                      deleteTarget.kind === 'EXPENSE' ||
+                        deleteTarget.kind === 'CAPITAL_IN' ||
+                        deleteTarget.kind === 'CAPITAL_OUT' ||
+                        deleteTarget.kind === 'BUYER_ADVANCE_IN'
                         ? deleteTarget.tx.amount
                         : deleteTarget.amount
                     )}
                   </strong>{' '}
                   on{' '}
-                  {deleteTarget.kind === 'EXPENSE' || deleteTarget.kind === 'CAPITAL_IN'
+                  {deleteTarget.kind === 'EXPENSE' ||
+                  deleteTarget.kind === 'CAPITAL_IN' ||
+                  deleteTarget.kind === 'CAPITAL_OUT' ||
+                  deleteTarget.kind === 'BUYER_ADVANCE_IN'
                     ? deleteTarget.tx.date
                     : deleteTarget.date}
                   ? Safe delta reversal will update the affected account balance.
@@ -1187,16 +1467,35 @@ export const CashRegisterView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Destination Channel</label>
-                <select
-                  value={capitalMode}
-                  onChange={(e) => setCapitalMode(e.target.value as 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET')}
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
-                >
-                  <option value="CASH_DRAWER">Drawer (Physical Cash)</option>
-                  <option value="BANK_UPI">Bank Account</option>
-                  <option value="WALLET">Wallet</option>
-                </select>
+                <span className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Destination Location * (Select one)
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { mode: 'CASH_DRAWER', label: 'Drawer', Icon: Banknote },
+                      { mode: 'BANK_UPI', label: 'Bank Account', Icon: Landmark },
+                      { mode: 'WALLET', label: 'Wallet', Icon: Wallet },
+                    ] as const
+                  ).map(({ mode, label, Icon }) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => {
+                        setCapitalMode(mode);
+                        setCapitalInError(null);
+                      }}
+                      className={`px-2.5 py-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                        capitalMode === mode
+                          ? 'bg-emerald-950/70 border-emerald-400 text-white'
+                          : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>
@@ -1208,6 +1507,12 @@ export const CashRegisterView: React.FC = () => {
                   className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
                 />
               </div>
+
+              {capitalInError && (
+                <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-800 text-xs text-rose-200">
+                  {capitalInError}
+                </div>
+              )}
 
               <div className="pt-2 flex gap-3">
                 <button
@@ -1222,6 +1527,162 @@ export const CashRegisterView: React.FC = () => {
                   className="w-2/3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
                 >
                   Confirm Deposit
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Return Capital (Capital Withdrawal) Modal */}
+      {isCapitalOutOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="return-capital-title"
+        >
+          <div
+            onFocusCapture={handleFocusCenterScroll}
+            className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-4 sm:p-5 text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-amber-400" />
+                <h3 id="return-capital-title" className="font-bold text-white text-base">
+                  Return Base Capital
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close return base capital modal"
+                onClick={() => setIsCapitalOutOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleCapitalOutSubmit} className="mt-3 space-y-3">
+              <div className="p-2.5 rounded-lg bg-amber-950/35 border border-amber-700/50 text-[11px] text-amber-200 leading-relaxed">
+                Reduces Base Capital &amp; Own Cash at the selected location. Does{' '}
+                <strong>not</strong> alter Daily Profit or Owner Profit Payouts.
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Amount to Return (Rs.) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    data-testid="return-capital-amount-input"
+                    placeholder="e.g. 100000"
+                    value={capitalOutAmount}
+                    onChange={(e) => {
+                      setCapitalOutAmount(e.target.value);
+                      setCapitalOutError(null);
+                    }}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={capitalOutDate}
+                    onChange={(e) => setCapitalOutDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Return From Which Location? * (Select one)
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {ALL_MONEY_LOCATIONS.map((loc) => {
+                    const totalLoc =
+                      loc === 'DRAWER'
+                        ? drawerCash
+                        : loc === 'BANK'
+                        ? bankBalance
+                        : walletBalance;
+                    const ownLoc = getOwnCashAtLocation(
+                      totalLoc,
+                      loanCashByLocation[loc] || 0,
+                      buyerAdvanceCashByLocation[loc] || 0
+                    );
+                    const isActive = capitalOutLocation === loc;
+                    return (
+                      <button
+                        key={loc}
+                        type="button"
+                        data-testid={`return-capital-loc-${loc}`}
+                        onClick={() => {
+                          setCapitalOutLocation(loc);
+                          setCapitalOutError(null);
+                        }}
+                        className={`px-2 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-amber-950/70 border-amber-400 text-white'
+                            : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold truncate">
+                          {MONEY_LOCATION_LABELS[loc]}
+                        </div>
+                        <div className="text-[10px] font-mono text-emerald-300 mt-0.5">
+                          Own: {formatCurrency(ownLoc)}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Recipient / Note
+                </label>
+                <input
+                  type="text"
+                  value={capitalOutDesc}
+                  onChange={(e) => setCapitalOutDesc(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white"
+                />
+              </div>
+
+              {capitalOutError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-800 text-xs text-rose-200"
+                >
+                  {capitalOutError}
+                </div>
+              )}
+
+              <div className="pt-2 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIsCapitalOutOpen(false)}
+                  className="w-1/3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  data-testid="confirm-return-capital-btn"
+                  className="w-2/3 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Confirm Capital Return
                 </button>
               </div>
             </form>
@@ -1595,8 +2056,18 @@ export const CashRegisterView: React.FC = () => {
         onClose={() => setOpenedLocation(null)}
       />
 
-      {/* Standalone External Loans Modal */}
-      <LoansModal isOpen={isLoansOpen} onClose={() => setIsLoansOpen(false)} />
+      {/* Standalone External Loans & Held Up Modal */}
+      <LoansModal
+        isOpen={isLoansOpen}
+        initialTab={loansInitialTab}
+        onClose={() => setIsLoansOpen(false)}
+      />
+
+      {/* Buyer Advance Funds Modal */}
+      <BuyerAdvanceModal
+        isOpen={isBuyerAdvanceOpen}
+        onClose={() => setIsBuyerAdvanceOpen(false)}
+      />
     </div>
   );
 };

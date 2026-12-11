@@ -1,6 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { buildBackupFilename } from '../utils/ledgerStorage';
+import { LedgerAuditReport } from '../utils/ledgerAudit';
+import { MoneyLocation } from '../types';
+import { formatCurrency } from '../utils/tradingMath';
+import {
+  ALL_MONEY_LOCATIONS,
+  MONEY_LOCATION_LABELS,
+  getOwnCashAtLocation,
+  roundMoney,
+} from '../utils/treasuryMath';
 import {
   X,
   Download,
@@ -12,6 +21,12 @@ import {
   Copy,
   Check,
   Trash2,
+  ShieldCheck,
+  Wrench,
+  Lock,
+  Unlock,
+  RotateCcw,
+  PackagePlus,
 } from 'lucide-react';
 
 interface BackupRestoreModalProps {
@@ -28,11 +43,24 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   resetCompletedCount = 0,
 }) => {
   const {
+    varieties,
     stockLots,
     buyerSales,
     farmerPurchases,
     buyersDirectory,
     cashTransactions,
+    drawerCash,
+    bankBalance,
+    walletBalance,
+    loanCashByLocation,
+    buyerAdvanceCashByLocation,
+    heldUpBalance,
+    todayDate,
+    developerOverrides,
+    setDeveloperOverrides,
+    applyDeveloperManualBalances,
+    addDeveloperOpeningStockBatch,
+    runLedgerAudit,
     exportDataJson,
     importDataJson,
   } = useChili();
@@ -40,6 +68,32 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Developer Mode state (OFF by default unless unlocked in context)
+  const [showUnlockConfirm, setShowUnlockConfirm] = useState(false);
+  const [auditReport, setAuditReport] = useState<LedgerAuditReport | null>(null);
+  const [prevProfitInput, setPrevProfitInput] = useState('');
+  const [baseCapitalInput, setBaseCapitalInput] = useState('');
+  const [kgSoldInput, setKgSoldInput] = useState('');
+
+  const [drawerOwnInput, setDrawerOwnInput] = useState('0');
+  const [drawerLoanInput, setDrawerLoanInput] = useState('0');
+  const [bankOwnInput, setBankOwnInput] = useState('0');
+  const [bankLoanInput, setBankLoanInput] = useState('0');
+  const [walletOwnInput, setWalletOwnInput] = useState('0');
+  const [walletLoanInput, setWalletLoanInput] = useState('0');
+  const [heldUpInput, setHeldUpInput] = useState('0');
+
+  // Developer Mode Opening Stock Batch inputs
+  const [openVarietyId, setOpenVarietyId] = useState<string>('');
+  const [openCustomName, setOpenCustomName] = useState<string>('');
+  const [openWeightInput, setOpenWeightInput] = useState<string>('');
+  const [openCostRateInput, setOpenCostRateInput] = useState<string>('');
+  const [openBagsInput, setOpenBagsInput] = useState<string>('');
+  const [openDateInput, setOpenDateInput] = useState<string>('');
+  const [openSupplierNote, setOpenSupplierNote] = useState<string>('');
+  const [openBaselineChecked, setOpenBaselineChecked] = useState<boolean>(true);
+  const [openPaymentLocation, setOpenPaymentLocation] = useState<MoneyLocation | ''>('');
 
   useEffect(() => {
     if (resetCompletedCount > 0) {
@@ -50,18 +104,214 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     }
   }, [resetCompletedCount]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setShowUnlockConfirm(false);
+    setPrevProfitInput(
+      typeof developerOverrides.previousDaysProfitOverride === 'number'
+        ? String(developerOverrides.previousDaysProfitOverride)
+        : ''
+    );
+    setBaseCapitalInput(
+      typeof developerOverrides.baseCapitalOverride === 'number'
+        ? String(developerOverrides.baseCapitalOverride)
+        : ''
+    );
+    setKgSoldInput(
+      typeof developerOverrides.cumulativeKgSoldOverride === 'number'
+        ? String(developerOverrides.cumulativeKgSoldOverride)
+        : ''
+    );
+    setDrawerOwnInput(
+      String(
+        getOwnCashAtLocation(
+          drawerCash,
+          loanCashByLocation.DRAWER || 0,
+          buyerAdvanceCashByLocation.DRAWER || 0
+        )
+      )
+    );
+    setDrawerLoanInput(String(loanCashByLocation.DRAWER || 0));
+    setBankOwnInput(
+      String(
+        getOwnCashAtLocation(
+          bankBalance,
+          loanCashByLocation.BANK || 0,
+          buyerAdvanceCashByLocation.BANK || 0
+        )
+      )
+    );
+    setBankLoanInput(String(loanCashByLocation.BANK || 0));
+    setWalletOwnInput(
+      String(
+        getOwnCashAtLocation(
+          walletBalance,
+          loanCashByLocation.WALLET || 0,
+          buyerAdvanceCashByLocation.WALLET || 0
+        )
+      )
+    );
+    setWalletLoanInput(String(loanCashByLocation.WALLET || 0));
+    setHeldUpInput(String(heldUpBalance || 0));
+    setOpenVarietyId((prev) => prev || varieties[0]?.id || '__CUSTOM__');
+    setOpenDateInput((prev) => prev || todayDate);
+  }, [
+    isOpen,
+    developerOverrides,
+    drawerCash,
+    bankBalance,
+    walletBalance,
+    loanCashByLocation,
+    buyerAdvanceCashByLocation,
+    heldUpBalance,
+    varieties,
+    todayDate,
+  ]);
+
   if (!isOpen) return null;
+
+  const parseOptionalNum = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const handleApplyMetricOverrides = () => {
+    const nextPrev = parseOptionalNum(prevProfitInput);
+    const nextBase = parseOptionalNum(baseCapitalInput);
+    const nextKg = parseOptionalNum(kgSoldInput);
+
+    if (prevProfitInput.trim() && nextPrev === null) {
+      setStatus({ type: 'error', text: 'Previous Days Profit override must be a valid number.' });
+      return;
+    }
+    if (baseCapitalInput.trim() && (nextBase === null || nextBase < 0)) {
+      setStatus({ type: 'error', text: 'Base Capital override must be 0 or greater.' });
+      return;
+    }
+    if (kgSoldInput.trim() && (nextKg === null || nextKg < 0)) {
+      setStatus({ type: 'error', text: 'Cumulative Kg Sold override must be 0 or greater.' });
+      return;
+    }
+
+    setDeveloperOverrides({
+      ...developerOverrides,
+      enabled: true,
+      previousDaysProfitOverride: nextPrev,
+      baseCapitalOverride: nextBase,
+      cumulativeKgSoldOverride: nextKg,
+    });
+    setStatus({ type: 'success', text: 'Developer metric overrides updated.' });
+  };
+
+  const handleResetAllMetricOverrides = () => {
+    setPrevProfitInput('');
+    setBaseCapitalInput('');
+    setKgSoldInput('');
+    setDeveloperOverrides({
+      ...developerOverrides,
+      previousDaysProfitOverride: null,
+      baseCapitalOverride: null,
+      cumulativeKgSoldOverride: null,
+    });
+    setStatus({
+      type: 'success',
+      text: 'Cleared all Developer metric overrides back to calculated ledger values.',
+    });
+  };
+
+  const handleApplyManualBuckets = () => {
+    const dOwn = Number(drawerOwnInput) || 0;
+    const dLoan = Number(drawerLoanInput) || 0;
+    const bOwn = Number(bankOwnInput) || 0;
+    const bLoan = Number(bankLoanInput) || 0;
+    const wOwn = Number(walletOwnInput) || 0;
+    const wLoan = Number(walletLoanInput) || 0;
+    const heldUp = Number(heldUpInput) || 0;
+
+    if ([dOwn, dLoan, bOwn, bLoan, wOwn, wLoan, heldUp].some((v) => !Number.isFinite(v) || v < 0)) {
+      setStatus({ type: 'error', text: 'All manual bucket balances must be valid numbers >= 0.' });
+      return;
+    }
+
+    const res = applyDeveloperManualBalances({
+      drawerOwn: dOwn,
+      drawerLoan: dLoan,
+      bankOwn: bOwn,
+      bankLoan: bLoan,
+      walletOwn: wOwn,
+      walletLoan: wLoan,
+      heldUpBalance: heldUp,
+    });
+    setStatus({ type: res.success ? 'success' : 'error', text: res.message });
+  };
+
+  const handleRunAudit = () => {
+    const report = runLedgerAudit();
+    setAuditReport(report);
+  };
+
+  const handleAddOpeningStockBatch = () => {
+    const weightKg = parseFloat(openWeightInput);
+    const costRatePerKg = parseFloat(openCostRateInput);
+    const bagsCount = parseInt(openBagsInput || '0', 10) || 0;
+
+    if (!Number.isFinite(weightKg) || weightKg <= 0) {
+      setStatus({ type: 'error', text: 'Opening batch weight (kg) must be greater than zero.' });
+      return;
+    }
+    if (!Number.isFinite(costRatePerKg) || costRatePerKg < 0) {
+      setStatus({ type: 'error', text: 'Opening batch cost rate (Rs./kg) must be 0 or greater.' });
+      return;
+    }
+    if (openVarietyId === '__CUSTOM__' && !openCustomName.trim()) {
+      setStatus({ type: 'error', text: 'Please enter a custom produce name.' });
+      return;
+    }
+    const batchCost = roundMoney(weightKg * costRatePerKg);
+    if (!openBaselineChecked && batchCost > 0 && !openPaymentLocation) {
+      setStatus({
+        type: 'error',
+        text: 'Select Drawer, Bank Account, or Wallet explicitly when deducting from cash.',
+      });
+      return;
+    }
+
+    const res = addDeveloperOpeningStockBatch({
+      varietyId: openVarietyId === '__CUSTOM__' ? '' : openVarietyId,
+      customItemName: openVarietyId === '__CUSTOM__' ? openCustomName.trim() : undefined,
+      weightKg,
+      costRatePerKg,
+      bagsCount,
+      date: openDateInput || todayDate,
+      supplierNote: openSupplierNote.trim() || undefined,
+      openingBaseline: openBaselineChecked,
+      paymentLocation: !openBaselineChecked && openPaymentLocation ? openPaymentLocation : undefined,
+    });
+
+    setStatus({ type: res.success ? 'success' : 'error', text: res.message });
+    if (res.success) {
+      setOpenCustomName('');
+      setOpenWeightInput('');
+      setOpenCostRateInput('');
+      setOpenBagsInput('');
+      setOpenSupplierNote('');
+      setOpenBaselineChecked(true);
+      setOpenPaymentLocation('');
+    }
+  };
 
   const handleExportJsonFile = () => {
     const json = exportDataJson();
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = buildBackupFilename();
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = buildBackupFilename();
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
     URL.revokeObjectURL(url);
     setStatus({
       type: 'success',
@@ -104,7 +354,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm overflow-y-auto p-3 sm:p-6 flex justify-center items-start">
-      <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full text-slate-100 shadow-2xl my-6 overflow-hidden">
+      <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-xl w-full text-slate-100 shadow-2xl my-6 overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-800">
           <div className="flex items-center gap-2.5">
@@ -114,7 +364,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
             <div>
               <h2 className="text-base sm:text-lg font-bold text-white">Settings, Backup &amp; Restore</h2>
               <p className="text-xs text-slate-400">
-                Export your offline ledger to JSON, restore a saved backup, or erase device storage.
+                Export your offline ledger to JSON, restore a saved backup, run math audit, or manage overrides.
               </p>
             </div>
           </div>
@@ -246,6 +496,602 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               <Trash2 className="w-4 h-4 text-rose-400" />
               <span>Reset Data</span>
             </button>
+          </div>
+
+          {/* 4. Developer Mode & Ledger Math Audit */}
+          <div className="bg-slate-950/70 border border-slate-700/70 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-amber-400 shrink-0" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">4. Developer Mode &amp; Math Audit</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Run live ledger integrity checks or manually reconcile summary metrics and money buckets.
+                  </p>
+                </div>
+              </div>
+              {developerOverrides.enabled ? (
+                <button
+                  type="button"
+                  data-testid="dev-mode-lock-btn"
+                  onClick={() => {
+                    setDeveloperOverrides({ ...developerOverrides, enabled: false });
+                    setShowUnlockConfirm(false);
+                    setStatus({ type: 'success', text: 'Developer Mode locked.' });
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Lock className="w-3 h-3 text-slate-300" />
+                  <span>Lock</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="dev-mode-unlock-btn"
+                  onClick={() => setShowUnlockConfirm((prev) => !prev)}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/50 text-[11px] font-bold text-amber-300 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Unlock className="w-3 h-3" />
+                  <span>Unlock</span>
+                </button>
+              )}
+            </div>
+
+            {/* In-App Confirmation Prompt (never window.confirm) */}
+            {!developerOverrides.enabled && showUnlockConfirm && (
+              <div
+                data-testid="dev-mode-confirm-box"
+                className="p-3 rounded-lg bg-amber-950/40 border border-amber-600/60 space-y-2.5 text-xs"
+              >
+                <p className="text-amber-200 leading-relaxed">
+                  <strong>Enable Developer Mode?</strong> This exposes manual overrides for Base Capital, Previous Days Profit, Cumulative Kg Sold, and Drawer/Bank/Wallet/Held Up balances. Only use for advanced ledger audits or reconciliation.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    data-testid="dev-mode-confirm-unlock-btn"
+                    onClick={() => {
+                      setDeveloperOverrides({ ...developerOverrides, enabled: true });
+                      setShowUnlockConfirm(false);
+                      setStatus({ type: 'success', text: 'Developer Mode unlocked.' });
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
+                  >
+                    Yes, Unlock Developer Mode
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowUnlockConfirm(false)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {developerOverrides.enabled && (
+              <div className="space-y-4 pt-2 border-t border-slate-800">
+                {/* Ledger Math Audit Button & Report */}
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    data-testid="run-ledger-audit-btn"
+                    onClick={handleRunAudit}
+                    className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Verify &amp; Audit All Ledger Math</span>
+                  </button>
+
+                  {auditReport && (
+                    <div
+                      data-testid="ledger-audit-report"
+                      className={`p-3 rounded-lg border text-xs space-y-2 ${
+                        auditReport.allPassed
+                          ? 'bg-emerald-950/30 border-emerald-700/60'
+                          : 'bg-rose-950/30 border-rose-700/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white">
+                          {auditReport.passedCount} / {auditReport.totalCount} Checks Passed
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded font-bold text-[10px] uppercase ${
+                            auditReport.allPassed
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-rose-500/20 text-rose-300'
+                          }`}
+                        >
+                          {auditReport.allPassed ? 'ALL PASS' : 'ISSUES FOUND'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] bg-slate-900/70 p-2 rounded border border-slate-800">
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">Drawer</span>
+                          <span className="font-mono text-white">{formatCurrency(auditReport.summary.drawerTotal)}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">Bank</span>
+                          <span className="font-mono text-white">{formatCurrency(auditReport.summary.bankTotal)}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">Wallet</span>
+                          <span className="font-mono text-violet-300">{formatCurrency(auditReport.summary.walletTotal)}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">Held Up</span>
+                          <span className="font-mono text-amber-300">{formatCurrency(auditReport.summary.heldUpBalance)}</span>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5 pt-1 border-t border-slate-800">
+                        {auditReport.checks.map((chk) => (
+                          <div
+                            key={chk.id}
+                            className="p-2 rounded bg-slate-900/90 border border-slate-800 space-y-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-200">{chk.label}</span>
+                              <span
+                                className={`font-bold text-[10px] ${
+                                  chk.passed ? 'text-emerald-400' : 'text-rose-400'
+                                }`}
+                              >
+                                {chk.passed ? 'PASS' : 'FAIL'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {chk.detail} (Expected: {chk.expected} · Actual: {chk.actual})
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      {auditReport.issues.length > 0 && (
+                        <div className="pt-1 border-t border-rose-800/50 space-y-1">
+                          <div className="font-bold text-rose-300 text-[11px]">Issues:</div>
+                          {auditReport.issues.map((iss, idx) => (
+                            <div key={idx} className="text-[11px] text-rose-200">
+                              • {iss}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Metric Overrides */}
+                <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white">Summary Metric Overrides</span>
+                    <button
+                      type="button"
+                      onClick={handleResetAllMetricOverrides}
+                      className="text-[11px] text-amber-300 hover:text-amber-200 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Reset All Overrides</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Prev. Days Profit (Rs.)
+                      </label>
+                      <div className="flex gap-1">
+                        <input
+                          type="number"
+                          step="1"
+                          placeholder="Auto"
+                          data-testid="dev-override-prev-profit"
+                          value={prevProfitInput}
+                          onChange={(e) => setPrevProfitInput(e.target.value)}
+                          className="w-full min-w-0 px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                        />
+                        {prevProfitInput && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPrevProfitInput('');
+                              setDeveloperOverrides({
+                                ...developerOverrides,
+                                previousDaysProfitOverride: null,
+                              });
+                            }}
+                            className="px-1.5 bg-slate-800 hover:bg-slate-700 rounded text-[10px] text-slate-300 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Base Capital (Rs.)
+                      </label>
+                      <div className="flex gap-1">
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          placeholder="Auto"
+                          data-testid="dev-override-base-capital"
+                          value={baseCapitalInput}
+                          onChange={(e) => setBaseCapitalInput(e.target.value)}
+                          className="w-full min-w-0 px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                        />
+                        {baseCapitalInput && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBaseCapitalInput('');
+                              setDeveloperOverrides({
+                                ...developerOverrides,
+                                baseCapitalOverride: null,
+                              });
+                            }}
+                            className="px-1.5 bg-slate-800 hover:bg-slate-700 rounded text-[10px] text-slate-300 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Cumul. Kg Sold (kg)
+                      </label>
+                      <div className="flex gap-1">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="Auto"
+                          data-testid="dev-override-kg-sold"
+                          value={kgSoldInput}
+                          onChange={(e) => setKgSoldInput(e.target.value)}
+                          className="w-full min-w-0 px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                        />
+                        {kgSoldInput && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setKgSoldInput('');
+                              setDeveloperOverrides({
+                                ...developerOverrides,
+                                cumulativeKgSoldOverride: null,
+                              });
+                            }}
+                            className="px-1.5 bg-slate-800 hover:bg-slate-700 rounded text-[10px] text-slate-300 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="dev-apply-overrides-btn"
+                    onClick={handleApplyMetricOverrides}
+                    className="w-full py-2 px-3 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-bold cursor-pointer"
+                  >
+                    Apply Metric Overrides
+                  </button>
+                </div>
+
+                {/* Manual Bucket Balances Editor */}
+                <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-3 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-white">Manual Bucket Balances</span>
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      Live Total: {formatCurrency(drawerCash + bankBalance + walletBalance + heldUpBalance)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-0.5">Drawer Own</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        data-testid="dev-bucket-drawer-own"
+                        value={drawerOwnInput}
+                        onChange={(e) => setDrawerOwnInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-amber-300 mb-0.5">Drawer Loan</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        data-testid="dev-bucket-drawer-loan"
+                        value={drawerLoanInput}
+                        onChange={(e) => setDrawerLoanInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-amber-700/60 rounded text-xs text-amber-200 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-0.5">Bank Own</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        data-testid="dev-bucket-bank-own"
+                        value={bankOwnInput}
+                        onChange={(e) => setBankOwnInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-amber-300 mb-0.5">Bank Loan</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        data-testid="dev-bucket-bank-loan"
+                        value={bankLoanInput}
+                        onChange={(e) => setBankLoanInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-amber-700/60 rounded text-xs text-amber-200 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-0.5">Wallet Own</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        data-testid="dev-bucket-wallet-own"
+                        value={walletOwnInput}
+                        onChange={(e) => setWalletOwnInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-amber-300 mb-0.5">Wallet Loan</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        data-testid="dev-bucket-wallet-loan"
+                        value={walletLoanInput}
+                        onChange={(e) => setWalletLoanInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-amber-700/60 rounded text-xs text-amber-200 font-mono"
+                      />
+                    </div>
+                    <div className="col-span-2 sm:col-span-3">
+                      <label className="block text-[11px] text-amber-300 mb-0.5">
+                        Held Up Balance (Money Lent Out)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        data-testid="dev-bucket-held-up"
+                        value={heldUpInput}
+                        onChange={(e) => setHeldUpInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-amber-700/60 rounded text-xs text-amber-200 font-mono"
+                      />
+                    </div>
+                  </div>
+                  {(buyerAdvanceCashByLocation.DRAWER > 0 ||
+                    buyerAdvanceCashByLocation.BANK > 0 ||
+                    buyerAdvanceCashByLocation.WALLET > 0) && (
+                    <div className="p-2 rounded bg-cyan-950/35 border border-cyan-800/60 text-[11px] font-mono text-cyan-200 flex flex-wrap gap-x-3 gap-y-1">
+                      <span className="font-sans font-semibold text-cyan-300">
+                        Earmarked Buyer Advances (Preserved):
+                      </span>
+                      <span>Drawer: {formatCurrency(buyerAdvanceCashByLocation.DRAWER || 0)}</span>
+                      <span>Bank: {formatCurrency(buyerAdvanceCashByLocation.BANK || 0)}</span>
+                      <span>Wallet: {formatCurrency(buyerAdvanceCashByLocation.WALLET || 0)}</span>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="dev-apply-buckets-btn"
+                    onClick={handleApplyManualBuckets}
+                    className="w-full py-2 px-3 bg-slate-800 hover:bg-slate-700 text-amber-200 border border-amber-500/50 rounded-lg text-xs font-bold cursor-pointer"
+                  >
+                    Apply Manual Bucket Balances
+                  </button>
+                </div>
+
+                {/* Add Opening / Existing Produce Stock Batch */}
+                <div
+                  data-testid="dev-opening-stock-panel"
+                  className="bg-slate-900/80 border border-emerald-800/50 rounded-lg p-3 space-y-2.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <PackagePlus className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold text-white">
+                        Add Opening / Existing Produce Stock Batch
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Seed physical inventory on hand with optional cash isolation so FIFO sales work immediately.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-0.5">Crop / Item *</label>
+                      <select
+                        data-testid="dev-open-stock-variety"
+                        value={openVarietyId}
+                        onChange={(e) => setOpenVarietyId(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white"
+                      >
+                        {varieties.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.name}
+                          </option>
+                        ))}
+                        <option value="__CUSTOM__">+ Add New Item</option>
+                      </select>
+                    </div>
+
+                    {openVarietyId === '__CUSTOM__' ? (
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-0.5">
+                          Custom Item Name *
+                        </label>
+                        <input
+                          type="text"
+                          data-testid="dev-open-stock-custom-name"
+                          placeholder="e.g. Red Onion"
+                          value={openCustomName}
+                          onChange={(e) => setOpenCustomName(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-0.5">Batch Date</label>
+                        <input
+                          type="date"
+                          data-testid="dev-open-stock-date"
+                          value={openDateInput}
+                          onChange={(e) => setOpenDateInput(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-0.5">Weight (kg) *</label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        data-testid="dev-open-stock-weight"
+                        placeholder="e.g. 50"
+                        value={openWeightInput}
+                        onChange={(e) => setOpenWeightInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-0.5">Cost Rs./kg *</label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        data-testid="dev-open-stock-rate"
+                        placeholder="e.g. 420"
+                        value={openCostRateInput}
+                        onChange={(e) => setOpenCostRateInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-0.5">Sacks (Opt)</label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        data-testid="dev-open-stock-bags"
+                        placeholder="0"
+                        value={openBagsInput}
+                        onChange={(e) => setOpenBagsInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    {openVarietyId === '__CUSTOM__' && (
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-0.5">Batch Date</label>
+                        <input
+                          type="date"
+                          data-testid="dev-open-stock-date"
+                          value={openDateInput}
+                          onChange={(e) => setOpenDateInput(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                        />
+                      </div>
+                    )}
+                    <div className={openVarietyId === '__CUSTOM__' ? '' : 'sm:col-span-2'}>
+                      <label className="block text-[11px] text-slate-400 mb-0.5">
+                        Supplier / Note (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        data-testid="dev-open-stock-note"
+                        placeholder="Opening Stock Baseline"
+                        value={openSupplierNote}
+                        onChange={(e) => setOpenSupplierNote(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-start gap-2 text-xs text-emerald-200 bg-emerald-950/30 border border-emerald-800/50 rounded-lg p-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="dev-open-stock-baseline-checkbox"
+                      checked={openBaselineChecked}
+                      onChange={(e) => {
+                        setOpenBaselineChecked(e.target.checked);
+                        if (e.target.checked) setOpenPaymentLocation('');
+                      }}
+                      className="mt-0.5 accent-emerald-500"
+                    />
+                    <span>
+                      <strong>Opening Baseline</strong> (Already Paid — Do Not Deduct From Cash Buckets)
+                    </span>
+                  </label>
+
+                  {!openBaselineChecked && (
+                    <div className="space-y-1.5 p-2.5 rounded-lg bg-slate-950 border border-amber-700/50">
+                      <span className="block text-[11px] font-semibold text-amber-300">
+                        Deduct batch cost ({formatCurrency(roundMoney((parseFloat(openWeightInput) || 0) * (parseFloat(openCostRateInput) || 0)))}) from: *
+                      </span>
+                      <div className="grid grid-cols-3 gap-2">
+                        {ALL_MONEY_LOCATIONS.map((loc) => {
+                          const total = loc === 'DRAWER' ? drawerCash : loc === 'BANK' ? bankBalance : walletBalance;
+                          const spendable = roundMoney(Math.max(0, total - (buyerAdvanceCashByLocation[loc] || 0)));
+                          const isSel = openPaymentLocation === loc;
+                          return (
+                            <button
+                              key={loc}
+                              type="button"
+                              data-testid={`dev-open-stock-loc-${loc}`}
+                              onClick={() => setOpenPaymentLocation(loc)}
+                              className={`p-2 rounded border text-left text-[11px] cursor-pointer ${
+                                isSel
+                                  ? 'bg-amber-600 border-amber-400 text-white font-bold'
+                                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                              }`}
+                            >
+                              <div className="font-bold">
+                                {loc === 'BANK' ? 'Bank' : MONEY_LOCATION_LABELS[loc]}
+                              </div>
+                              <div className="font-mono text-[10px]">{formatCurrency(spendable)}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="dev-add-opening-stock-btn"
+                    onClick={handleAddOpeningStockBatch}
+                    className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold cursor-pointer"
+                  >
+                    Add Opening Stock Batch
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

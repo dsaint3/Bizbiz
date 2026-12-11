@@ -3,6 +3,11 @@ import { useChili } from '../context/ChiliContext';
 import { formatCurrency, formatWeight, calculateVarietyStockValue } from '../utils/tradingMath';
 import { calculateDepositedBaseCapital } from '../utils/treasuryMath';
 import {
+  PREVIOUS_DAYS_PROFIT_OPTIONS,
+  PreviousDaysProfitPreset,
+  filterPreviousDaysProfitBreakdown,
+} from '../utils/dateRanges';
+import {
   ShieldAlert,
   TrendingUp,
   ArrowDownRight,
@@ -39,6 +44,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
     drawerCash,
     bankBalance,
     walletBalance,
+    heldUpBalance,
     inventoryValue,
     uncollectedCredits,
     totalFarmerPayables,
@@ -50,19 +56,53 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
     todayDate,
     varieties,
     stockLots,
-    cashTransactions,
+    developerOverrides,
+    totalCapitalWithdrawals,
+    netDepositedBaseCapital,
+    unspentBuyerAdvances,
   } = useChili();
 
   const [isCapitalExpanded, setIsCapitalExpanded] = useState(false);
+  const [prevProfitPreset, setPrevProfitPreset] = useState<PreviousDaysProfitPreset>('ALL_TIME');
+  const [prevCustomStart, setPrevCustomStart] = useState<string>('');
+  const [prevCustomEnd, setPrevCustomEnd] = useState<string>('');
 
-  const depositedBaseCapital = calculateDepositedBaseCapital(cashTransactions);
+  const hasBaseCapitalOverride =
+    developerOverrides.enabled &&
+    typeof developerOverrides.baseCapitalOverride === 'number' &&
+    Number.isFinite(developerOverrides.baseCapitalOverride);
+  const displayBaseCapital = hasBaseCapitalOverride
+    ? developerOverrides.baseCapitalOverride!
+    : netDepositedBaseCapital;
 
-  // Percentage shares of working capital
+  const hasPrevProfitOverride =
+    developerOverrides.enabled &&
+    typeof developerOverrides.previousDaysProfitOverride === 'number' &&
+    Number.isFinite(developerOverrides.previousDaysProfitOverride);
+
+  const filteredPrevProfit = filterPreviousDaysProfitBreakdown(
+    workingCapitalBreakdown.previousDaysBreakdown,
+    prevProfitPreset,
+    todayDate,
+    prevCustomStart,
+    prevCustomEnd
+  );
+
+  const displayPreviousDaysNetProfit =
+    prevProfitPreset === 'ALL_TIME'
+      ? workingCapitalBreakdown.previousDaysNetProfit
+      : filteredPrevProfit.totalNetProfit;
+  const displayPreviousDaysCount =
+    prevProfitPreset === 'ALL_TIME'
+      ? workingCapitalBreakdown.previousDaysCount
+      : filteredPrevProfit.daysCount;
+
+  // Percentage shares of working capital (kept strictly intact)
   const cashShare = totalWorkingCapital > 0 ? (totalLiquidCash / totalWorkingCapital) * 100 : 0;
   const stockShare = totalWorkingCapital > 0 ? (inventoryValue / totalWorkingCapital) * 100 : 0;
   const creditShare = totalWorkingCapital > 0 ? (uncollectedCredits / totalWorkingCapital) * 100 : 0;
 
-  const priorProfitPositive = workingCapitalBreakdown.previousDaysNetProfit >= 0;
+  const priorProfitPositive = displayPreviousDaysNetProfit >= 0;
 
   return (
     <div className="space-y-4">
@@ -83,8 +123,23 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
             >
               <span className="text-slate-300">Base Capital:</span>
               <span className="font-mono font-bold text-white tabular-nums">
-                {formatCurrency(depositedBaseCapital)}
+                {formatCurrency(displayBaseCapital)}
               </span>
+              {hasBaseCapitalOverride && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-semibold text-amber-300">
+                  Override
+                </span>
+              )}
+              {totalCapitalWithdrawals > 0 && !hasBaseCapitalOverride && (
+                <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] font-mono text-amber-300">
+                  Returned: -{formatCurrency(totalCapitalWithdrawals)}
+                </span>
+              )}
+              {unspentBuyerAdvances > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/50 text-[11px] font-mono text-cyan-300">
+                  Buyer Adv Held: {formatCurrency(unspentBuyerAdvances)}
+                </span>
+              )}
             </div>
             <button
               type="button"
@@ -102,46 +157,124 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
               )}
             </button>
 
-            {/* Previous Days' Profit Callout */}
+            {/* Previous Days' Profit Callout + Timeframe Switcher */}
             <div
               data-testid="previous-days-profit-callout"
-              className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs sm:text-sm"
+              className="mt-2.5 space-y-2 text-xs sm:text-sm"
             >
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-medium ${
-                  priorProfitPositive
-                    ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
-                    : 'bg-rose-950/60 border-rose-700/60 text-rose-300'
-                }`}
-              >
-                <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  Includes{' '}
-                  <strong className="font-mono tabular-nums font-bold">
-                    {formatCurrency(workingCapitalBreakdown.previousDaysNetProfit)}
-                  </strong>{' '}
-                  profit from previous days
-                </span>
-              </span>
-              {workingCapitalBreakdown.todayNetProfit !== 0 && (
-                <span className="text-xs text-slate-300 font-mono tabular-nums">
-                  Today ({todayDate}):{' '}
-                  <strong
-                    className={
-                      workingCapitalBreakdown.todayNetProfit >= 0
-                        ? 'text-emerald-400'
-                        : 'text-rose-400'
-                    }
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-medium ${
+                      priorProfitPositive
+                        ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
+                        : 'bg-rose-950/60 border-rose-700/60 text-rose-300'
+                    }`}
                   >
-                    {workingCapitalBreakdown.todayNetProfit >= 0 ? '+' : ''}
-                    {formatCurrency(workingCapitalBreakdown.todayNetProfit)}
-                  </strong>
-                </span>
-              )}
-              {workingCapitalBreakdown.totalPaidOut > 0 && (
-                <span className="text-xs text-amber-300 font-mono tabular-nums">
-                  Payouts taken: -{formatCurrency(workingCapitalBreakdown.totalPaidOut)}
-                </span>
+                    <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Includes{' '}
+                      <strong
+                        data-testid="previous-days-profit-value"
+                        className="font-mono tabular-nums font-bold"
+                      >
+                        {formatCurrency(displayPreviousDaysNetProfit)}
+                      </strong>{' '}
+                      profit from previous days
+                      {prevProfitPreset !== 'ALL_TIME' && (
+                        <span className="ml-1 text-[11px] opacity-85">
+                          ({displayPreviousDaysCount}{' '}
+                          {displayPreviousDaysCount === 1 ? 'day' : 'days'})
+                        </span>
+                      )}
+                    </span>
+                    {prevProfitPreset === 'ALL_TIME' && hasPrevProfitOverride && (
+                      <span className="ml-1 px-1 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-semibold">
+                        Override
+                      </span>
+                    )}
+                  </span>
+                  {workingCapitalBreakdown.todayNetProfit !== 0 && (
+                    <span className="text-xs text-slate-300 font-mono tabular-nums">
+                      Today ({todayDate}):{' '}
+                      <strong
+                        className={
+                          workingCapitalBreakdown.todayNetProfit >= 0
+                            ? 'text-emerald-400'
+                            : 'text-rose-400'
+                        }
+                      >
+                        {workingCapitalBreakdown.todayNetProfit >= 0 ? '+' : ''}
+                        {formatCurrency(workingCapitalBreakdown.todayNetProfit)}
+                      </strong>
+                    </span>
+                  )}
+                  {workingCapitalBreakdown.totalPaidOut > 0 && (
+                    <span className="text-xs text-amber-300 font-mono tabular-nums">
+                      Payouts taken: -{formatCurrency(workingCapitalBreakdown.totalPaidOut)}
+                    </span>
+                  )}
+                </div>
+
+                {/* Compact Timeframe Filter on the right end */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <select
+                    aria-label="Previous days profit timeframe"
+                    data-testid="prev-days-profit-filter"
+                    value={prevProfitPreset}
+                    onChange={(e) =>
+                      setPrevProfitPreset(e.target.value as PreviousDaysProfitPreset)
+                    }
+                    className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-md text-xs font-semibold text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-400 cursor-pointer"
+                  >
+                    {PREVIOUS_DAYS_PROFIT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {prevProfitPreset === 'CUSTOM' && (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
+                  <label className="flex items-center gap-1.5 text-slate-400">
+                    <span>From:</span>
+                    <input
+                      type="date"
+                      aria-label="Previous days profit start date"
+                      data-testid="prev-days-custom-start"
+                      value={prevCustomStart}
+                      max={todayDate}
+                      onChange={(e) => setPrevCustomStart(e.target.value)}
+                      className="px-2 py-1 bg-slate-800 border border-slate-700 rounded text-xs text-white font-mono"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 text-slate-400">
+                    <span>To:</span>
+                    <input
+                      type="date"
+                      aria-label="Previous days profit end date"
+                      data-testid="prev-days-custom-end"
+                      value={prevCustomEnd}
+                      max={todayDate}
+                      onChange={(e) => setPrevCustomEnd(e.target.value)}
+                      className="px-2 py-1 bg-slate-800 border border-slate-700 rounded text-xs text-white font-mono"
+                    />
+                  </label>
+                  {(prevCustomStart || prevCustomEnd) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrevCustomStart('');
+                        setPrevCustomEnd('');
+                      }}
+                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -171,7 +304,7 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Column 1: Asset Breakdown (Cash + Stock + Buyer Credits) */}
+              {/* Column 1: Asset Breakdown (Cash + Held Up + Stock + Buyer Credits) */}
               <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-4 flex flex-col justify-between space-y-3">
                 <div className="space-y-3">
                   <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
@@ -206,6 +339,17 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                         </span>
                       </div>
                     </div>
+                    {heldUpBalance > 0 && (
+                      <div
+                        data-testid="breakdown-held-up"
+                        className="pt-1.5 mt-1 border-t border-slate-700/40 flex items-center justify-between text-[11px] text-amber-300"
+                      >
+                        <span>Held Up (Lent Out / Receivable):</span>
+                        <span className="font-mono font-semibold tabular-nums">
+                          {formatCurrency(heldUpBalance)}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Chilli Stock */}
@@ -273,11 +417,21 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-2.5 border-t border-slate-800 flex items-center justify-between text-xs font-bold">
-                  <span className="text-slate-300">Total Working Capital</span>
-                  <span className="text-white font-mono text-sm tabular-nums">
-                    {formatCurrency(workingCapitalBreakdown.totalWorkingCapital)}
-                  </span>
+                <div className="pt-2.5 border-t border-slate-800 space-y-1.5">
+                  {workingCapitalBreakdown.unspentBuyerAdvances > 0 && (
+                    <div className="flex items-center justify-between text-xs text-cyan-300">
+                      <span>Less Earmarked Buyer Advance Obligations</span>
+                      <span className="font-mono font-semibold tabular-nums">
+                        - {formatCurrency(workingCapitalBreakdown.unspentBuyerAdvances)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="text-slate-300">Total Working Capital</span>
+                    <span className="text-white font-mono text-sm tabular-nums">
+                      {formatCurrency(workingCapitalBreakdown.totalWorkingCapital)}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -474,6 +628,9 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
               <span>Drawer: <strong className="text-slate-200 font-mono">{formatCurrency(drawerCash)}</strong></span>
               <span>Bank: <strong className="text-slate-200 font-mono">{formatCurrency(bankBalance)}</strong></span>
               <span>Wallet: <strong className="text-violet-300 font-mono">{formatCurrency(walletBalance)}</strong></span>
+              {heldUpBalance > 0 && (
+                <span>Held Up: <strong className="text-amber-300 font-mono">{formatCurrency(heldUpBalance)}</strong></span>
+              )}
             </div>
           </div>
 

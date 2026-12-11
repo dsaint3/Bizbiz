@@ -15,7 +15,7 @@ import {
   recalculateRowOnWeightChange,
   roundWeightKg,
 } from '../utils/transactionBill';
-import { roundMoney } from '../utils/treasuryMath';
+import { channelToLocation, getOwnCashAtLocation, MONEY_LOCATION_LABELS, roundMoney } from '../utils/treasuryMath';
 import { handleFocusCenterScroll, scrollElementIntoCenter } from '../utils/scrollHelpers';
 import {
   X,
@@ -27,6 +27,7 @@ import {
   Trash2,
   ChevronDown,
   ChevronUp,
+  Briefcase,
 } from 'lucide-react';
 
 interface FarmerPurchaseModalProps {
@@ -73,6 +74,9 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     drawerCash,
     bankBalance,
     walletBalance,
+    loanCashByLocation,
+    buyerAdvances,
+    buyerAdvanceCashByLocation,
     addFarmerPurchaseBill,
     todayDate,
   } = useChili();
@@ -157,6 +161,10 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
   const [paymentType, setPaymentType] = useState<'FULL_CASH' | 'PAY_LATER' | 'SPLIT'>('FULL_CASH');
   const [advanceCashNow, setAdvanceCashNow] = useState<string>('');
   const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
+  const [coverShortfallFromLoan, setCoverShortfallFromLoan] = useState(false);
+  const [payFullyFromLoan, setPayFullyFromLoan] = useState(false);
+  const [useBuyerAdvanceFund, setUseBuyerAdvanceFund] = useState(false);
+  const [selectedBuyerAdvanceId, setSelectedBuyerAdvanceId] = useState('');
   const [dueDate, setDueDate] = useState<string>(() => shiftLocalDateString(3));
 
   const [error, setError] = useState<string | null>(null);
@@ -212,6 +220,21 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     pendingScrollRowIdRef.current = null;
     scrollElementIntoCenter(el, 90);
   }, [cartRows]);
+
+  const activeBuyerAdvances = useMemo(
+    () =>
+      (buyerAdvances || []).filter(
+        (adv) =>
+          adv.status !== 'SETTLED' &&
+          roundMoney((adv.originalAmount || 0) - (adv.cashSpentOnPurchases || 0)) > 0.005
+      ),
+    [buyerAdvances]
+  );
+
+  const selectedBuyerAdvance = useMemo(
+    () => activeBuyerAdvances.find((a) => a.id === selectedBuyerAdvanceId) || null,
+    [activeBuyerAdvances, selectedBuyerAdvanceId]
+  );
 
   if (!isOpen) return null;
 
@@ -272,13 +295,70 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     parsedAdvanceCashNow
   );
 
-  const isCashInsufficient =
-    billSummary.actualCashPaid > 0 &&
-    (paymentModeForCash === 'CASH'
-      ? billSummary.actualCashPaid > drawerCash
+  const selectedAdvanceRemainingCash = selectedBuyerAdvance
+    ? roundMoney(
+        Math.max(
+          0,
+          selectedBuyerAdvance.originalAmount - (selectedBuyerAdvance.cashSpentOnPurchases || 0)
+        )
+      )
+    : 0;
+
+  const selectedLoc = channelToLocation(
+    paymentModeForCash === 'CASH' ? 'CASH_DRAWER' : paymentModeForCash
+  );
+  const selectedTotalBalance =
+    paymentModeForCash === 'CASH'
+      ? drawerCash
       : paymentModeForCash === 'BANK_UPI'
-      ? billSummary.actualCashPaid > bankBalance
-      : billSummary.actualCashPaid > walletBalance);
+      ? bankBalance
+      : walletBalance;
+  const selectedAdvanceCashAtLoc = roundMoney(buyerAdvanceCashByLocation[selectedLoc] || 0);
+  const selectedSpendableTotal = roundMoney(
+    Math.max(0, selectedTotalBalance - selectedAdvanceCashAtLoc)
+  );
+  const selectedLoanCash = Math.min(
+    selectedSpendableTotal,
+    roundMoney(loanCashByLocation[selectedLoc] || 0)
+  );
+  const selectedOwnCash = getOwnCashAtLocation(
+    selectedTotalBalance,
+    selectedLoanCash,
+    selectedAdvanceCashAtLoc
+  );
+  const cashPaidTarget = billSummary.actualCashPaid;
+  const isBuyerAdvanceSelected = useBuyerAdvanceFund && paymentType !== 'PAY_LATER' && cashPaidTarget > 0;
+  const isBuyerAdvanceMissingSelection =
+    isBuyerAdvanceSelected && !selectedBuyerAdvance;
+  const isBuyerAdvanceInsufficient =
+    isBuyerAdvanceSelected &&
+    Boolean(selectedBuyerAdvance) &&
+    cashPaidTarget > selectedAdvanceRemainingCash + 0.005;
+
+  const isTotalFundsInsufficient =
+    !isBuyerAdvanceSelected &&
+    paymentType !== 'PAY_LATER' &&
+    cashPaidTarget > 0 &&
+    cashPaidTarget > selectedSpendableTotal + 0.005;
+  const needsLoanCover =
+    !isBuyerAdvanceSelected &&
+    paymentType !== 'PAY_LATER' &&
+    cashPaidTarget > 0 &&
+    !isTotalFundsInsufficient &&
+    cashPaidTarget > selectedOwnCash + 0.005;
+  const shortfallAmount = needsLoanCover ? roundMoney(cashPaidTarget - selectedOwnCash) : 0;
+  const canPayFullyFromLoan =
+    !isBuyerAdvanceSelected &&
+    paymentType !== 'PAY_LATER' &&
+    cashPaidTarget > 0 &&
+    selectedLoanCash + 0.005 >= cashPaidTarget;
+  const missingLoanCoverConfirmation =
+    needsLoanCover && !coverShortfallFromLoan && !(canPayFullyFromLoan && payFullyFromLoan);
+  const isCashInsufficient =
+    isTotalFundsInsufficient ||
+    missingLoanCoverConfirmation ||
+    isBuyerAdvanceMissingSelection ||
+    isBuyerAdvanceInsufficient;
 
   const hasValidCartRow = cartRows.some((row) => {
     const resolved = resolveRowItem(row);
@@ -427,9 +507,33 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
       return;
     }
 
-    if (isCashInsufficient) {
+    if (isBuyerAdvanceSelected) {
+      if (!selectedBuyerAdvance) {
+        setError('Please select which Buyer Advance Fund is paying this purchase.');
+        return;
+      }
+      if (isBuyerAdvanceInsufficient) {
+        setError(
+          `${selectedBuyerAdvance.buyerName} advance only has ${formatCurrency(selectedAdvanceRemainingCash)} remaining for stock purchases.`
+        );
+        return;
+      }
+    } else if (isTotalFundsInsufficient) {
       setError(
-        `Insufficient balance for Rs. ${billSummary.actualCashPaid.toLocaleString('en-LK')}. Switch to 'Pay Later' or change money location.`
+        `Insufficient spendable funds in ${
+          paymentModeForCash === 'CASH'
+            ? 'Drawer'
+            : paymentModeForCash === 'BANK_UPI'
+            ? 'Bank Account'
+            : 'Wallet'
+        } for ${formatCurrency(billSummary.actualCashPaid)} (Own Cash: ${formatCurrency(selectedOwnCash)}, Loan Money: ${formatCurrency(selectedLoanCash)}).`
+      );
+      return;
+    }
+
+    if (missingLoanCoverConfirmation) {
+      setError(
+        `Own Cash (${formatCurrency(selectedOwnCash)}) is short by ${formatCurrency(shortfallAmount)}. Tick "Cover remaining shortfall from Loan Money" or switch location.`
       );
       return;
     }
@@ -449,7 +553,16 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
       paymentType,
       cashPaidNow: billSummary.actualCashPaid,
       paymentDueDate: billSummary.unpaidPayable > 0 ? dueDate : todayDate,
-      paymentModeForCash,
+      paymentModeForCash: isBuyerAdvanceSelected
+        ? selectedBuyerAdvance!.location === 'DRAWER'
+          ? 'CASH'
+          : selectedBuyerAdvance!.location === 'BANK'
+          ? 'BANK_UPI'
+          : 'WALLET'
+        : paymentModeForCash,
+      coverShortfallFromLoan: isBuyerAdvanceSelected ? false : coverShortfallFromLoan,
+      payFullyFromLoan: isBuyerAdvanceSelected ? false : payFullyFromLoan,
+      buyerAdvanceId: isBuyerAdvanceSelected ? selectedBuyerAdvance!.id : undefined,
       notes,
     });
 
@@ -486,6 +599,10 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
     setPaymentType('FULL_CASH');
     setAdvanceCashNow('');
     setPaymentModeForCash('CASH');
+    setCoverShortfallFromLoan(false);
+    setPayFullyFromLoan(false);
+    setUseBuyerAdvanceFund(false);
+    setSelectedBuyerAdvanceId('');
     setDueDate(shiftLocalDateString(3));
     setNotes('');
     setError(null);
@@ -1064,55 +1181,182 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                 )}
 
                 {paymentType !== 'PAY_LATER' && (
-                  <div className="space-y-1.5 pt-0.5">
-                    <span className="block text-[11px] font-semibold text-slate-400">Money Location</span>
-                    <div className="grid grid-cols-3 gap-2">
-                      <button
-                        type="button"
-                        data-testid="buy-location-drawer"
-                        onClick={() => setPaymentModeForCash('CASH')}
-                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
-                          paymentModeForCash === 'CASH'
-                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
-                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="text-xs leading-tight">Drawer</div>
-                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
-                          {formatCurrency(drawerCash)}
+                  <div className="space-y-2 pt-0.5">
+                    {activeBuyerAdvances.length > 0 && (
+                      <div className="p-2.5 rounded-lg bg-cyan-950/30 border border-cyan-700/50 space-y-2">
+                        <label className="flex items-center justify-between gap-2 cursor-pointer text-xs">
+                          <span className="flex items-center gap-1.5 font-semibold text-cyan-200">
+                            <Briefcase className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                            <span>Pay from Buyer Advance Fund</span>
+                          </span>
+                          <input
+                            type="checkbox"
+                            data-testid="buy-use-buyer-advance-toggle"
+                            checked={useBuyerAdvanceFund}
+                            onChange={(e) => {
+                              const next = e.target.checked;
+                              setUseBuyerAdvanceFund(next);
+                              setCoverShortfallFromLoan(false);
+                              setPayFullyFromLoan(false);
+                              if (!next) {
+                                setSelectedBuyerAdvanceId('');
+                              } else if (activeBuyerAdvances.length === 1) {
+                                setSelectedBuyerAdvanceId(activeBuyerAdvances[0].id);
+                              }
+                            }}
+                            className="accent-cyan-400 w-4 h-4"
+                          />
+                        </label>
+
+                        {useBuyerAdvanceFund && (
+                          <div className="space-y-1.5 pt-1 border-t border-cyan-800/40">
+                            <span className="block text-[11px] text-cyan-300">
+                              Select Buyer Advance Fund * (leaves Own Cash &amp; Loan Money untouched)
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {activeBuyerAdvances.map((adv) => {
+                                const remCash = roundMoney(
+                                  Math.max(0, adv.originalAmount - (adv.cashSpentOnPurchases || 0))
+                                );
+                                const isSel = selectedBuyerAdvanceId === adv.id;
+                                return (
+                                  <button
+                                    key={adv.id}
+                                    type="button"
+                                    data-testid={`buy-advance-option-${adv.id}`}
+                                    onClick={() => setSelectedBuyerAdvanceId(adv.id)}
+                                    className={`px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                                      isSel
+                                        ? 'bg-cyan-900/60 border-cyan-400 text-white'
+                                        : 'bg-slate-900/70 border-slate-700 text-slate-300 hover:border-cyan-600/60'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                                      <span className="truncate">{adv.buyerName}</span>
+                                      <span className="font-mono text-cyan-300 shrink-0">
+                                        {formatCurrency(remCash)}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                                      Held in {MONEY_LOCATION_LABELS[adv.location]}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {isBuyerAdvanceInsufficient && selectedBuyerAdvance && (
+                              <p className="text-[11px] text-rose-300">
+                                Purchase cash ({formatCurrency(cashPaidTarget)}) exceeds {selectedBuyerAdvance.buyerName} remaining advance cash ({formatCurrency(selectedAdvanceRemainingCash)}).
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {!useBuyerAdvanceFund && (
+                      <>
+                        <span className="block text-[11px] font-semibold text-slate-400">Money Location</span>
+                        <div className="grid grid-cols-3 gap-2">
+                          {(
+                            [
+                              { key: 'CASH' as const, loc: 'DRAWER' as const, label: 'Drawer', total: drawerCash, testId: 'buy-location-drawer' },
+                              { key: 'BANK_UPI' as const, loc: 'BANK' as const, label: 'Bank', total: bankBalance, testId: 'buy-location-bank' },
+                              { key: 'WALLET' as const, loc: 'WALLET' as const, label: 'Wallet', total: walletBalance, testId: 'buy-location-wallet' },
+                            ]
+                          ).map((bucket) => {
+                            const bucketAdv = roundMoney(buyerAdvanceCashByLocation[bucket.loc] || 0);
+                            const bucketSpendable = roundMoney(Math.max(0, bucket.total - bucketAdv));
+                            const bucketLoan = Math.min(bucketSpendable, roundMoney(loanCashByLocation[bucket.loc] || 0));
+                            const bucketOwn = getOwnCashAtLocation(bucket.total, bucketLoan, bucketAdv);
+                            const isSelected = paymentModeForCash === bucket.key;
+                            return (
+                              <button
+                                key={bucket.key}
+                                type="button"
+                                data-testid={bucket.testId}
+                                onClick={() => {
+                                  setPaymentModeForCash(bucket.key);
+                                  setCoverShortfallFromLoan(false);
+                                  setPayFullyFromLoan(false);
+                                }}
+                                className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-slate-800 border-slate-400 text-white font-semibold'
+                                    : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                                }`}
+                              >
+                                <div className="text-xs leading-tight">{bucket.label}</div>
+                                <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-300">
+                                  {formatCurrency(bucket.total)}
+                                </div>
+                                {(bucketLoan > 0 || bucketAdv > 0) && (
+                                  <div className="text-[9px] font-mono tabular-nums mt-0.5 leading-tight space-y-0.5">
+                                    <div className="text-emerald-400/90 truncate">Own: {formatCurrency(bucketOwn)}</div>
+                                    {bucketLoan > 0 && (
+                                      <div className="text-amber-300 truncate">Loan: {formatCurrency(bucketLoan)}</div>
+                                    )}
+                                    {bucketAdv > 0 && (
+                                      <div className="text-cyan-300 truncate">Adv: {formatCurrency(bucketAdv)}</div>
+                                    )}
+                                  </div>
+                                )}
+                              </button>
+                            );
+                          })}
                         </div>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="buy-location-bank"
-                        onClick={() => setPaymentModeForCash('BANK_UPI')}
-                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
-                          paymentModeForCash === 'BANK_UPI'
-                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
-                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="text-xs leading-tight">Bank</div>
-                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
-                          {formatCurrency(bankBalance)}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="buy-location-wallet"
-                        onClick={() => setPaymentModeForCash('WALLET')}
-                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
-                          paymentModeForCash === 'WALLET'
-                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
-                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="text-xs leading-tight">Wallet</div>
-                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
-                          {formatCurrency(walletBalance)}
-                        </div>
-                      </button>
-                    </div>
+
+                        {(needsLoanCover || (canPayFullyFromLoan && selectedLoanCash > 0)) && (
+                          <div
+                            data-testid="buy-loan-cover-box"
+                            className="mt-2 p-2.5 rounded-lg bg-amber-950/35 border border-amber-700/60 space-y-1.5 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                              <span className="text-emerald-300">
+                                Own Cash: {formatCurrency(selectedOwnCash)}
+                              </span>
+                              <span className="text-amber-300">
+                                Loan Money (Unused / Available): {formatCurrency(selectedLoanCash)}
+                              </span>
+                            </div>
+                            {needsLoanCover && (
+                              <label className="flex items-start gap-2 cursor-pointer text-amber-100">
+                                <input
+                                  type="checkbox"
+                                  data-testid="buy-cover-from-loan-checkbox"
+                                  checked={coverShortfallFromLoan}
+                                  onChange={(e) => {
+                                    setCoverShortfallFromLoan(e.target.checked);
+                                    if (e.target.checked) setPayFullyFromLoan(false);
+                                  }}
+                                  className="mt-0.5 accent-amber-500"
+                                />
+                                <span>
+                                  Cover remaining <strong className="font-mono text-amber-300">{formatCurrency(shortfallAmount)}</strong> shortfall from Loan Money
+                                </span>
+                              </label>
+                            )}
+                            {canPayFullyFromLoan && (
+                              <label className="flex items-start gap-2 cursor-pointer text-slate-200">
+                                <input
+                                  type="checkbox"
+                                  data-testid="buy-pay-fully-loan-checkbox"
+                                  checked={payFullyFromLoan}
+                                  onChange={(e) => {
+                                    setPayFullyFromLoan(e.target.checked);
+                                    if (e.target.checked) setCoverShortfallFromLoan(false);
+                                  }}
+                                  className="mt-0.5 accent-amber-500"
+                                />
+                                <span>
+                                  Pay full <strong className="font-mono text-amber-300">{formatCurrency(cashPaidTarget)}</strong> from Loan Money
+                                </span>
+                              </label>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -1161,7 +1405,7 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                 )}
               </div>
 
-              {isCashInsufficient && (
+              {isTotalFundsInsufficient && (
                 <div className="p-2.5 bg-amber-950/60 border border-amber-700 rounded-lg text-amber-200 text-xs">
                   Insufficient balance in{' '}
                   {paymentModeForCash === 'CASH'
@@ -1169,7 +1413,12 @@ export const FarmerPurchaseModal: React.FC<FarmerPurchaseModalProps> = ({ isOpen
                     : paymentModeForCash === 'BANK_UPI'
                     ? 'Bank'
                     : 'Wallet'}{' '}
-                  for Rs. {billSummary.actualCashPaid.toLocaleString('en-LK')}.
+                  for {formatCurrency(billSummary.actualCashPaid)} (Own Cash: {formatCurrency(selectedOwnCash)}, Loan Money: {formatCurrency(selectedLoanCash)}).
+                </div>
+              )}
+              {!isTotalFundsInsufficient && missingLoanCoverConfirmation && (
+                <div className="p-2.5 bg-amber-950/60 border border-amber-700 rounded-lg text-amber-200 text-xs">
+                  Own Cash ({formatCurrency(selectedOwnCash)}) covers only part of {formatCurrency(billSummary.actualCashPaid)}. Tick &quot;Cover remaining shortfall from Loan Money&quot; above to use Loan Money ({formatCurrency(selectedLoanCash)}).
                 </div>
               )}
 

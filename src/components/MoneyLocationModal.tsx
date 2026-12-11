@@ -4,6 +4,7 @@ import { MoneyLocation, MoneyTransfer } from '../types';
 import {
   ALL_MONEY_LOCATIONS,
   MONEY_LOCATION_LABELS,
+  getOwnCashAtLocation,
   roundMoney,
 } from '../utils/treasuryMath';
 import { formatCurrency } from '../utils/tradingMath';
@@ -68,6 +69,8 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
     drawerCash,
     bankBalance,
     walletBalance,
+    loanCashByLocation,
+    buyerAdvanceCashByLocation,
     moneyTransfers,
     transferMoney,
     updateMoneyTransfer,
@@ -233,6 +236,26 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
             >
               {formatCurrency(currentBalance)}
             </span>
+            {(() => {
+              const locLoan = loanCashByLocation[location] || 0;
+              const locAdv = buyerAdvanceCashByLocation[location] || 0;
+              const locOwn = getOwnCashAtLocation(currentBalance, locLoan, locAdv);
+              return (
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
+                  <span className="text-slate-300">
+                    Own Cash: <strong className="text-white">{formatCurrency(locOwn)}</strong>
+                  </span>
+                  <span className={locLoan > 0 ? 'text-amber-300 font-semibold' : 'text-slate-500'}>
+                    Loan Money: {formatCurrency(locLoan)}
+                  </span>
+                  {locAdv > 0 && (
+                    <span className="text-cyan-300 font-semibold">
+                      Buyer Advance: {formatCurrency(locAdv)}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -298,11 +321,17 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
               }}
               className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
             >
-              {otherLocations.map((loc) => (
-                <option key={loc} value={loc}>
-                  {MONEY_LOCATION_LABELS[loc]} (Available: {formatCurrency(balances[loc])})
-                </option>
-              ))}
+              {otherLocations.map((loc) => {
+                const locTotal = balances[loc];
+                const locLoan = loanCashByLocation[loc] || 0;
+                const locAdv = buyerAdvanceCashByLocation[loc] || 0;
+                const locOwn = getOwnCashAtLocation(locTotal, locLoan, locAdv);
+                return (
+                  <option key={loc} value={loc}>
+                    {MONEY_LOCATION_LABELS[loc]} (Total: {formatCurrency(locTotal)} · Own: {formatCurrency(locOwn)} · Loan: {formatCurrency(locLoan)}{locAdv > 0 ? ` · Adv: ${formatCurrency(locAdv)}` : ''})
+                  </option>
+                );
+              })}
             </select>
           </div>
 

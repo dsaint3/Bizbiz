@@ -21,6 +21,13 @@ import {
   LoanRecord,
   LoanMovement,
   DailyCashHistoryEntry,
+  LoanCashByLocation,
+  LentLoanRecord,
+  LentLoanMovement,
+  DeveloperOverrides,
+  BuyerAdvanceCashByLocation,
+  BuyerAdvanceRecord,
+  BuyerAdvanceMovement,
 } from '../types';
 import {
   INITIAL_VARIETIES,
@@ -49,6 +56,9 @@ import {
 import {
   LEDGER_SCHEMA_VERSION,
   PersistedLedgerSnapshot,
+  DEFAULT_LOAN_CASH_BY_LOCATION,
+  DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION,
+  DEFAULT_DEVELOPER_OVERRIDES,
   readSnapshotFromLocalStorage,
   writeSnapshotToLocalStorage,
   clearLocalStorageLedger,
@@ -75,8 +85,12 @@ import {
   SaleEditInput,
 } from '../utils/ledgerEdit';
 import {
+  ALL_MONEY_LOCATIONS,
+  MONEY_LOCATION_LABELS,
   calculateRetainedProfitSummary,
   calculateWorkingCapitalBreakdown,
+  calculateCapitalWithdrawalsTotal,
+  calculateNetBaseCapital,
   WorkingCapitalBreakdown,
   applyMoneyTransfer,
   applyUpdateMoneyTransfer,
@@ -89,9 +103,25 @@ import {
   applyDeleteExpense,
   applyUpdateCapitalDeposit,
   applyDeleteCapitalDeposit,
+  applyCreateCapitalWithdrawal,
+  applyUpdateCapitalWithdrawal,
+  applyDeleteCapitalWithdrawal,
   channelToLocation,
+  locationToChannel,
+  clampLoanCashByLocation,
+  computeLoanCoveredPaymentSplit,
+  getOwnCashAtLocation,
   roundMoney,
 } from '../utils/treasuryMath';
+import {
+  applyCreateBuyerAdvance,
+  applySpendBuyerAdvanceOnPurchase,
+  applySaleDeliveryToBuyerAdvance,
+  applyUpdateBuyerAdvance,
+  applyDeleteBuyerAdvance,
+  clampBuyerAdvanceCashByLocation,
+  getTotalUnspentBuyerAdvanceObligation,
+} from '../utils/buyerAdvanceMath';
 import {
   applyCreateLoan,
   applySendLoanToLocation,
@@ -100,8 +130,14 @@ import {
   applyDeleteLoan,
   applyUpdateLoanMovement,
   applyDeleteLoanMovement,
+  applyGiveLoanOut,
+  applySettleLentLoan,
+  applyDeleteLentLoan,
+  computeLoanLocationUsage,
+  LoansPortfolioUsageSummary,
 } from '../utils/loansMath';
 import { computeDailyCashHistory } from '../utils/dailyCashHistory';
+import { LedgerAuditReport, runFullLedgerMathAudit } from '../utils/ledgerAudit';
 import { normalizePriceItemIdentity } from '../utils/priceHistory';
 import {
   allocateBuyBillAcrossItems,
@@ -132,6 +168,15 @@ interface ChiliContextType {
   manualMarketRates: ManualMarketRateEntry[];
   loans: LoanRecord[];
   loanMovements: LoanMovement[];
+  loanCashByLocation: LoanCashByLocation;
+  loanUsageSummary: LoansPortfolioUsageSummary;
+  heldUpBalance: number;
+  lentLoans: LentLoanRecord[];
+  lentLoanMovements: LentLoanMovement[];
+  buyerAdvances: BuyerAdvanceRecord[];
+  buyerAdvanceMovements: BuyerAdvanceMovement[];
+  buyerAdvanceCashByLocation: BuyerAdvanceCashByLocation;
+  developerOverrides: DeveloperOverrides;
   dailyCashHistory: DailyCashHistoryEntry[];
   todayDate: string;
 
@@ -140,6 +185,9 @@ interface ChiliContextType {
   totalEarnedNetProfit: number;
   totalPaidOut: number;
   availableRetainedProfit: number;
+  unspentBuyerAdvances: number;
+  totalCapitalWithdrawals: number;
+  netDepositedBaseCapital: number;
   totalWorkingCapital: number;
   workingCapitalBreakdown: WorkingCapitalBreakdown;
   inventoryValue: number;
@@ -185,6 +233,9 @@ interface ChiliContextType {
     cashPaidNow?: number;
     paymentDueDate?: string;
     paymentModeForCash?: 'CASH' | 'BANK_UPI' | 'WALLET';
+    coverShortfallFromLoan?: boolean;
+    payFullyFromLoan?: boolean;
+    buyerAdvanceId?: string;
     notes?: string;
   }) => { success: boolean; message: string; purchase?: FarmerPurchase };
 
@@ -205,6 +256,9 @@ interface ChiliContextType {
     cashPaidNow?: number;
     paymentDueDate?: string;
     paymentModeForCash?: 'CASH' | 'BANK_UPI' | 'WALLET';
+    coverShortfallFromLoan?: boolean;
+    payFullyFromLoan?: boolean;
+    buyerAdvanceId?: string;
     notes?: string;
   }) => {
     success: boolean;
@@ -220,7 +274,8 @@ interface ChiliContextType {
     purchaseId: string,
     amount: number,
     paymentMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET',
-    notes?: string
+    notes?: string,
+    options?: { coverShortfallFromLoan?: boolean; payFullyFromLoan?: boolean }
   ) => { success: boolean; message: string };
 
   addBuyerSale: (data: {
@@ -243,7 +298,8 @@ interface ChiliContextType {
     ratePerKg?: number;
     cashReceivedNow: number;
     dueDate: string;
-    paymentModeForCash: 'CASH' | 'BANK_UPI' | 'WALLET';
+    paymentModeForCash?: 'CASH' | 'BANK_UPI' | 'WALLET';
+    applyBuyerAdvanceId?: string;
     notes?: string;
   }) => { success: boolean; message: string; sale?: BuyerSale };
 
@@ -279,6 +335,8 @@ interface ChiliContextType {
     lotIds: string[];
     spoiledWeightKg: number;
     batchRatePerKg: number;
+    disposalCashFee?: number;
+    disposalFeeLocation?: MoneyLocation;
     notes?: string;
   }) => { success: boolean; message: string };
 
@@ -296,8 +354,9 @@ interface ChiliContextType {
     category: string,
     amount: number,
     description: string,
-    mode?: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET',
-    date?: string
+    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET',
+    date?: string,
+    options?: { coverShortfallFromLoan?: boolean; payFullyFromLoan?: boolean }
   ) => { success: boolean; message: string; expense?: CashTransaction };
 
   updateCashExpense: (input: {
@@ -307,6 +366,8 @@ interface ChiliContextType {
     description?: string;
     mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET';
     date: string;
+    coverShortfallFromLoan?: boolean;
+    payFullyFromLoan?: boolean;
   }) => { success: boolean; message: string; expense?: CashTransaction };
 
   deleteCashExpense: (expenseId: string) => { success: boolean; message: string };
@@ -327,6 +388,23 @@ interface ChiliContextType {
   }) => { success: boolean; message: string };
 
   deleteCapitalDeposit: (txId: string) => { success: boolean; message: string };
+
+  recordCapitalWithdrawal: (input: {
+    location: MoneyLocation;
+    amount: number;
+    date: string;
+    description?: string;
+  }) => { success: boolean; message: string; withdrawal?: CashTransaction };
+
+  updateCapitalWithdrawal: (input: {
+    id: string;
+    amount: number;
+    location: MoneyLocation;
+    date: string;
+    description?: string;
+  }) => { success: boolean; message: string };
+
+  deleteCapitalWithdrawal: (txId: string) => { success: boolean; message: string };
 
   transferMoney: (
     fromLocation: MoneyLocation,
@@ -367,6 +445,7 @@ interface ChiliContextType {
     lenderName: string;
     totalAmount: number;
     date?: string;
+    initialLocation?: MoneyLocation;
     notes?: string;
   }) => { success: boolean; message: string; loan?: LoanRecord };
 
@@ -383,6 +462,8 @@ interface ChiliContextType {
     location: MoneyLocation;
     amount: number;
     date?: string;
+    repaySource?: 'OWN_CASH' | 'LOAN_MONEY';
+    coverShortfallFromLoan?: boolean;
     notes?: string;
   }) => { success: boolean; message: string };
 
@@ -405,6 +486,70 @@ interface ChiliContextType {
   }) => { success: boolean; message: string };
 
   deleteLoanMovement: (idOrTxId: string) => { success: boolean; message: string };
+
+  giveLoanOut: (input: {
+    borrowerName: string;
+    amount: number;
+    location: MoneyLocation;
+    date?: string;
+    coverShortfallFromLoan?: boolean;
+    payFullyFromLoan?: boolean;
+    notes?: string;
+  }) => { success: boolean; message: string; lentLoan?: LentLoanRecord };
+
+  recoverLentLoan: (input: {
+    lentLoanId: string;
+    location: MoneyLocation;
+    amount: number;
+    date?: string;
+    notes?: string;
+  }) => { success: boolean; message: string };
+
+  deleteLentLoan: (lentLoanId: string) => { success: boolean; message: string };
+
+  createBuyerAdvance: (input: {
+    buyerName: string;
+    buyerPhone?: string;
+    amount: number;
+    location: MoneyLocation;
+    date?: string;
+    notes?: string;
+  }) => { success: boolean; message: string; advance?: BuyerAdvanceRecord };
+
+  updateBuyerAdvance: (input: {
+    id: string;
+    buyerName: string;
+    buyerPhone?: string;
+    originalAmount: number;
+    location: MoneyLocation;
+    date: string;
+    notes?: string;
+  }) => { success: boolean; message: string; advance?: BuyerAdvanceRecord };
+
+  deleteBuyerAdvance: (advanceId: string) => { success: boolean; message: string };
+
+  setDeveloperOverrides: (next: DeveloperOverrides) => void;
+  applyDeveloperManualBalances: (input: {
+    drawerOwn: number;
+    drawerLoan: number;
+    bankOwn: number;
+    bankLoan: number;
+    walletOwn: number;
+    walletLoan: number;
+    heldUpBalance: number;
+  }) => { success: boolean; message: string };
+  addDeveloperOpeningStockBatch: (input: {
+    varietyId?: string;
+    customItemName?: string;
+    weightKg: number;
+    costRatePerKg: number;
+    bagsCount?: number;
+    date?: string;
+    supplierNote?: string;
+    openingBaseline?: boolean;
+    paymentLocation?: MoneyLocation;
+  }) => { success: boolean; message: string; lot?: StockLot };
+  runLedgerAudit: () => LedgerAuditReport;
 
   saveEodReconciliation: (
     denominations: {
@@ -490,6 +635,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       loans: [] as LoanRecord[],
       loanMovements: [] as LoanMovement[],
       dailyCashHistory: [] as DailyCashHistoryEntry[],
+      loanCashByLocation: { ...DEFAULT_LOAN_CASH_BY_LOCATION },
+      heldUpBalance: 0,
+      lentLoans: [] as LentLoanRecord[],
+      lentLoanMovements: [] as LentLoanMovement[],
+      buyerAdvances: [] as BuyerAdvanceRecord[],
+      buyerAdvanceMovements: [] as BuyerAdvanceMovement[],
+      buyerAdvanceCashByLocation: { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION },
+      developerOverrides: { ...DEFAULT_DEVELOPER_OVERRIDES },
     }),
     []
   );
@@ -563,6 +716,34 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [loanMovements, setLoanMovements] = useState<LoanMovement[]>(
     () => initialSeedOrEmpty.loanMovements ?? []
   );
+  const [loanCashByLocation, setLoanCashByLocation] = useState<LoanCashByLocation>(
+    () =>
+      initialSeedOrEmpty.loanCashByLocation ?? { ...DEFAULT_LOAN_CASH_BY_LOCATION }
+  );
+  const [heldUpBalance, setHeldUpBalance] = useState<number>(
+    () => initialSeedOrEmpty.heldUpBalance ?? 0
+  );
+  const [lentLoans, setLentLoans] = useState<LentLoanRecord[]>(
+    () => initialSeedOrEmpty.lentLoans ?? []
+  );
+  const [lentLoanMovements, setLentLoanMovements] = useState<LentLoanMovement[]>(
+    () => initialSeedOrEmpty.lentLoanMovements ?? []
+  );
+  const [buyerAdvances, setBuyerAdvances] = useState<BuyerAdvanceRecord[]>(
+    () => initialSeedOrEmpty.buyerAdvances ?? []
+  );
+  const [buyerAdvanceMovements, setBuyerAdvanceMovements] = useState<BuyerAdvanceMovement[]>(
+    () => initialSeedOrEmpty.buyerAdvanceMovements ?? []
+  );
+  const [buyerAdvanceCashByLocation, setBuyerAdvanceCashByLocation] = useState<BuyerAdvanceCashByLocation>(
+    () =>
+      initialSeedOrEmpty.buyerAdvanceCashByLocation ?? {
+        ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION,
+      }
+  );
+  const [developerOverrides, setDeveloperOverridesState] = useState<DeveloperOverrides>(
+    () => initialSeedOrEmpty.developerOverrides ?? { ...DEFAULT_DEVELOPER_OVERRIDES }
+  );
   const [storedDailyCashHistory, setStoredDailyCashHistory] = useState<DailyCashHistoryEntry[]>(
     () => initialSeedOrEmpty.dailyCashHistory ?? []
   );
@@ -612,6 +793,20 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setManualMarketRates(snapshot.manualMarketRates ?? []);
         setLoans(snapshot.loans ?? []);
         setLoanMovements(snapshot.loanMovements ?? []);
+        setLoanCashByLocation(
+          snapshot.loanCashByLocation ?? { ...DEFAULT_LOAN_CASH_BY_LOCATION }
+        );
+        setHeldUpBalance(snapshot.heldUpBalance ?? 0);
+        setLentLoans(snapshot.lentLoans ?? []);
+        setLentLoanMovements(snapshot.lentLoanMovements ?? []);
+        setBuyerAdvances(snapshot.buyerAdvances ?? []);
+        setBuyerAdvanceMovements(snapshot.buyerAdvanceMovements ?? []);
+        setBuyerAdvanceCashByLocation(
+          snapshot.buyerAdvanceCashByLocation ?? { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION }
+        );
+        setDeveloperOverridesState(
+          snapshot.developerOverrides ?? { ...DEFAULT_DEVELOPER_OVERRIDES }
+        );
         setStoredDailyCashHistory(snapshot.dailyCashHistory ?? []);
         writeSnapshotToLocalStorage(snapshot);
       }
@@ -634,6 +829,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cashTransactions,
       moneyTransfers,
       loanMovements,
+      lentLoanMovements,
       eodHistory,
       existingHistory: storedDailyCashHistory,
     });
@@ -645,6 +841,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     cashTransactions,
     moneyTransfers,
     loanMovements,
+    lentLoanMovements,
     eodHistory,
     storedDailyCashHistory,
   ]);
@@ -673,6 +870,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       manualMarketRates,
       loans,
       loanMovements,
+      loanCashByLocation,
+      heldUpBalance,
+      lentLoans,
+      lentLoanMovements,
+      buyerAdvances,
+      buyerAdvanceMovements,
+      buyerAdvanceCashByLocation,
+      developerOverrides,
       dailyCashHistory,
     };
 
@@ -697,6 +902,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     manualMarketRates,
     loans,
     loanMovements,
+    loanCashByLocation,
+    heldUpBalance,
+    lentLoans,
+    lentLoanMovements,
+    buyerAdvances,
+    buyerAdvanceMovements,
+    buyerAdvanceCashByLocation,
+    developerOverrides,
     dailyCashHistory,
   ]);
 
@@ -705,14 +918,44 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return roundMoney(drawerCash + bankBalance + walletBalance);
   }, [drawerCash, bankBalance, walletBalance]);
 
+  const loanUsageSummary = useMemo(() => {
+    return computeLoanLocationUsage({
+      loans,
+      loanMovements,
+      cashTransactions,
+      moneyTransfers,
+      loanCashByLocation,
+      balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+    });
+  }, [
+    loans,
+    loanMovements,
+    cashTransactions,
+    moneyTransfers,
+    loanCashByLocation,
+    drawerCash,
+    bankBalance,
+    walletBalance,
+  ]);
+
+  const activePreviousDaysOverride =
+    developerOverrides.enabled &&
+    typeof developerOverrides.previousDaysProfitOverride === 'number' &&
+    Number.isFinite(developerOverrides.previousDaysProfitOverride)
+      ? developerOverrides.previousDaysProfitOverride
+      : null;
+
   const retainedProfitSummary = useMemo(() => {
     return calculateRetainedProfitSummary(
       buyerSales,
       cashTransactions,
       profitPayouts,
-      shrinkageLogs
+      shrinkageLogs,
+      activePreviousDaysOverride !== null
+        ? { todayDate, previousDaysProfitOverride: activePreviousDaysOverride }
+        : undefined
     );
-  }, [buyerSales, cashTransactions, profitPayouts, shrinkageLogs]);
+  }, [buyerSales, cashTransactions, profitPayouts, shrinkageLogs, activePreviousDaysOverride, todayDate]);
 
   const inventoryValue = useMemo(() => {
     return calculateTotalInventoryValue(varieties, stockLots);
@@ -737,9 +980,26 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return farmerPurchases.reduce((acc, p) => acc + (p.unpaidPayableToFarmer || 0), 0);
   }, [farmerPurchases]);
 
+  const unspentBuyerAdvances = useMemo(() => {
+    return getTotalUnspentBuyerAdvanceObligation(buyerAdvances);
+  }, [buyerAdvances]);
+
+  const totalCapitalWithdrawals = useMemo(() => {
+    return calculateCapitalWithdrawalsTotal(cashTransactions);
+  }, [cashTransactions]);
+
+  const netDepositedBaseCapital = useMemo(() => {
+    return calculateNetBaseCapital(cashTransactions);
+  }, [cashTransactions]);
+
   const totalWorkingCapital = useMemo(() => {
-    return calculateWorkingCapital(totalLiquidCash, inventoryValue, uncollectedCredits).totalWorkingCapital;
-  }, [totalLiquidCash, inventoryValue, uncollectedCredits]);
+    return calculateWorkingCapital(
+      roundMoney(totalLiquidCash + Math.max(0, heldUpBalance)),
+      inventoryValue,
+      uncollectedCredits,
+      unspentBuyerAdvances
+    ).totalWorkingCapital;
+  }, [totalLiquidCash, heldUpBalance, inventoryValue, uncollectedCredits, unspentBuyerAdvances]);
 
   const workingCapitalBreakdown = useMemo(() => {
     return calculateWorkingCapitalBreakdown({
@@ -747,26 +1007,32 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       drawerCash,
       bankBalance,
       walletBalance,
+      heldUpBalance,
       inventoryValue,
       uncollectedCredits,
       totalFarmerPayables,
+      unspentBuyerAdvances,
       buyerSales,
       cashTransactions,
       profitPayouts,
       shrinkageLogs,
+      previousDaysProfitOverride: activePreviousDaysOverride,
     });
   }, [
     todayDate,
     drawerCash,
     bankBalance,
     walletBalance,
+    heldUpBalance,
     inventoryValue,
     uncollectedCredits,
     totalFarmerPayables,
+    unspentBuyerAdvances,
     buyerSales,
     cashTransactions,
     profitPayouts,
     shrinkageLogs,
+    activePreviousDaysOverride,
   ]);
 
   const creditAging = useMemo(() => {
@@ -968,8 +1234,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     buyerSales.forEach((sale) => {
       const key = sale.buyerName.trim().toLowerCase();
       let buyer = buyersMap.get(key);
-      const paid = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
-      const remaining = Math.max(0, sale.creditAmount - paid);
+      const cashPaid = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
+      const advApplied = Math.max(0, sale.buyerAdvanceAppliedAmount || 0);
+      const paid = cashPaid + advApplied;
+      const remaining = Math.max(0, sale.creditAmount - cashPaid);
 
       if (!buyer) {
         buyer = {
@@ -1037,7 +1305,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { success: true, message: 'Buyer contact added successfully', contact: newContact };
   };
 
-  // Action: Add Farmer Purchase (Supports Spot Cash, Pay Later, and Partial Split; Sacks Optional, No Tare)
+  // Action: Add Farmer Purchase (Supports Spot Cash, Pay Later, Split, and Buyer Advance Fund; Sacks Optional, No Tare)
   const addFarmerPurchase = (data: {
     farmerName: string;
     phone: string;
@@ -1054,6 +1322,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     cashPaidNow?: number;
     paymentDueDate?: string;
     paymentModeForCash?: 'CASH' | 'BANK_UPI' | 'WALLET';
+    coverShortfallFromLoan?: boolean;
+    payFullyFromLoan?: boolean;
+    buyerAdvanceId?: string;
     notes?: string;
   }) => {
     const trimmedCustom = data.customItemName?.trim();
@@ -1095,8 +1366,6 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const netTotalPayable = Math.max(0, roundMoney(totalGross - cleanLabor - cleanScale));
 
     const paymentType = data.paymentType || 'FULL_CASH';
-    const paymentMode = data.paymentModeForCash || 'CASH';
-
     let actualCashPaid = 0;
     let unpaidPayable = 0;
 
@@ -1107,34 +1376,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       actualCashPaid = 0;
       unpaidPayable = netTotalPayable;
     } else {
-      // SPLIT
       actualCashPaid = Math.min(netTotalPayable, Math.max(0, data.cashPaidNow ?? 0));
       unpaidPayable = Math.max(0, netTotalPayable - actualCashPaid);
     }
 
-    // Check liquidity if paying cash now
-    if (actualCashPaid > 0) {
-      if (paymentMode === 'CASH' && actualCashPaid > drawerCash) {
-        return {
-          success: false,
-          message: `Insufficient cash in drawer! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${drawerCash.toLocaleString('en-LK')}. Choose 'Pay Later' or use another location.`,
-        };
-      }
-      if (paymentMode === 'BANK_UPI' && actualCashPaid > bankBalance) {
-        return {
-          success: false,
-          message: `Insufficient bank balance! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${bankBalance.toLocaleString('en-LK')}.`,
-        };
-      }
-      if (paymentMode === 'WALLET' && actualCashPaid > walletBalance) {
-        return {
-          success: false,
-          message: `Insufficient wallet balance! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${walletBalance.toLocaleString('en-LK')}.`,
-        };
-      }
-    }
-
-    const paymentStatus = unpaidPayable === 0 ? 'PAID' : actualCashPaid > 0 ? 'PARTIAL' : 'PAY_LATER';
     const nowDateObj = new Date();
     const baseTs = nowDateObj.getTime();
     const nowIso = nowDateObj.toISOString();
@@ -1142,9 +1387,104 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
+    const purchaseId = `pur-${baseTs}`;
+    const invoiceNo = `FP-${nowDateObj.getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+
+    let loc: MoneyLocation | undefined;
+    let channel: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' | undefined;
+    let ownCashPaid = 0;
+    let loanMoneyPaid = 0;
+    let buyerAdvanceIdUsed: string | undefined;
+    let buyerAdvancePaid = 0;
+    let nextAdvState: ReturnType<typeof applySpendBuyerAdvanceOnPurchase>['nextState'] | undefined;
+
+    if (actualCashPaid > 0) {
+      if (data.buyerAdvanceId) {
+        const advRes = applySpendBuyerAdvanceOnPurchase(
+          {
+            balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+            loanCashByLocation,
+            buyerAdvanceCashByLocation,
+            buyerAdvances,
+            buyerAdvanceMovements,
+            cashTransactions,
+          },
+          {
+            advanceId: data.buyerAdvanceId,
+            amount: actualCashPaid,
+            purchaseId,
+            date: currentDay,
+            time: timeLabel,
+            notes: `Stock purchased from ${resolvedFarmerName} (${netWeightKg} kg ${variety.name})`,
+            idSeed: baseTs,
+          }
+        );
+        if (!advRes.success || !advRes.nextState || !advRes.advance) {
+          return { success: false, message: advRes.message };
+        }
+        loc = advRes.advance.location;
+        channel = locationToChannel(loc);
+        buyerAdvanceIdUsed = advRes.advance.id;
+        buyerAdvancePaid = actualCashPaid;
+        nextAdvState = advRes.nextState;
+      } else {
+        if (
+          data.paymentModeForCash !== 'CASH' &&
+          data.paymentModeForCash !== 'BANK_UPI' &&
+          data.paymentModeForCash !== 'WALLET'
+        ) {
+          return {
+            success: false,
+            message: 'Please select a payment location (Drawer, Bank Account, or Wallet).',
+          };
+        }
+        loc =
+          data.paymentModeForCash === 'CASH'
+            ? 'DRAWER'
+            : data.paymentModeForCash === 'BANK_UPI'
+            ? 'BANK'
+            : 'WALLET';
+        channel = locationToChannel(loc);
+        const totalInLoc = loc === 'DRAWER' ? drawerCash : loc === 'BANK' ? bankBalance : walletBalance;
+        const clampedLoans = clampLoanCashByLocation(
+          { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+          loanCashByLocation
+        );
+        const clampedAdv = clampBuyerAdvanceCashByLocation(
+          { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+          clampedLoans,
+          buyerAdvanceCashByLocation
+        );
+        const loanInLoc = clampedLoans[loc];
+        const advInLoc = clampedAdv[loc];
+        const ownInLoc = getOwnCashAtLocation(totalInLoc, loanInLoc, advInLoc);
+
+        const split = computeLoanCoveredPaymentSplit({
+          locationLabel: MONEY_LOCATION_LABELS[loc],
+          ownCash: ownInLoc,
+          loanCash: loanInLoc,
+          amount: actualCashPaid,
+          coverShortfallFromLoan: Boolean(data.coverShortfallFromLoan),
+          payFullyFromLoan: Boolean(data.payFullyFromLoan),
+        });
+        if (!split.ok) {
+          return {
+            success: false,
+            message:
+              split.message ||
+              `Insufficient funds in ${MONEY_LOCATION_LABELS[loc]} (Own Cash: Rs. ${ownInLoc.toLocaleString('en-LK')}, Loan Money: Rs. ${loanInLoc.toLocaleString('en-LK')}).`,
+          };
+        }
+        ownCashPaid = split.ownCashPaid;
+        loanMoneyPaid = split.loanMoneyPaid;
+      }
+    }
+
+    const paymentStatus = unpaidPayable === 0 ? 'PAID' : actualCashPaid > 0 ? 'PARTIAL' : 'PAY_LATER';
+
     const newPurchase: FarmerPurchase = {
-      id: `pur-${baseTs}`,
-      invoiceNo: `FP-${nowDateObj.getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
+      id: purchaseId,
+      invoiceNo,
       date: currentDay,
       time: timeLabel,
       createdAt: nowIso,
@@ -1167,10 +1507,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       unpaidPayableToFarmer: unpaidPayable,
       paymentDueDate: unpaidPayable > 0 ? (data.paymentDueDate || currentDay) : currentDay,
       paymentSettledDate: unpaidPayable === 0 ? currentDay : undefined,
+      paymentMode: channel,
+      ownCashPaid,
+      loanMoneyPaid,
+      buyerAdvanceId: buyerAdvanceIdUsed,
+      buyerAdvancePaid: buyerAdvancePaid > 0 ? buyerAdvancePaid : undefined,
       notes: data.notes,
     };
 
-    // Create new StockLot at the exact purchase price for lot-level profit tracking
     const newLot: StockLot = {
       id: `lot-${baseTs}`,
       purchaseId: newPurchase.id,
@@ -1192,7 +1536,6 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const nextStockLots = [newLot, ...stockLots];
     setStockLots(nextStockLots);
 
-    // Update Variety Stock and exact WAC from active stock lots
     const resolvedVariety = variety;
     setVarieties((prev) => {
       const base = isNewVariety ? [...prev, resolvedVariety] : prev;
@@ -1201,18 +1544,33 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
     });
 
-    // Deduct cash from drawer, bank, or wallet if cash paid now
-    if (actualCashPaid > 0) {
-      if (paymentMode === 'CASH') {
-        setDrawerCash((prev) => Math.max(0, prev - actualCashPaid));
-      } else if (paymentMode === 'BANK_UPI') {
-        setBankBalance((prev) => Math.max(0, prev - actualCashPaid));
+    if (actualCashPaid > 0 && loc && channel) {
+      if (nextAdvState) {
+        setDrawerCash(nextAdvState.balances.DRAWER);
+        setBankBalance(nextAdvState.balances.BANK);
+        setWalletBalance(nextAdvState.balances.WALLET);
+        setBuyerAdvances(nextAdvState.buyerAdvances);
+        setBuyerAdvanceMovements(nextAdvState.buyerAdvanceMovements);
+        if (nextAdvState.buyerAdvanceCashByLocation) {
+          setBuyerAdvanceCashByLocation(nextAdvState.buyerAdvanceCashByLocation);
+        }
       } else {
-        setWalletBalance((prev) => Math.max(0, prev - actualCashPaid));
+        if (loc === 'DRAWER') {
+          setDrawerCash((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
+        } else if (loc === 'BANK') {
+          setBankBalance((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
+        } else {
+          setWalletBalance((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
+        }
+        if (loanMoneyPaid > 0) {
+          setLoanCashByLocation((prev) => ({
+            ...prev,
+            [loc!]: roundMoney(Math.max(0, (prev[loc!] || 0) - loanMoneyPaid)),
+          }));
+        }
       }
 
       const sacksText = cleanBagsCount > 0 ? `${cleanBagsCount} sacks / ` : '';
-      // Record Cash Transaction
       const newTx: CashTransaction = {
         id: `tx-${baseTs}`,
         date: currentDay,
@@ -1220,22 +1578,25 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         createdAt: nowIso,
         timestamp: baseTs,
         type: 'FARMER_PAYOUT',
-        category: 'Farmer Cash Purchase',
+        category: buyerAdvancePaid > 0 ? 'Buyer Advance Stock Purchase' : 'Farmer Cash Purchase',
         amount: actualCashPaid,
-        description: `${paymentType === 'SPLIT' ? 'Advance cash paid' : 'Spot cash paid'} to ${resolvedFarmerName} (${sacksText}${netWeightKg} kg ${variety.name})`,
-        paymentMode:
-          paymentMode === 'CASH'
-            ? 'CASH_DRAWER'
-            : paymentMode === 'BANK_UPI'
-            ? 'BANK_UPI'
-            : 'WALLET',
+        description: `${paymentType === 'SPLIT' ? 'Advance cash paid' : 'Spot cash paid'} to ${resolvedFarmerName} (${sacksText}${netWeightKg} kg ${variety.name})${
+          buyerAdvancePaid > 0
+            ? ` [Paid from Buyer Advance Fund]`
+            : loanMoneyPaid > 0
+            ? ` [Loan Money covered: Rs. ${loanMoneyPaid.toLocaleString('en-LK')}]`
+            : ''
+        }`,
+        paymentMode: channel,
         relatedEntityId: newPurchase.id,
+        ownCashPortion: ownCashPaid,
+        loanMoneyPortion: loanMoneyPaid,
+        buyerAdvancePortion: buyerAdvancePaid > 0 ? buyerAdvancePaid : 0,
       };
       setCashTransactions((prev) => [newTx, ...prev]);
     }
 
     markActiveLedger();
-    // Append purchase history
     setFarmerPurchases((prev) => [newPurchase, ...prev]);
 
     return { success: true, message: 'Farmer purchase recorded successfully', purchase: newPurchase };
@@ -1309,9 +1670,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const resolvedFarmerName = data.farmerName.trim() || 'Market Supplier';
-
     const paymentType = data.paymentType || 'FULL_CASH';
-    const paymentMode = data.paymentModeForCash || 'CASH';
 
     const billSummary = computeBuyBillSummary(
       resolvedItems.map((r) => ({
@@ -1329,25 +1688,91 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     const actualCashPaid = billSummary.actualCashPaid;
+    let loc: MoneyLocation | undefined;
+    let channel: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' | undefined;
+    let totalOwnCashPaid = 0;
+    let totalLoanMoneyPaid = 0;
+    let buyerAdvanceUsed: BuyerAdvanceRecord | undefined;
 
     if (actualCashPaid > 0) {
-      if (paymentMode === 'CASH' && actualCashPaid > drawerCash) {
-        return {
-          success: false,
-          message: `Insufficient cash in drawer! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${drawerCash.toLocaleString('en-LK')}. Choose 'Pay Later' or use another location.`,
-        };
-      }
-      if (paymentMode === 'BANK_UPI' && actualCashPaid > bankBalance) {
-        return {
-          success: false,
-          message: `Insufficient bank balance! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${bankBalance.toLocaleString('en-LK')}.`,
-        };
-      }
-      if (paymentMode === 'WALLET' && actualCashPaid > walletBalance) {
-        return {
-          success: false,
-          message: `Insufficient wallet balance! Required Rs. ${actualCashPaid.toLocaleString('en-LK')}, available Rs. ${walletBalance.toLocaleString('en-LK')}.`,
-        };
+      if (data.buyerAdvanceId) {
+        buyerAdvanceUsed = buyerAdvances.find((a) => a.id === data.buyerAdvanceId);
+        if (!buyerAdvanceUsed) {
+          return { success: false, message: 'Selected Buyer Advance fund was not found.' };
+        }
+        loc = buyerAdvanceUsed.location;
+        channel = locationToChannel(loc);
+        const clampedLoans = clampLoanCashByLocation(
+          { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+          loanCashByLocation
+        );
+        const clampedAdv = clampBuyerAdvanceCashByLocation(
+          { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+          clampedLoans,
+          buyerAdvanceCashByLocation
+        );
+        if (actualCashPaid > buyerAdvanceUsed.remainingPurchaseCash + 0.01) {
+          return {
+            success: false,
+            message: `${buyerAdvanceUsed.buyerName}'s Buyer Advance only has Rs. ${buyerAdvanceUsed.remainingPurchaseCash.toLocaleString('en-LK')} cash left for stock purchases.`,
+          };
+        }
+        if (actualCashPaid > clampedAdv[loc] + 0.01) {
+          return {
+            success: false,
+            message: `Insufficient Buyer Advance Cash in ${MONEY_LOCATION_LABELS[loc]} (Rs. ${clampedAdv[loc].toLocaleString('en-LK')} available).`,
+          };
+        }
+      } else {
+        if (
+          data.paymentModeForCash !== 'CASH' &&
+          data.paymentModeForCash !== 'BANK_UPI' &&
+          data.paymentModeForCash !== 'WALLET'
+        ) {
+          return {
+            success: false,
+            message: 'Please select a payment location (Drawer, Bank Account, or Wallet).',
+          };
+        }
+        loc =
+          data.paymentModeForCash === 'CASH'
+            ? 'DRAWER'
+            : data.paymentModeForCash === 'BANK_UPI'
+            ? 'BANK'
+            : 'WALLET';
+        channel = locationToChannel(loc);
+        const totalInLoc = loc === 'DRAWER' ? drawerCash : loc === 'BANK' ? bankBalance : walletBalance;
+        const clampedLoans = clampLoanCashByLocation(
+          { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+          loanCashByLocation
+        );
+        const clampedAdv = clampBuyerAdvanceCashByLocation(
+          { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+          clampedLoans,
+          buyerAdvanceCashByLocation
+        );
+        const loanInLoc = clampedLoans[loc];
+        const advInLoc = clampedAdv[loc];
+        const ownInLoc = getOwnCashAtLocation(totalInLoc, loanInLoc, advInLoc);
+
+        const split = computeLoanCoveredPaymentSplit({
+          locationLabel: MONEY_LOCATION_LABELS[loc],
+          ownCash: ownInLoc,
+          loanCash: loanInLoc,
+          amount: actualCashPaid,
+          coverShortfallFromLoan: Boolean(data.coverShortfallFromLoan),
+          payFullyFromLoan: Boolean(data.payFullyFromLoan),
+        });
+        if (!split.ok) {
+          return {
+            success: false,
+            message:
+              split.message ||
+              `Insufficient funds in ${MONEY_LOCATION_LABELS[loc]} (Own Cash: Rs. ${ownInLoc.toLocaleString('en-LK')}, Loan Money: Rs. ${loanInLoc.toLocaleString('en-LK')}).`,
+          };
+        }
+        totalOwnCashPaid = split.ownCashPaid;
+        totalLoanMoneyPaid = split.loanMoneyPaid;
       }
     }
 
@@ -1365,7 +1790,19 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const newLots: StockLot[] = [];
     const newTxs: CashTransaction[] = [];
 
-    allocatedLines.forEach((line, idx) => {
+    let remainingOwnToAssign = totalOwnCashPaid;
+    let remainingLoanToAssign = totalLoanMoneyPaid;
+    let workingAdvState = {
+      balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+      loanCashByLocation,
+      buyerAdvanceCashByLocation,
+      buyerAdvances,
+      buyerAdvanceMovements,
+      cashTransactions,
+    };
+
+    for (let idx = 0; idx < allocatedLines.length; idx++) {
+      const line = allocatedLines[idx];
       const matched = resolvedItems[idx];
       const invoiceNo = allocatedLines.length > 1 ? `${billCode}-${idx + 1}` : billCode;
       const paymentStatus =
@@ -1375,8 +1812,45 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ? 'PARTIAL'
           : 'PAY_LATER';
 
+      const lineCash = line.netCashPaidToFarmer;
+      let lineOwn = 0;
+      let lineLoan = 0;
+      let lineAdvPaid = 0;
       const purchaseId = `pur-${baseTs}-${idx}`;
       const itemTs = baseTs + idx;
+
+      if (lineCash > 0) {
+        if (buyerAdvanceUsed) {
+          const stepRes = applySpendBuyerAdvanceOnPurchase(workingAdvState, {
+            advanceId: buyerAdvanceUsed.id,
+            amount: lineCash,
+            purchaseId,
+            date: currentDay,
+            time: timeLabel,
+            notes: `Stock purchased from ${resolvedFarmerName} (${line.netWeightKg} kg ${matched.variety.name})`,
+            idSeed: itemTs,
+          });
+          if (!stepRes.success || !stepRes.nextState) {
+            return { success: false, message: stepRes.message };
+          }
+          workingAdvState = {
+            balances: stepRes.nextState.balances,
+            loanCashByLocation: stepRes.nextState.loanCashByLocation || workingAdvState.loanCashByLocation,
+            buyerAdvanceCashByLocation:
+              stepRes.nextState.buyerAdvanceCashByLocation || workingAdvState.buyerAdvanceCashByLocation,
+            buyerAdvances: stepRes.nextState.buyerAdvances,
+            buyerAdvanceMovements: stepRes.nextState.buyerAdvanceMovements,
+            cashTransactions: stepRes.nextState.cashTransactions,
+          };
+          lineAdvPaid = lineCash;
+        } else {
+          lineOwn = roundMoney(Math.min(lineCash, remainingOwnToAssign));
+          remainingOwnToAssign = roundMoney(Math.max(0, remainingOwnToAssign - lineOwn));
+          lineLoan = roundMoney(Math.min(Math.max(0, lineCash - lineOwn), remainingLoanToAssign));
+          remainingLoanToAssign = roundMoney(Math.max(0, remainingLoanToAssign - lineLoan));
+        }
+      }
+
       const newPurchase: FarmerPurchase = {
         id: purchaseId,
         invoiceNo,
@@ -1403,6 +1877,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         paymentDueDate:
           line.unpaidPayableToFarmer > 0 ? data.paymentDueDate || currentDay : currentDay,
         paymentSettledDate: line.unpaidPayableToFarmer === 0 ? currentDay : undefined,
+        paymentMode: lineCash > 0 ? channel : undefined,
+        ownCashPaid: lineOwn,
+        loanMoneyPaid: lineLoan,
+        buyerAdvanceId: buyerAdvanceUsed && lineAdvPaid > 0 ? buyerAdvanceUsed.id : undefined,
+        buyerAdvancePaid: lineAdvPaid > 0 ? lineAdvPaid : undefined,
         notes: data.notes?.trim() || undefined,
       };
       newPurchases.push(newPurchase);
@@ -1425,7 +1904,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         remainingWeightKg: line.netWeightKg,
       });
 
-      if (line.netCashPaidToFarmer > 0) {
+      if (line.netCashPaidToFarmer > 0 && channel) {
         const sacksText = (line.bagsCount || 0) > 0 ? `${line.bagsCount} sacks / ` : '';
         newTxs.push({
           id: `tx-${baseTs}-${idx}`,
@@ -1434,21 +1913,25 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           createdAt: nowIso,
           timestamp: itemTs,
           type: 'FARMER_PAYOUT',
-          category: 'Farmer Cash Purchase',
+          category: lineAdvPaid > 0 ? 'Buyer Advance Stock Purchase' : 'Farmer Cash Purchase',
           amount: line.netCashPaidToFarmer,
           description: `${
             paymentType === 'SPLIT' ? 'Advance cash paid' : 'Spot cash paid'
-          } to ${resolvedFarmerName} (${sacksText}${line.netWeightKg} kg ${matched.variety.name})`,
-          paymentMode:
-            paymentMode === 'CASH'
-              ? 'CASH_DRAWER'
-              : paymentMode === 'BANK_UPI'
-              ? 'BANK_UPI'
-              : 'WALLET',
+          } to ${resolvedFarmerName} (${sacksText}${line.netWeightKg} kg ${matched.variety.name})${
+            lineAdvPaid > 0
+              ? ` [Paid from ${buyerAdvanceUsed?.buyerName || 'Buyer'}'s Advance Fund]`
+              : lineLoan > 0
+              ? ` [Loan Money: Rs. ${lineLoan.toLocaleString('en-LK')}]`
+              : ''
+          }`,
+          paymentMode: channel,
           relatedEntityId: purchaseId,
+          ownCashPortion: lineOwn,
+          loanMoneyPortion: lineLoan,
+          buyerAdvancePortion: lineAdvPaid > 0 ? lineAdvPaid : 0,
         });
       }
-    });
+    }
 
     const nextStockLots = [...newLots.reverse(), ...stockLots];
     setStockLots(nextStockLots);
@@ -1456,13 +1939,28 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       workingVarieties.map((v) => summarizeVarietyStockFromLots(v, nextStockLots))
     );
 
-    if (actualCashPaid > 0) {
-      if (paymentMode === 'CASH') {
-        setDrawerCash((prev) => Math.max(0, prev - actualCashPaid));
-      } else if (paymentMode === 'BANK_UPI') {
-        setBankBalance((prev) => Math.max(0, prev - actualCashPaid));
+    if (actualCashPaid > 0 && loc) {
+      if (buyerAdvanceUsed) {
+        setDrawerCash(workingAdvState.balances.DRAWER);
+        setBankBalance(workingAdvState.balances.BANK);
+        setWalletBalance(workingAdvState.balances.WALLET);
+        setBuyerAdvances(workingAdvState.buyerAdvances);
+        setBuyerAdvanceMovements(workingAdvState.buyerAdvanceMovements);
+        setBuyerAdvanceCashByLocation(workingAdvState.buyerAdvanceCashByLocation);
       } else {
-        setWalletBalance((prev) => Math.max(0, prev - actualCashPaid));
+        if (loc === 'DRAWER') {
+          setDrawerCash((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
+        } else if (loc === 'BANK') {
+          setBankBalance((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
+        } else {
+          setWalletBalance((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
+        }
+        if (totalLoanMoneyPaid > 0) {
+          setLoanCashByLocation((prev) => ({
+            ...prev,
+            [loc!]: roundMoney(Math.max(0, (prev[loc!] || 0) - totalLoanMoneyPaid)),
+          }));
+        }
       }
       if (newTxs.length > 0) {
         setCashTransactions((prev) => [...newTxs.reverse(), ...prev]);
@@ -1495,6 +1993,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         drawerCash,
         bankBalance,
         walletBalance,
+        loanCashByLocation,
+        buyerAdvances,
+        buyerAdvanceMovements,
+        buyerAdvanceCashByLocation,
       },
       input
     );
@@ -1510,6 +2012,18 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.drawerCash);
     setBankBalance(res.nextState.bankBalance);
     setWalletBalance(res.nextState.walletBalance);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
+    if (res.nextState.buyerAdvances) {
+      setBuyerAdvances(res.nextState.buyerAdvances);
+    }
+    if (res.nextState.buyerAdvanceMovements) {
+      setBuyerAdvanceMovements(res.nextState.buyerAdvanceMovements);
+    }
+    if (res.nextState.buyerAdvanceCashByLocation) {
+      setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
+    }
     return { success: true, message: res.message };
   };
 
@@ -1525,6 +2039,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         drawerCash,
         bankBalance,
         walletBalance,
+        loanCashByLocation,
+        buyerAdvances,
+        buyerAdvanceMovements,
+        buyerAdvanceCashByLocation,
       },
       purchaseId
     );
@@ -1540,6 +2058,18 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.drawerCash);
     setBankBalance(res.nextState.bankBalance);
     setWalletBalance(res.nextState.walletBalance);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
+    if (res.nextState.buyerAdvances) {
+      setBuyerAdvances(res.nextState.buyerAdvances);
+    }
+    if (res.nextState.buyerAdvanceMovements) {
+      setBuyerAdvanceMovements(res.nextState.buyerAdvanceMovements);
+    }
+    if (res.nextState.buyerAdvanceCashByLocation) {
+      setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
+    }
     return { success: true, message: res.message };
   };
 
@@ -1555,6 +2085,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         drawerCash,
         bankBalance,
         walletBalance,
+        loanCashByLocation,
+        buyerAdvances,
+        buyerAdvanceMovements,
+        buyerAdvanceCashByLocation,
       },
       input
     );
@@ -1570,6 +2104,18 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.drawerCash);
     setBankBalance(res.nextState.bankBalance);
     setWalletBalance(res.nextState.walletBalance);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
+    if (res.nextState.buyerAdvances) {
+      setBuyerAdvances(res.nextState.buyerAdvances);
+    }
+    if (res.nextState.buyerAdvanceMovements) {
+      setBuyerAdvanceMovements(res.nextState.buyerAdvanceMovements);
+    }
+    if (res.nextState.buyerAdvanceCashByLocation) {
+      setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
+    }
     return { success: true, message: res.message };
   };
 
@@ -1585,6 +2131,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         drawerCash,
         bankBalance,
         walletBalance,
+        loanCashByLocation,
+        buyerAdvances,
+        buyerAdvanceMovements,
+        buyerAdvanceCashByLocation,
       },
       saleId
     );
@@ -1600,59 +2150,108 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.drawerCash);
     setBankBalance(res.nextState.bankBalance);
     setWalletBalance(res.nextState.walletBalance);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
+    if (res.nextState.buyerAdvances) {
+      setBuyerAdvances(res.nextState.buyerAdvances);
+    }
+    if (res.nextState.buyerAdvanceMovements) {
+      setBuyerAdvanceMovements(res.nextState.buyerAdvanceMovements);
+    }
+    if (res.nextState.buyerAdvanceCashByLocation) {
+      setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
+    }
     return { success: true, message: res.message };
   };
 
-  // Action: Settle Pending Farmer Payment (Pay Later settlement)
-  const settleFarmerPayment = (
-    purchaseId: string,
-    amount: number,
-    paymentMode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET',
-    notes?: string
+  // Action: Settle Pending Farmer Payment (Pay Later settlement - requires explicit bucket, supports Cover From Loan)
+  const settleFarmerPayment: ChiliContextType['settleFarmerPayment'] = (
+    purchaseId,
+    amount,
+    paymentMode,
+    notes,
+    options
   ) => {
+    if (paymentMode !== 'CASH_DRAWER' && paymentMode !== 'BANK_UPI' && paymentMode !== 'WALLET') {
+      return { success: false, message: 'Please select a payment location (Drawer, Bank Account, or Wallet).' };
+    }
     const purchase = farmerPurchases.find((p) => p.id === purchaseId);
     if (!purchase) return { success: false, message: 'Farmer purchase record not found' };
 
     const remainingDue = purchase.unpaidPayableToFarmer || 0;
     if (remainingDue <= 0) return { success: false, message: 'This farmer purchase is already fully paid!' };
 
-    if (amount <= 0) return { success: false, message: 'Settlement amount must be greater than zero' };
-    if (amount > remainingDue) return { success: false, message: `Amount exceeds remaining payable of Rs. ${remainingDue.toLocaleString('en-LK')}` };
+    const cleanAmount = roundMoney(amount);
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      return { success: false, message: 'Settlement amount must be greater than zero' };
+    }
+    if (cleanAmount > remainingDue + 0.001) {
+      return { success: false, message: `Amount exceeds remaining payable of Rs. ${remainingDue.toLocaleString('en-LK')}` };
+    }
 
-    if (paymentMode === 'CASH_DRAWER' && amount > drawerCash) {
-      return { success: false, message: `Insufficient cash in drawer! Available: Rs. ${drawerCash.toLocaleString('en-LK')}` };
-    }
-    if (paymentMode === 'BANK_UPI' && amount > bankBalance) {
-      return { success: false, message: `Insufficient bank balance! Available: Rs. ${bankBalance.toLocaleString('en-LK')}` };
-    }
-    if (paymentMode === 'WALLET' && amount > walletBalance) {
-      return { success: false, message: `Insufficient wallet balance! Available: Rs. ${walletBalance.toLocaleString('en-LK')}` };
+    const loc = channelToLocation(paymentMode);
+    const totalInLoc = loc === 'DRAWER' ? drawerCash : loc === 'BANK' ? bankBalance : walletBalance;
+    const clampedLoans = clampLoanCashByLocation(
+      { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+      loanCashByLocation
+    );
+    const clampedAdv = clampBuyerAdvanceCashByLocation(
+      { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+      clampedLoans,
+      buyerAdvanceCashByLocation
+    );
+    const loanInLoc = clampedLoans[loc];
+    const advInLoc = clampedAdv[loc];
+    const ownInLoc = getOwnCashAtLocation(totalInLoc, loanInLoc, advInLoc);
+
+    const split = computeLoanCoveredPaymentSplit({
+      locationLabel: MONEY_LOCATION_LABELS[loc],
+      ownCash: ownInLoc,
+      loanCash: loanInLoc,
+      amount: cleanAmount,
+      coverShortfallFromLoan: Boolean(options?.coverShortfallFromLoan),
+      payFullyFromLoan: Boolean(options?.payFullyFromLoan),
+    });
+
+    if (!split.ok) {
+      return {
+        success: false,
+        message: split.message || `Insufficient funds in ${MONEY_LOCATION_LABELS[loc]}.`,
+      };
     }
 
     markActiveLedger();
-    // Deduct cash from drawer / bank / wallet
     if (paymentMode === 'CASH_DRAWER') {
-      setDrawerCash((prev) => Math.max(0, prev - amount));
+      setDrawerCash((prev) => roundMoney(Math.max(0, prev - cleanAmount)));
     } else if (paymentMode === 'BANK_UPI') {
-      setBankBalance((prev) => Math.max(0, prev - amount));
+      setBankBalance((prev) => roundMoney(Math.max(0, prev - cleanAmount)));
     } else {
-      setWalletBalance((prev) => Math.max(0, prev - amount));
+      setWalletBalance((prev) => roundMoney(Math.max(0, prev - cleanAmount)));
+    }
+    if (split.loanMoneyPaid > 0) {
+      setLoanCashByLocation((prev) => ({
+        ...prev,
+        [loc]: roundMoney(Math.max(0, (prev[loc] || 0) - split.loanMoneyPaid)),
+      }));
     }
 
-    const newRemaining = remainingDue - amount;
-    const isFullyPaid = newRemaining === 0;
+    const newRemaining = Math.max(0, roundMoney(remainingDue - cleanAmount));
+    const isFullyPaid = newRemaining <= 0.001;
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
-    // Update farmer purchase record
     setFarmerPurchases((prev) =>
       prev.map((p) =>
         p.id === purchaseId
           ? {
               ...p,
               unpaidPayableToFarmer: newRemaining,
-              netCashPaidToFarmer: p.netCashPaidToFarmer + amount,
+              netCashPaidToFarmer: roundMoney(p.netCashPaidToFarmer + cleanAmount),
+              ownCashPaid: roundMoney((p.ownCashPaid ?? 0) + split.ownCashPaid),
+              loanMoneyPaid: roundMoney((p.loanMoneyPaid ?? 0) + split.loanMoneyPaid),
+              paymentMode: p.paymentMode || paymentMode,
               paymentStatus: isFullyPaid ? 'PAID' : 'PARTIAL',
               paymentSettledDate: isFullyPaid ? currentDay : p.paymentSettledDate,
             }
@@ -1660,7 +2259,6 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       )
     );
 
-    // Record Cash Transaction
     const baseTs = nowDateObj.getTime();
     const newTx: CashTransaction = {
       id: `tx-${baseTs}`,
@@ -1670,20 +2268,22 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       timestamp: baseTs,
       type: 'FARMER_PAYOUT',
       category: 'Farmer Pay-Later Settlement',
-      amount: amount,
-      description: `Settled ${isFullyPaid ? 'full' : 'partial'} pay-later balance to farmer ${purchase.farmerName} (Voucher ${purchase.invoiceNo})${notes ? ` - ${notes}` : ''}`,
+      amount: cleanAmount,
+      description: `Settled ${isFullyPaid ? 'full' : 'partial'} pay-later balance to farmer ${purchase.farmerName} (Voucher ${purchase.invoiceNo})${split.loanMoneyPaid > 0 ? ` [Loan Money: Rs. ${split.loanMoneyPaid.toLocaleString('en-LK')}]` : ''}${notes ? ` - ${notes}` : ''}`,
       paymentMode,
       relatedEntityId: purchase.id,
+      ownCashPortion: split.ownCashPaid,
+      loanMoneyPortion: split.loanMoneyPaid,
     };
     setCashTransactions((prev) => [newTx, ...prev]);
 
     return {
       success: true,
-      message: `Successfully paid Rs. ${amount.toLocaleString('en-LK')} to farmer ${purchase.farmerName}.${isFullyPaid ? ' Account fully settled.' : ` Remaining due: Rs. ${newRemaining.toLocaleString('en-LK')}`}`,
+      message: `Successfully paid Rs. ${cleanAmount.toLocaleString('en-LK')} from ${MONEY_LOCATION_LABELS[loc]} to farmer ${purchase.farmerName}.${isFullyPaid ? ' Account fully settled.' : ` Remaining due: Rs. ${newRemaining.toLocaleString('en-LK')}`}`,
     };
   };
 
-  // Action: Add Buyer Sale (Supports Single/Multi-Variety & Exact Purchase Stock Lot Selection)
+  // Action: Add Buyer Sale (Supports Single/Multi-Variety, Exact Stock Lot Selection, & Rs. 0 Buyer Advance Settlement)
   const addBuyerSale = (data: {
     buyerName: string;
     buyerPhone: string;
@@ -1704,7 +2304,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ratePerKg?: number;
     cashReceivedNow: number;
     dueDate: string;
-    paymentModeForCash: 'CASH' | 'BANK_UPI' | 'WALLET';
+    paymentModeForCash?: 'CASH' | 'BANK_UPI' | 'WALLET';
+    applyBuyerAdvanceId?: string;
     notes?: string;
   }) => {
     // 1. Normalize items list
@@ -1824,7 +2425,6 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       }
 
-      // Fallback if no lots exist
       const costBasis = v.avgCostPerKg;
       const lineTotal = roundMoney(item.netWeightKg * item.ratePerKg);
       const lineCost = roundMoney(item.netWeightKg * costBasis);
@@ -1857,8 +2457,6 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const effectiveCostBasis =
       totalNetKg > 0 ? roundMoney((totalAmount - grossProfit) / totalNetKg) : 0;
 
-    const cashNow = Math.min(totalAmount, Math.max(0, roundMoney(data.cashReceivedNow)));
-    const creditAmount = roundMoney(totalAmount - cashNow);
     const nowDateObj = new Date();
     const baseTs = nowDateObj.getTime();
     const nowIso = nowDateObj.toISOString();
@@ -1866,26 +2464,75 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
-    const initialPayments: CreditPaymentRecord[] = [];
-    if (cashNow > 0) {
-      initialPayments.push({
-        id: `cp-${baseTs}`,
-        date: currentDay,
-        amount: cashNow,
-        paymentMode: data.paymentModeForCash,
-        notes: 'Advance deposit on pickup / dispatch',
-      });
-    }
-
+    const saleId = `sale-${baseTs}`;
+    let cashNow = 0;
+    let creditAmount = totalAmount;
     let status: BuyerSale['status'] = 'PENDING';
-    if (creditAmount === 0) {
+    const initialPayments: CreditPaymentRecord[] = [];
+    let appliedAdvanceId: string | undefined;
+    let appliedAdvanceAmount = 0;
+    let nextAdvDeliveryState: ReturnType<typeof applySaleDeliveryToBuyerAdvance>['nextState'] | undefined;
+
+    if (data.applyBuyerAdvanceId) {
+      const advRes = applySaleDeliveryToBuyerAdvance(
+        {
+          balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+          loanCashByLocation,
+          buyerAdvanceCashByLocation,
+          buyerAdvances,
+          buyerAdvanceMovements,
+          cashTransactions,
+        },
+        {
+          advanceId: data.applyBuyerAdvanceId,
+          amount: totalAmount,
+          saleId,
+          date: currentDay,
+          time: timeLabel,
+          notes: `Rs. 0 Cash Due delivery bill (${totalNetKg} kg ${varietyName})`,
+          idSeed: baseTs,
+        }
+      );
+      if (!advRes.success || !advRes.nextState || !advRes.advance) {
+        return { success: false, message: advRes.message };
+      }
+      appliedAdvanceId = advRes.advance.id;
+      appliedAdvanceAmount = totalAmount;
+      nextAdvDeliveryState = advRes.nextState;
+      cashNow = 0;
+      creditAmount = 0;
       status = 'PAID';
-    } else if (cashNow > 0) {
-      status = 'PARTIAL';
+    } else {
+      cashNow = Math.min(totalAmount, Math.max(0, roundMoney(data.cashReceivedNow)));
+      if (cashNow > 0) {
+        if (
+          data.paymentModeForCash !== 'CASH' &&
+          data.paymentModeForCash !== 'BANK_UPI' &&
+          data.paymentModeForCash !== 'WALLET'
+        ) {
+          return {
+            success: false,
+            message: 'Please select a receiving location (Drawer, Bank Account, or Wallet).',
+          };
+        }
+        initialPayments.push({
+          id: `cp-${baseTs}`,
+          date: currentDay,
+          amount: cashNow,
+          paymentMode: data.paymentModeForCash,
+          notes: 'Advance deposit on pickup / dispatch',
+        });
+      }
+      const remainingDue = roundMoney(totalAmount - cashNow);
+      if (remainingDue === 0) {
+        status = 'PAID';
+      } else if (cashNow > 0) {
+        status = 'PARTIAL';
+      }
     }
 
     const newSale: BuyerSale = {
-      id: `sale-${baseTs}`,
+      id: saleId,
       invoiceNo: `INV-${nowDateObj.getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
       date: currentDay,
       time: timeLabel,
@@ -1903,10 +2550,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       costBasisPerKg: effectiveCostBasis,
       grossProfit,
       cashReceivedNow: cashNow,
-      creditAmount: totalAmount,
+      creditAmount,
       dueDate: data.dueDate,
       status,
       paymentHistory: initialPayments,
+      buyerAdvanceId: appliedAdvanceId,
+      buyerAdvanceAppliedAmount: appliedAdvanceAmount > 0 ? appliedAdvanceAmount : undefined,
       notes: data.notes,
     };
 
@@ -1916,14 +2565,19 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setStockLots(updatedStockLots);
     setVarieties((prev) => prev.map((v) => summarizeVarietyStockFromLots(v, updatedStockLots)));
 
-    // If cash received immediately, credit to drawer, bank, or wallet
-    if (cashNow > 0) {
+    if (nextAdvDeliveryState) {
+      setBuyerAdvances(nextAdvDeliveryState.buyerAdvances);
+      setBuyerAdvanceMovements(nextAdvDeliveryState.buyerAdvanceMovements);
+    }
+
+    // If cash received immediately (non-advance sale), credit to explicitly chosen drawer, bank, or wallet
+    if (cashNow > 0 && data.paymentModeForCash) {
       if (data.paymentModeForCash === 'CASH') {
-        setDrawerCash((prev) => prev + cashNow);
+        setDrawerCash((prev) => roundMoney(prev + cashNow));
       } else if (data.paymentModeForCash === 'BANK_UPI') {
-        setBankBalance((prev) => prev + cashNow);
+        setBankBalance((prev) => roundMoney(prev + cashNow));
       } else {
-        setWalletBalance((prev) => prev + cashNow);
+        setWalletBalance((prev) => roundMoney(prev + cashNow));
       }
 
       setCashTransactions((prev) => [
@@ -1953,7 +2607,13 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     setBuyerSales((prev) => [newSale, ...prev]);
 
-    return { success: true, message: 'Sale recorded and invoice created', sale: newSale };
+    return {
+      success: true,
+      message: appliedAdvanceAmount > 0
+        ? `Recorded Rs. 0 Cash Due delivery (${formatWeight(totalNetKg)}) worked off against Buyer Advance`
+        : 'Sale recorded and invoice created',
+      sale: newSale,
+    };
   };
 
   // Action: Record Credit Payment from Buyer
@@ -1964,6 +2624,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     referenceNo?: string,
     notes?: string
   ) => {
+    if (paymentMode !== 'CASH' && paymentMode !== 'BANK_UPI' && paymentMode !== 'WALLET') {
+      return { success: false, message: 'Please select a receiving location (Drawer, Bank Account, or Wallet).' };
+    }
     const sale = buyerSales.find((s) => s.id === saleId);
     if (!sale) return { success: false, message: 'Sale invoice not found' };
 
@@ -2146,18 +2809,16 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { success: true, message: res.message, logs: res.logs };
   };
 
-  // Action: Record Batch Spoilage Loss (deducts from specific batch, reduces Working Capital & Net Profit, no sale)
-  const recordBatchSpoilage = (input: {
-    varietyId: string;
-    itemName: string;
-    lotIds: string[];
-    spoiledWeightKg: number;
-    batchRatePerKg: number;
-    notes?: string;
-  }) => {
+  // Action: Record Batch Spoilage Loss (deducts ONLY stock & profit; NEVER subtracts cash unless an optional Disposal Cash Fee is explicitly entered)
+  const recordBatchSpoilage: ChiliContextType['recordBatchSpoilage'] = (input) => {
     const cleanWeightKg = Math.round(input.spoiledWeightKg * 1000) / 1000;
     if (!Number.isFinite(cleanWeightKg) || cleanWeightKg <= 0) {
       return { success: false, message: 'Spoiled weight must be greater than zero' };
+    }
+
+    const cleanDisposalFee = roundMoney(input.disposalCashFee || 0);
+    if (cleanDisposalFee < 0 || !Number.isFinite(cleanDisposalFee)) {
+      return { success: false, message: 'Disposal cash fee cannot be negative.' };
     }
 
     const nowDateObj = new Date();
@@ -2166,6 +2827,36 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const timeLabel = formatTime24(nowDateObj);
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
+
+    let disposalExpenseRes: ReturnType<typeof applyCreateExpense> | undefined;
+    if (cleanDisposalFee > 0) {
+      if (!input.disposalFeeLocation || !ALL_MONEY_LOCATIONS.includes(input.disposalFeeLocation)) {
+        return {
+          success: false,
+          message: 'Please select which location paid the Spoilage Disposal fee (Drawer, Bank Account, or Wallet).',
+        };
+      }
+      disposalExpenseRes = applyCreateExpense(
+        {
+          balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+          loanCashByLocation,
+          buyerAdvanceCashByLocation,
+          cashTransactions,
+        },
+        {
+          category: 'Spoilage Disposal',
+          amount: cleanDisposalFee,
+          description: `Spoilage disposal fee for ${input.itemName} (${formatWeight(cleanWeightKg)})`,
+          location: input.disposalFeeLocation,
+          date: currentDay,
+          time: timeLabel,
+          idSeed: baseTs + 1,
+        }
+      );
+      if (!disposalExpenseRes.success || !disposalExpenseRes.nextState) {
+        return { success: false, message: disposalExpenseRes.message };
+      }
+    }
 
     const matchingBatchLots = stockLots.filter(
       (l) => input.lotIds.includes(l.id) && l.remainingWeightKg > 0
@@ -2213,6 +2904,16 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         prev.map((v) => summarizeVarietyStockFromLots(v, updatedLots))
       );
 
+      if (disposalExpenseRes?.nextState) {
+        setDrawerCash(disposalExpenseRes.nextState.balances.DRAWER);
+        setBankBalance(disposalExpenseRes.nextState.balances.BANK);
+        setWalletBalance(disposalExpenseRes.nextState.balances.WALLET);
+        if (disposalExpenseRes.nextState.loanCashByLocation) {
+          setLoanCashByLocation(disposalExpenseRes.nextState.loanCashByLocation);
+        }
+        setCashTransactions(disposalExpenseRes.nextState.cashTransactions);
+      }
+
       const newLog: ShrinkageLog = {
         id: `sp-${baseTs}`,
         date: currentDay,
@@ -2226,13 +2927,20 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         estimatedCostLoss,
         lotIds: allocs.map((a) => a.lotId),
         ratePerKg: input.batchRatePerKg,
+        disposalCashFee: cleanDisposalFee > 0 ? cleanDisposalFee : undefined,
+        disposalFeeLocation: cleanDisposalFee > 0 ? input.disposalFeeLocation : undefined,
+        linkedExpenseTxId: disposalExpenseRes?.expense?.id,
         notes: input.notes?.trim() || undefined,
       };
       setShrinkageLogs((prev) => [newLog, ...prev]);
 
       return {
         success: true,
-        message: `Logged ${formatWeight(clampedWeightKg)} spoilage loss on ${input.itemName} (Rs. ${estimatedCostLoss.toLocaleString('en-LK')} deducted from stock & net profit).`,
+        message: `Logged ${formatWeight(clampedWeightKg)} spoilage loss on ${input.itemName} (Rs. ${estimatedCostLoss.toLocaleString('en-LK')} deducted from stock & profit; cash untouched${
+          cleanDisposalFee > 0 && input.disposalFeeLocation
+            ? ` except Rs. ${cleanDisposalFee.toLocaleString('en-LK')} disposal fee from ${MONEY_LOCATION_LABELS[input.disposalFeeLocation]}`
+            : ''
+        }).`,
       };
     }
 
@@ -2269,6 +2977,16 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       )
     );
 
+    if (disposalExpenseRes?.nextState) {
+      setDrawerCash(disposalExpenseRes.nextState.balances.DRAWER);
+      setBankBalance(disposalExpenseRes.nextState.balances.BANK);
+      setWalletBalance(disposalExpenseRes.nextState.balances.WALLET);
+      if (disposalExpenseRes.nextState.loanCashByLocation) {
+        setLoanCashByLocation(disposalExpenseRes.nextState.loanCashByLocation);
+      }
+      setCashTransactions(disposalExpenseRes.nextState.cashTransactions);
+    }
+
     const newLog: ShrinkageLog = {
       id: `sp-${baseTs}`,
       date: currentDay,
@@ -2281,13 +2999,20 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reason: 'SPOILAGE_LOSS',
       estimatedCostLoss,
       ratePerKg: rate,
+      disposalCashFee: cleanDisposalFee > 0 ? cleanDisposalFee : undefined,
+      disposalFeeLocation: cleanDisposalFee > 0 ? input.disposalFeeLocation : undefined,
+      linkedExpenseTxId: disposalExpenseRes?.expense?.id,
       notes: input.notes?.trim() || undefined,
     };
     setShrinkageLogs((prev) => [newLog, ...prev]);
 
     return {
       success: true,
-      message: `Logged ${formatWeight(clampedWeightKg)} spoilage loss on ${input.itemName} (Rs. ${estimatedCostLoss.toLocaleString('en-LK')} deducted from stock & net profit).`,
+      message: `Logged ${formatWeight(clampedWeightKg)} spoilage loss on ${input.itemName} (Rs. ${estimatedCostLoss.toLocaleString('en-LK')} deducted from stock & profit; cash untouched${
+        cleanDisposalFee > 0 && input.disposalFeeLocation
+          ? ` except Rs. ${cleanDisposalFee.toLocaleString('en-LK')} disposal fee from ${MONEY_LOCATION_LABELS[input.disposalFeeLocation]}`
+          : ''
+      }).`,
     };
   };
 
@@ -2324,13 +3049,20 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // Action: Record Daily Expense (Food, Transport, Labor, Weighing, Packaging, etc.)
-  const recordCashExpense = (
-    category: string,
-    amount: number,
-    description: string,
-    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET' = 'CASH_DRAWER',
-    date?: string
+  const recordCashExpense: ChiliContextType['recordCashExpense'] = (
+    category,
+    amount,
+    description,
+    mode,
+    date,
+    options
   ) => {
+    if (mode !== 'CASH_DRAWER' && mode !== 'BANK_UPI' && mode !== 'WALLET') {
+      return {
+        success: false,
+        message: 'Please select an expense payment location (Drawer, Bank Account, or Wallet).',
+      };
+    }
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
@@ -2338,6 +3070,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyCreateExpense(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         cashTransactions,
       },
       {
@@ -2347,6 +3081,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         location: channelToLocation(mode),
         date: date?.trim() || currentDay,
         time: timeNow,
+        coverShortfallFromLoan: options?.coverShortfallFromLoan,
+        payFullyFromLoan: options?.payFullyFromLoan,
         idSeed: nowDateObj.getTime(),
       }
     );
@@ -2359,21 +3095,19 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message, expense: res.expense };
   };
 
-  const updateCashExpense = (input: {
-    id: string;
-    category: string;
-    amount: number;
-    description?: string;
-    mode: 'CASH_DRAWER' | 'BANK_UPI' | 'WALLET';
-    date: string;
-  }) => {
+  const updateCashExpense: ChiliContextType['updateCashExpense'] = (input) => {
     const res = applyUpdateExpense(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         cashTransactions,
       },
       {
@@ -2383,6 +3117,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         description: input.description,
         location: channelToLocation(input.mode),
         date: input.date,
+        coverShortfallFromLoan: input.coverShortfallFromLoan,
+        payFullyFromLoan: input.payFullyFromLoan,
       }
     );
 
@@ -2394,6 +3130,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message, expense: res.expense };
   };
@@ -2402,6 +3141,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyDeleteExpense(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         cashTransactions,
       },
       expenseId
@@ -2415,6 +3156,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message };
   };
@@ -2426,6 +3170,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     description: string
   ) => {
     if (amount <= 0) return;
+    if (mode !== 'CASH_DRAWER' && mode !== 'BANK_UPI' && mode !== 'WALLET') return;
     markActiveLedger();
     const nowDateObj = new Date();
     const baseTs = nowDateObj.getTime();
@@ -2433,11 +3178,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
     if (mode === 'CASH_DRAWER') {
-      setDrawerCash((prev) => prev + amount);
+      setDrawerCash((prev) => roundMoney(prev + amount));
     } else if (mode === 'BANK_UPI') {
-      setBankBalance((prev) => prev + amount);
+      setBankBalance((prev) => roundMoney(prev + amount));
     } else {
-      setWalletBalance((prev) => prev + amount);
+      setWalletBalance((prev) => roundMoney(prev + amount));
     }
 
     setCashTransactions((prev) => [
@@ -2449,7 +3194,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         timestamp: baseTs,
         type: 'CAPITAL_IN',
         category: 'Capital Addition',
-        amount,
+        amount: roundMoney(amount),
         description,
         paymentMode: mode,
       },
@@ -2461,6 +3206,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyUpdateCapitalDeposit(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         cashTransactions,
       },
       {
@@ -2487,6 +3234,81 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyDeleteCapitalDeposit(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
+        cashTransactions,
+      },
+      txId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  const recordCapitalWithdrawal: ChiliContextType['recordCapitalWithdrawal'] = (input) => {
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const res = applyCreateCapitalWithdrawal(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
+        cashTransactions,
+      },
+      {
+        location: input.location,
+        amount: input.amount,
+        date: input.date?.trim() || currentDay,
+        time: formatTime24(nowDateObj),
+        description: input.description,
+        idSeed: nowDateObj.getTime(),
+      }
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message, withdrawal: res.expense };
+  };
+
+  const updateCapitalWithdrawal: ChiliContextType['updateCapitalWithdrawal'] = (input) => {
+    const res = applyUpdateCapitalWithdrawal(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
+        cashTransactions,
+      },
+      input
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  const deleteCapitalWithdrawal: ChiliContextType['deleteCapitalWithdrawal'] = (txId) => {
+    const res = applyDeleteCapitalWithdrawal(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         cashTransactions,
       },
       txId
@@ -2516,6 +3338,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyMoneyTransfer(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         moneyTransfers,
         cashTransactions,
       },
@@ -2538,6 +3362,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setMoneyTransfers(res.nextState.moneyTransfers);
     setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message, transfer: res.transfer };
@@ -2547,6 +3374,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyUpdateMoneyTransfer(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         moneyTransfers,
         cashTransactions,
       },
@@ -2559,6 +3388,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setMoneyTransfers(res.nextState.moneyTransfers);
     setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message, transfer: res.transfer };
@@ -2568,6 +3400,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyDeleteMoneyTransfer(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         moneyTransfers,
         cashTransactions,
       },
@@ -2580,6 +3414,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setMoneyTransfers(res.nextState.moneyTransfers);
     setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message };
@@ -2597,6 +3434,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyCreatePayout(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         profitPayouts,
         cashTransactions,
         buyerSales,
@@ -2617,6 +3456,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    setLoanCashByLocation((prev) => clampLoanCashByLocation(res.nextState!.balances, prev));
     setProfitPayouts(res.nextState.profitPayouts);
     setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message, payout: res.payout };
@@ -2633,6 +3473,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyUpdatePayout(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         profitPayouts,
         cashTransactions,
         buyerSales,
@@ -2649,6 +3491,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    setLoanCashByLocation((prev) => clampLoanCashByLocation(res.nextState!.balances, prev));
     setProfitPayouts(res.nextState.profitPayouts);
     setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message, payout: res.payout };
@@ -2678,7 +3521,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { success: true, message: res.message };
   };
 
-  // Actions: Standalone Business Loans (isolated from Base Capital & Profit)
+  // Actions: Standalone Business Loans (distinct Loan Money tracking, zero phantom Drawer routing)
   const createLoan: ChiliContextType['createLoan'] = (input) => {
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
@@ -2686,6 +3529,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyCreateLoan(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
         loans,
         loanMovements,
         cashTransactions,
@@ -2695,6 +3539,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         totalAmount: input.totalAmount,
         date: input.date?.trim() || currentDay,
         time: formatTime24(nowDateObj),
+        initialLocation: input.initialLocation,
         notes: input.notes,
         idSeed: nowDateObj.getTime(),
       }
@@ -2703,7 +3548,15 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { success: false, message: res.message };
     }
     markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setLoans(res.nextState.loans);
+    setLoanMovements(res.nextState.loanMovements);
+    setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message, loan: res.loan };
   };
 
@@ -2714,6 +3567,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applySendLoanToLocation(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
         loans,
         loanMovements,
         cashTransactions,
@@ -2735,6 +3589,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
@@ -2748,6 +3605,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applySettleLoan(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
         loans,
         loanMovements,
         cashTransactions,
@@ -2758,6 +3617,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         amount: input.amount,
         date: input.date?.trim() || currentDay,
         time: formatTime24(nowDateObj),
+        repaySource: input.repaySource,
+        coverShortfallFromLoan: input.coverShortfallFromLoan,
         notes: input.notes,
         idSeed: nowDateObj.getTime(),
       }
@@ -2769,6 +3630,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
@@ -2779,6 +3643,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyUpdateLoan(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
         loans,
         loanMovements,
         cashTransactions,
@@ -2799,6 +3664,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyDeleteLoan(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
         loans,
         loanMovements,
         cashTransactions,
@@ -2812,6 +3678,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
@@ -2822,6 +3691,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyUpdateLoanMovement(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
         loans,
         loanMovements,
         cashTransactions,
@@ -2835,6 +3705,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
@@ -2845,6 +3718,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = applyDeleteLoanMovement(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
         loans,
         loanMovements,
         cashTransactions,
@@ -2858,10 +3732,430 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
     return { success: true, message: res.message };
+  };
+
+  // Actions: Money Lent Out ("Held Up" 4th Money Location)
+  const giveLoanOut: ChiliContextType['giveLoanOut'] = (input) => {
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const res = applyGiveLoanOut(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
+        heldUpBalance,
+        lentLoans,
+        lentLoanMovements,
+        cashTransactions,
+      },
+      {
+        borrowerName: input.borrowerName,
+        amount: input.amount,
+        location: input.location,
+        date: input.date?.trim() || currentDay,
+        time: formatTime24(nowDateObj),
+        coverShortfallFromLoan: input.coverShortfallFromLoan,
+        payFullyFromLoan: input.payFullyFromLoan,
+        notes: input.notes,
+        idSeed: nowDateObj.getTime(),
+      }
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
+    setHeldUpBalance(res.nextState.heldUpBalance);
+    setLentLoans(res.nextState.lentLoans);
+    setLentLoanMovements(res.nextState.lentLoanMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message, lentLoan: res.lentLoan };
+  };
+
+  const recoverLentLoan: ChiliContextType['recoverLentLoan'] = (input) => {
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const res = applySettleLentLoan(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        heldUpBalance,
+        lentLoans,
+        lentLoanMovements,
+        cashTransactions,
+      },
+      {
+        lentLoanId: input.lentLoanId,
+        location: input.location,
+        amount: input.amount,
+        date: input.date?.trim() || currentDay,
+        time: formatTime24(nowDateObj),
+        notes: input.notes,
+        idSeed: nowDateObj.getTime(),
+      }
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
+    setHeldUpBalance(res.nextState.heldUpBalance);
+    setLentLoans(res.nextState.lentLoans);
+    setLentLoanMovements(res.nextState.lentLoanMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  const deleteLentLoan: ChiliContextType['deleteLentLoan'] = (lentLoanId) => {
+    const res = applyDeleteLentLoan(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        heldUpBalance,
+        lentLoans,
+        lentLoanMovements,
+        cashTransactions,
+      },
+      lentLoanId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.loanCashByLocation) {
+      setLoanCashByLocation(res.nextState.loanCashByLocation);
+    }
+    setHeldUpBalance(res.nextState.heldUpBalance);
+    setLentLoans(res.nextState.lentLoans);
+    setLentLoanMovements(res.nextState.lentLoanMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  // Actions: Dedicated Buyer Advance Funds
+  const createBuyerAdvance: ChiliContextType['createBuyerAdvance'] = (input) => {
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const res = applyCreateBuyerAdvance(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
+        buyerAdvances,
+        buyerAdvanceMovements,
+        cashTransactions,
+      },
+      {
+        buyerName: input.buyerName,
+        buyerPhone: input.buyerPhone,
+        amount: input.amount,
+        location: input.location,
+        date: input.date?.trim() || currentDay,
+        time: formatTime24(nowDateObj),
+        notes: input.notes,
+        idSeed: nowDateObj.getTime(),
+      }
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.buyerAdvanceCashByLocation) {
+      setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
+    }
+    setBuyerAdvances(res.nextState.buyerAdvances);
+    setBuyerAdvanceMovements(res.nextState.buyerAdvanceMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message, advance: res.advance };
+  };
+
+  const updateBuyerAdvance: ChiliContextType['updateBuyerAdvance'] = (input) => {
+    const res = applyUpdateBuyerAdvance(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
+        buyerAdvances,
+        buyerAdvanceMovements,
+        cashTransactions,
+      },
+      input
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.buyerAdvanceCashByLocation) {
+      setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
+    }
+    setBuyerAdvances(res.nextState.buyerAdvances);
+    setBuyerAdvanceMovements(res.nextState.buyerAdvanceMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message, advance: res.advance };
+  };
+
+  const deleteBuyerAdvance: ChiliContextType['deleteBuyerAdvance'] = (advanceId) => {
+    const res = applyDeleteBuyerAdvance(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
+        buyerAdvances,
+        buyerAdvanceMovements,
+        cashTransactions,
+      },
+      advanceId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setDrawerCash(res.nextState.balances.DRAWER);
+    setBankBalance(res.nextState.balances.BANK);
+    setWalletBalance(res.nextState.balances.WALLET);
+    if (res.nextState.buyerAdvanceCashByLocation) {
+      setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
+    }
+    setBuyerAdvances(res.nextState.buyerAdvances);
+    setBuyerAdvanceMovements(res.nextState.buyerAdvanceMovements);
+    setCashTransactions(res.nextState.cashTransactions);
+    return { success: true, message: res.message };
+  };
+
+  const setDeveloperOverrides: ChiliContextType['setDeveloperOverrides'] = (next) => {
+    markActiveLedger();
+    setDeveloperOverridesState(next);
+  };
+
+  const applyDeveloperManualBalances: ChiliContextType['applyDeveloperManualBalances'] = (input) => {
+    const fields = [
+      input.drawerOwn,
+      input.drawerLoan,
+      input.bankOwn,
+      input.bankLoan,
+      input.walletOwn,
+      input.walletLoan,
+      input.heldUpBalance,
+    ];
+    if (fields.some((n) => !Number.isFinite(n) || n < 0)) {
+      return { success: false, message: 'All manual balance override fields must be 0 or greater.' };
+    }
+    markActiveLedger();
+    const drawerAdv = roundMoney(buyerAdvanceCashByLocation.DRAWER || 0);
+    const bankAdv = roundMoney(buyerAdvanceCashByLocation.BANK || 0);
+    const walletAdv = roundMoney(buyerAdvanceCashByLocation.WALLET || 0);
+    setDrawerCash(roundMoney(input.drawerOwn + input.drawerLoan + drawerAdv));
+    setBankBalance(roundMoney(input.bankOwn + input.bankLoan + bankAdv));
+    setWalletBalance(roundMoney(input.walletOwn + input.walletLoan + walletAdv));
+    setLoanCashByLocation({
+      DRAWER: roundMoney(input.drawerLoan),
+      BANK: roundMoney(input.bankLoan),
+      WALLET: roundMoney(input.walletLoan),
+    });
+    setHeldUpBalance(roundMoney(input.heldUpBalance));
+    return {
+      success: true,
+      message: 'Applied Developer Mode manual bucket & Held Up balance overrides.',
+    };
+  };
+
+  const addDeveloperOpeningStockBatch: ChiliContextType['addDeveloperOpeningStockBatch'] = (input) => {
+    const cleanWeight = Math.round((Number(input.weightKg) || 0) * 1000) / 1000;
+    if (!Number.isFinite(cleanWeight) || cleanWeight <= 0) {
+      return { success: false, message: 'Weight (kg) must be greater than zero.' };
+    }
+    const cleanCostRate = Math.round((Number(input.costRatePerKg) || 0) * 100) / 100;
+    if (!Number.isFinite(cleanCostRate) || cleanCostRate < 0) {
+      return { success: false, message: 'Cost rate (Rs./kg) must be 0 or greater.' };
+    }
+
+    const trimmedCustom = input.customItemName?.trim();
+    let variety = trimmedCustom
+      ? varieties.find((v) => v.name.trim().toLowerCase() === trimmedCustom.toLowerCase())
+      : varieties.find((v) => v.id === input.varietyId);
+    let isNewVariety = false;
+
+    if (!variety && trimmedCustom) {
+      const slug = trimmedCustom.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      variety = {
+        id: `var-${slug || Date.now()}`,
+        name: trimmedCustom,
+        localName: trimmedCustom,
+        grade: 'Commercial Green',
+        bagsInStock: 0,
+        netKgInStock: 0,
+        avgCostPerKg: cleanCostRate,
+        benchmarkMarketRate: 0,
+      };
+      isNewVariety = true;
+    }
+
+    if (!variety) {
+      return { success: false, message: 'Please select an item or enter a custom produce name.' };
+    }
+
+    const openingBaseline = input.openingBaseline ?? true;
+    const totalBatchCost = roundMoney(cleanWeight * cleanCostRate);
+    if (!openingBaseline && totalBatchCost > 0) {
+      if (!input.paymentLocation || !ALL_MONEY_LOCATIONS.includes(input.paymentLocation)) {
+        return {
+          success: false,
+          message: 'Please select which location paid for this batch (Drawer, Bank Account, or Wallet).',
+        };
+      }
+      const loc = input.paymentLocation;
+      const locTotal = loc === 'DRAWER' ? drawerCash : loc === 'BANK' ? bankBalance : walletBalance;
+      const locAdv = buyerAdvanceCashByLocation[loc] || 0;
+      const maxSpendable = roundMoney(Math.max(0, locTotal - locAdv));
+      if (totalBatchCost > maxSpendable + 0.01) {
+        return {
+          success: false,
+          message: `Insufficient Own + Loan cash in ${MONEY_LOCATION_LABELS[loc]} (Rs. ${maxSpendable.toLocaleString('en-LK')} available).`,
+        };
+      }
+    }
+
+    const nowDateObj = new Date();
+    const baseTs = nowDateObj.getTime();
+    const cleanDate = input.date?.trim() || getLocalDateString(nowDateObj);
+    const timeLabel = formatTime24(nowDateObj);
+    const cleanBags = Math.max(0, Math.round(input.bagsCount || 0));
+    const supplierNote = input.supplierNote?.trim() || (openingBaseline ? 'Opening Stock Baseline' : 'Developer Entry');
+    const invoiceNo = `${openingBaseline ? 'OPEN' : 'DEV'}-${cleanDate.replace(/-/g, '')}-${String(baseTs).slice(-3)}`;
+
+    const newLot: StockLot = {
+      id: `lot-open-${baseTs}`,
+      purchaseId: openingBaseline ? '' : `pur-dev-${baseTs}`,
+      invoiceNo,
+      date: cleanDate,
+      time: timeLabel,
+      createdAt: nowDateObj.toISOString(),
+      timestamp: baseTs,
+      farmerName: supplierNote,
+      varietyId: variety.id,
+      varietyName: variety.name,
+      ratePerKg: cleanCostRate,
+      initialBags: cleanBags,
+      remainingBags: cleanBags,
+      initialWeightKg: cleanWeight,
+      remainingWeightKg: cleanWeight,
+      isOpeningBaseline: openingBaseline,
+    };
+
+    markActiveLedger();
+    const nextLots = [newLot, ...stockLots];
+    setStockLots(nextLots);
+    const resolvedVar = variety;
+    setVarieties((prev) => {
+      const base = isNewVariety ? [...prev, resolvedVar] : prev;
+      return base.map((v) =>
+        v.id === resolvedVar.id ? summarizeVarietyStockFromLots(v, nextLots) : v
+      );
+    });
+
+    if (!openingBaseline && totalBatchCost > 0 && input.paymentLocation) {
+      const loc = input.paymentLocation;
+      const locTotal = loc === 'DRAWER' ? drawerCash : loc === 'BANK' ? bankBalance : walletBalance;
+      const locLoan = Math.min(locTotal, loanCashByLocation[loc] || 0);
+      const locOwn = getOwnCashAtLocation(locTotal, locLoan, buyerAdvanceCashByLocation[loc] || 0);
+      const loanUsed = totalBatchCost > locOwn ? roundMoney(Math.min(locLoan, totalBatchCost - locOwn)) : 0;
+      const ownUsed = roundMoney(totalBatchCost - loanUsed);
+
+      if (loc === 'DRAWER') {
+        setDrawerCash((prev) => roundMoney(Math.max(0, prev - totalBatchCost)));
+      } else if (loc === 'BANK') {
+        setBankBalance((prev) => roundMoney(Math.max(0, prev - totalBatchCost)));
+      } else {
+        setWalletBalance((prev) => roundMoney(Math.max(0, prev - totalBatchCost)));
+      }
+      if (loanUsed > 0) {
+        setLoanCashByLocation((prev) => ({
+          ...prev,
+          [loc]: roundMoney(Math.max(0, (prev[loc] || 0) - loanUsed)),
+        }));
+      }
+      setCashTransactions((prev) => [
+        {
+          id: `tx-dev-${baseTs}`,
+          date: cleanDate,
+          time: timeLabel,
+          createdAt: nowDateObj.toISOString(),
+          timestamp: baseTs,
+          type: 'FARMER_PAYOUT',
+          category: 'Farmer Cash Purchase',
+          amount: totalBatchCost,
+          description: `Developer stock batch (${cleanWeight} kg ${resolvedVar.name}) from ${supplierNote}`,
+          paymentMode: locationToChannel(loc),
+          relatedEntityId: newLot.id,
+          ownCashPortion: ownUsed,
+          loanMoneyPortion: loanUsed,
+        },
+        ...prev,
+      ]);
+    }
+
+    return {
+      success: true,
+      message: `Added ${formatWeight(cleanWeight)} of ${variety.name} @ Rs. ${cleanCostRate.toLocaleString('en-LK')}/kg (${
+        openingBaseline ? 'Opening Baseline — Cash untouched' : `Deducted Rs. ${totalBatchCost.toLocaleString('en-LK')}`
+      }).`,
+      lot: newLot,
+    };
+  };
+
+  const runLedgerAudit: ChiliContextType['runLedgerAudit'] = () => {
+    return runFullLedgerMathAudit({
+      todayDate,
+      drawerCash,
+      bankBalance,
+      walletBalance,
+      loanCashByLocation,
+      heldUpBalance,
+      varieties,
+      stockLots,
+      farmerPurchases,
+      buyerSales,
+      cashTransactions,
+      moneyTransfers,
+      profitPayouts,
+      shrinkageLogs,
+      loans,
+      loanMovements,
+      lentLoans,
+      lentLoanMovements,
+      buyerAdvanceCashByLocation,
+      buyerAdvances,
+      previousDaysProfitOverride: activePreviousDaysOverride,
+    });
   };
 
   // Action: Save EOD Cash Drawer Reconciliation
@@ -3078,6 +4372,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setManualMarketRates([]);
     setLoans([]);
     setLoanMovements([]);
+    setLoanCashByLocation({ ...DEFAULT_LOAN_CASH_BY_LOCATION });
+    setHeldUpBalance(0);
+    setLentLoans([]);
+    setLentLoanMovements([]);
+    setBuyerAdvances([]);
+    setBuyerAdvanceMovements([]);
+    setBuyerAdvanceCashByLocation({ ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION });
+    setDeveloperOverridesState({ ...DEFAULT_DEVELOPER_OVERRIDES });
     setStoredDailyCashHistory([]);
   };
 
@@ -3106,6 +4408,18 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setManualMarketRates(empty.manualMarketRates ?? []);
     setLoans(empty.loans ?? []);
     setLoanMovements(empty.loanMovements ?? []);
+    setLoanCashByLocation(empty.loanCashByLocation ?? { ...DEFAULT_LOAN_CASH_BY_LOCATION });
+    setHeldUpBalance(empty.heldUpBalance ?? 0);
+    setLentLoans(empty.lentLoans ?? []);
+    setLentLoanMovements(empty.lentLoanMovements ?? []);
+    setBuyerAdvances(empty.buyerAdvances ?? []);
+    setBuyerAdvanceMovements(empty.buyerAdvanceMovements ?? []);
+    setBuyerAdvanceCashByLocation(
+      empty.buyerAdvanceCashByLocation ?? { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION }
+    );
+    setDeveloperOverridesState(
+      empty.developerOverrides ?? { ...DEFAULT_DEVELOPER_OVERRIDES }
+    );
     setStoredDailyCashHistory(empty.dailyCashHistory ?? []);
   };
 
@@ -3139,6 +4453,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       manualMarketRates,
       loans,
       loanMovements,
+      loanCashByLocation,
+      heldUpBalance,
+      lentLoans,
+      lentLoanMovements,
+      buyerAdvances,
+      buyerAdvanceMovements,
+      buyerAdvanceCashByLocation,
+      developerOverrides,
       dailyCashHistory,
     };
     return JSON.stringify(dump, null, 2);
@@ -3186,6 +4508,22 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     setLoans(Array.isArray(data.loans) ? data.loans : []);
     setLoanMovements(Array.isArray(data.loanMovements) ? data.loanMovements : []);
+    setLoanCashByLocation(
+      data.loanCashByLocation ?? { ...DEFAULT_LOAN_CASH_BY_LOCATION }
+    );
+    setHeldUpBalance(typeof data.heldUpBalance === 'number' ? data.heldUpBalance : 0);
+    setLentLoans(Array.isArray(data.lentLoans) ? data.lentLoans : []);
+    setLentLoanMovements(Array.isArray(data.lentLoanMovements) ? data.lentLoanMovements : []);
+    setBuyerAdvances(Array.isArray(data.buyerAdvances) ? data.buyerAdvances : []);
+    setBuyerAdvanceMovements(
+      Array.isArray(data.buyerAdvanceMovements) ? data.buyerAdvanceMovements : []
+    );
+    setBuyerAdvanceCashByLocation(
+      data.buyerAdvanceCashByLocation ?? { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION }
+    );
+    setDeveloperOverridesState(
+      data.developerOverrides ?? { ...DEFAULT_DEVELOPER_OVERRIDES }
+    );
     setStoredDailyCashHistory(Array.isArray(data.dailyCashHistory) ? data.dailyCashHistory : []);
     return { success: true, message: parsed.message };
   };
@@ -3210,12 +4548,24 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         manualMarketRates,
         loans,
         loanMovements,
+        loanCashByLocation,
+        loanUsageSummary,
+        heldUpBalance,
+        lentLoans,
+        lentLoanMovements,
+        buyerAdvances,
+        buyerAdvanceMovements,
+        buyerAdvanceCashByLocation,
+        developerOverrides,
         dailyCashHistory,
         todayDate,
         totalLiquidCash,
         totalEarnedNetProfit: retainedProfitSummary.totalEarnedNetProfit,
         totalPaidOut: retainedProfitSummary.totalPaidOut,
         availableRetainedProfit: retainedProfitSummary.availableRetainedProfit,
+        unspentBuyerAdvances,
+        totalCapitalWithdrawals,
+        netDepositedBaseCapital,
         totalWorkingCapital,
         workingCapitalBreakdown,
         inventoryValue,
@@ -3253,6 +4603,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         recordCapitalInjection,
         updateCapitalDeposit,
         deleteCapitalDeposit,
+        recordCapitalWithdrawal,
+        updateCapitalWithdrawal,
+        deleteCapitalWithdrawal,
         transferMoney,
         updateMoneyTransfer,
         deleteMoneyTransfer,
@@ -3266,6 +4619,16 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteLoan,
         updateLoanMovement,
         deleteLoanMovement,
+        giveLoanOut,
+        recoverLentLoan,
+        deleteLentLoan,
+        createBuyerAdvance,
+        updateBuyerAdvance,
+        deleteBuyerAdvance,
+        setDeveloperOverrides,
+        applyDeveloperManualBalances,
+        addDeveloperOpeningStockBatch,
+        runLedgerAudit,
         saveEodReconciliation,
         saveManualMarketRate,
         setDailyBuyingRate,

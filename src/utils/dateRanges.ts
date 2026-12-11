@@ -128,3 +128,88 @@ export function filterRecordsByDateRange<T extends { date: string }>(
     })
     .sort((a, b) => a.date.localeCompare(b.date));
 }
+
+export type PreviousDaysProfitPreset =
+  | 'ALL_TIME'
+  | 'THIS_WEEK'
+  | 'LAST_WEEK'
+  | 'THIS_MONTH'
+  | 'LAST_MONTH'
+  | 'CUSTOM';
+
+export const PREVIOUS_DAYS_PROFIT_OPTIONS: ReadonlyArray<{
+  value: PreviousDaysProfitPreset;
+  label: string;
+}> = [
+  { value: 'ALL_TIME', label: 'All Time' },
+  { value: 'THIS_WEEK', label: 'This Week' },
+  { value: 'LAST_WEEK', label: 'Last Week' },
+  { value: 'THIS_MONTH', label: 'This Month' },
+  { value: 'LAST_MONTH', label: 'Last Month' },
+  { value: 'CUSTOM', label: 'Custom' },
+] as const;
+
+export function resolvePreviousDaysPresetBounds(
+  preset: PreviousDaysProfitPreset,
+  todayIso: string,
+  customStart?: string,
+  customEnd?: string
+): ResolvedDateBounds {
+  const today = parseIsoDateUTC(todayIso);
+  // Monday = 0 ... Sunday = 6
+  const mondayOffset = (today.getUTCDay() + 6) % 7;
+
+  switch (preset) {
+    case 'THIS_WEEK': {
+      const start = shiftIsoDays(todayIso, -mondayOffset);
+      const end = shiftIsoDays(start, 6);
+      return { startDate: start, endDate: end };
+    }
+    case 'LAST_WEEK': {
+      const thisWeekStart = shiftIsoDays(todayIso, -mondayOffset);
+      const start = shiftIsoDays(thisWeekStart, -7);
+      const end = shiftIsoDays(thisWeekStart, -1);
+      return { startDate: start, endDate: end };
+    }
+    case 'THIS_MONTH':
+      return resolveDateRangeBounds('THIS_MONTH', todayIso);
+    case 'LAST_MONTH':
+      return resolveDateRangeBounds('LAST_MONTH', todayIso);
+    case 'ALL_TIME':
+      return { startDate: null, endDate: null };
+    case 'CUSTOM':
+      return resolveDateRangeBounds('CUSTOM', todayIso, customStart, customEnd);
+  }
+}
+
+export function filterPreviousDaysProfitBreakdown<
+  T extends { date: string; netProfit: number }
+>(
+  breakdown: readonly T[],
+  preset: PreviousDaysProfitPreset,
+  todayIso: string,
+  customStart?: string,
+  customEnd?: string
+): {
+  entries: T[];
+  totalNetProfit: number;
+  daysCount: number;
+  bounds: ResolvedDateBounds;
+} {
+  const bounds = resolvePreviousDaysPresetBounds(preset, todayIso, customStart, customEnd);
+  const entries = breakdown.filter((row) => {
+    if (bounds.startDate && row.date < bounds.startDate) return false;
+    if (bounds.endDate && row.date > bounds.endDate) return false;
+    return true;
+  });
+  const totalNetProfit = Math.round(
+    entries.reduce((sum, row) => sum + (Number.isFinite(row.netProfit) ? row.netProfit : 0), 0)
+  );
+  return {
+    entries,
+    totalNetProfit,
+    daysCount: entries.length,
+    bounds,
+  };
+}
+

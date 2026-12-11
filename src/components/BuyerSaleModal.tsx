@@ -4,6 +4,7 @@ import { BuyerSale } from '../types';
 import {
   formatCurrency,
   formatWeight,
+  getSalePaymentTotals,
   shiftLocalDateString,
 } from '../utils/tradingMath';
 import { classifyStockItemKind } from '../utils/stockDisplay';
@@ -84,6 +85,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     buyerSales,
     manualMarketRates,
     buyersDirectory,
+    buyerAdvances,
     drawerCash,
     bankBalance,
     walletBalance,
@@ -103,6 +105,8 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
   const [cashReceivedNow, setCashReceivedNow] = useState<string>('');
   const [paymentModeForCash, setPaymentModeForCash] = useState<'CASH' | 'BANK_UPI' | 'WALLET'>('CASH');
   const [dueDate, setDueDate] = useState<string>(() => shiftLocalDateString(2));
+  const [applyBuyerAdvance, setApplyBuyerAdvance] = useState(false);
+  const [selectedBuyerAdvanceId, setSelectedBuyerAdvanceId] = useState('');
   const [notes, setNotes] = useState('');
 
   const [error, setError] = useState<string | null>(null);
@@ -257,6 +261,24 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     scrollElementIntoCenter(el, 90);
   }, [sellRows]);
 
+  const availableBuyerAdvances = useMemo(() => {
+    const cleanTarget = buyerName.trim().toLowerCase();
+    return buyerAdvances
+      .filter((a) => a.status !== 'SETTLED' && a.remainingDeliveryBalance > 0.005)
+      .sort((a, b) => {
+        const aMatch =
+          cleanTarget && cleanTarget !== 'walk-in cash' && a.buyerName.toLowerCase().includes(cleanTarget)
+            ? 1
+            : 0;
+        const bMatch =
+          cleanTarget && cleanTarget !== 'walk-in cash' && b.buyerName.toLowerCase().includes(cleanTarget)
+            ? 1
+            : 0;
+        if (aMatch !== bMatch) return bMatch - aMatch;
+        return b.remainingDeliveryBalance - a.remainingDeliveryBalance;
+      });
+  }, [buyerAdvances, buyerName]);
+
   if (!isOpen) return null;
 
   const billSummary = resolveSellCartSummary(
@@ -287,11 +309,21 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
       ? ((billSummary.totalProfit / billSummary.totalCost) * 100).toFixed(1)
       : '0';
 
+  const activeBuyerAdvance = applyBuyerAdvance
+    ? availableBuyerAdvances.find((a) => a.id === selectedBuyerAdvanceId) || null
+    : null;
+
+  const advanceShortfall =
+    applyBuyerAdvance &&
+    activeBuyerAdvance &&
+    billSummary.totalAmount > activeBuyerAdvance.remainingDeliveryBalance + 0.005;
+
   const canSubmit =
     !billSummary.hasOverflow &&
     !billSummary.hasMissingRate &&
     billSummary.totalWeightKg > 0 &&
-    billSummary.totalAmount > 0;
+    billSummary.totalAmount > 0 &&
+    (!applyBuyerAdvance || (Boolean(activeBuyerAdvance) && !advanceShortfall));
 
   const updateRow = (rowId: string, patch: Partial<SellCartRow>) => {
     setSellRows((prev) => prev.map((r) => (r.rowId === rowId ? { ...r, ...patch } : r)));
@@ -441,10 +473,27 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     if (e) e.preventDefault();
     setError(null);
 
+    if (applyBuyerAdvance) {
+      if (!activeBuyerAdvance) {
+        setError('Please select a Buyer Advance fund to apply against this bill.');
+        return;
+      }
+      if (billSummary.totalAmount > activeBuyerAdvance.remainingDeliveryBalance + 0.005) {
+        setError(
+          `Bill total (${formatCurrency(billSummary.totalAmount)}) exceeds ${activeBuyerAdvance.buyerName}'s remaining Buyer Advance balance (${formatCurrency(activeBuyerAdvance.remainingDeliveryBalance)}).`
+        );
+        return;
+      }
+    }
+
     const trimmedBuyer = buyerName.trim();
-    const resolvedBuyerName = trimmedBuyer || 'Walk-in Cash';
+    const resolvedBuyerName =
+      applyBuyerAdvance && activeBuyerAdvance && (!trimmedBuyer || trimmedBuyer.toLowerCase() === 'walk-in cash')
+        ? activeBuyerAdvance.buyerName
+        : trimmedBuyer || 'Walk-in Cash';
 
     if (
+      !applyBuyerAdvance &&
       billSummary.creditAmount > 0 &&
       (!trimmedBuyer || trimmedBuyer.toLowerCase() === 'walk-in cash')
     ) {
@@ -473,7 +522,7 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
       return;
     }
 
-    if (billSummary.creditAmount > 0 && !dueDate) {
+    if (!applyBuyerAdvance && billSummary.creditAmount > 0 && !dueDate) {
       setError('Please select a payment due date');
       return;
     }
@@ -481,11 +530,14 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     const res = addBuyerSale({
       buyerName: resolvedBuyerName,
       buyerPhone:
-        resolvedBuyerName.toLowerCase() !== 'walk-in cash' ? buyerPhone : '',
+        resolvedBuyerName.toLowerCase() !== 'walk-in cash'
+          ? buyerPhone || activeBuyerAdvance?.buyerPhone || ''
+          : '',
       items: saleItems,
-      cashReceivedNow: billSummary.actualCashReceived,
-      dueDate: billSummary.creditAmount > 0 ? dueDate : todayDate,
-      paymentModeForCash,
+      cashReceivedNow: applyBuyerAdvance ? 0 : billSummary.actualCashReceived,
+      dueDate: !applyBuyerAdvance && billSummary.creditAmount > 0 ? dueDate : todayDate,
+      paymentModeForCash: applyBuyerAdvance ? undefined : paymentModeForCash,
+      applyBuyerAdvanceId: applyBuyerAdvance && activeBuyerAdvance ? activeBuyerAdvance.id : undefined,
       notes,
     });
 
@@ -505,24 +557,16 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
     setPaymentType('FULL_CASH');
     setCashReceivedNow('');
     setPaymentModeForCash('CASH');
+    setApplyBuyerAdvance(false);
+    setSelectedBuyerAdvanceId('');
     setNotes('');
     setError(null);
     setSuccessReceipt(null);
     onClose();
   };
 
-  const receiptTotals = successReceipt
-    ? {
-        totalPaid:
-          successReceipt.paymentHistory && successReceipt.paymentHistory.length > 0
-            ? successReceipt.paymentHistory.reduce((a, p) => a + p.amount, 0)
-            : successReceipt.cashReceivedNow || 0,
-      }
-    : null;
-  const receiptRemainingCredit =
-    successReceipt && receiptTotals
-      ? Math.max(0, successReceipt.totalAmount - receiptTotals.totalPaid)
-      : 0;
+  const receiptTotals = successReceipt ? getSalePaymentTotals(successReceipt) : null;
+  const receiptRemainingCredit = receiptTotals ? receiptTotals.remainingCredit : 0;
 
   return (
     <div
@@ -604,18 +648,35 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                   <span className="text-xl tabular-nums">{formatCurrency(successReceipt.totalAmount)}</span>
                 </div>
 
-                <div className="flex justify-between text-xs sm:text-sm">
-                  <span className="text-slate-400 font-sans">Paid Now:</span>
-                  <span className="text-emerald-400 font-bold tabular-nums">
-                    {formatCurrency(receiptTotals.totalPaid)}
-                  </span>
-                </div>
+                {receiptTotals.advanceApplied > 0 ? (
+                  <>
+                    <div className="flex justify-between text-xs sm:text-sm">
+                      <span className="text-slate-400 font-sans">Applied via Buyer Advance:</span>
+                      <span className="text-cyan-300 font-bold tabular-nums">
+                        {formatCurrency(receiptTotals.advanceApplied)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-xs sm:text-sm font-bold text-emerald-400">
+                      <span className="font-sans">Cash Due:</span>
+                      <span className="tabular-nums">{formatCurrency(receiptRemainingCredit)}</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex justify-between text-xs sm:text-sm">
+                      <span className="text-slate-400 font-sans">Paid Now:</span>
+                      <span className="text-emerald-400 font-bold tabular-nums">
+                        {formatCurrency(receiptTotals.totalPaid)}
+                      </span>
+                    </div>
 
-                {receiptRemainingCredit > 0 && (
-                  <div className="flex justify-between text-xs sm:text-sm font-bold text-amber-400">
-                    <span className="font-sans">Credit Due ({successReceipt.dueDate}):</span>
-                    <span className="tabular-nums">{formatCurrency(receiptRemainingCredit)}</span>
-                  </div>
+                    {receiptRemainingCredit > 0 && (
+                      <div className="flex justify-between text-xs sm:text-sm font-bold text-amber-400">
+                        <span className="font-sans">Credit Due ({successReceipt.dueDate}):</span>
+                        <span className="tabular-nums">{formatCurrency(receiptRemainingCredit)}</span>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -1466,171 +1527,300 @@ export const BuyerSaleModal: React.FC<BuyerSaleModalProps> = ({
                 </span>
               </div>
 
-              {/* Toned-Down Secondary Payment Terms & Money Location Controls */}
-              <div className="bg-slate-950/80 border border-slate-800/80 rounded-xl p-3 space-y-2.5">
-                <div className="space-y-1.5">
-                  <span className="block text-[11px] font-semibold text-slate-400">Payment Terms</span>
-                  <div className="grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      data-testid="sell-payment-paid-now"
-                      onClick={() => setPaymentType('FULL_CASH')}
-                      className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                        paymentType === 'FULL_CASH'
-                          ? 'bg-slate-800 border-slate-400 text-white'
-                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Paid Now
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="sell-payment-pay-later"
-                      onClick={() => setPaymentType('FULL_CREDIT')}
-                      className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                        paymentType === 'FULL_CREDIT'
-                          ? 'bg-slate-800 border-amber-500/70 text-amber-200'
-                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Pay Later
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="sell-payment-split"
-                      onClick={() => setPaymentType('SPLIT')}
-                      className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                        paymentType === 'SPLIT'
-                          ? 'bg-slate-800 border-slate-400 text-white'
-                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Split
-                    </button>
-                  </div>
-                </div>
-
-                {paymentType === 'SPLIT' && (
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
-                    <div>
-                      <label htmlFor="sell-split-cash" className="block text-[11px] text-slate-300 mb-1">
-                        Paid Now (Rs.) *
-                      </label>
-                      <input
-                        id="sell-split-cash"
-                        type="number"
-                        inputMode="decimal"
-                        step="any"
-                        min="0"
-                        max={billSummary.totalAmount}
-                        placeholder="0"
-                        value={cashReceivedNow}
-                        onChange={(e) => setCashReceivedNow(e.target.value)}
-                        className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white font-mono font-bold focus:outline-none focus:border-slate-400"
-                      />
+              {/* Apply against Buyer Advance (Rs. 0 Cash Due) */}
+              {availableBuyerAdvances.length > 0 && (
+                <div className="bg-cyan-950/25 border border-cyan-700/60 rounded-xl p-3 space-y-2.5">
+                  <label className="flex items-start gap-2.5 cursor-pointer text-xs">
+                    <input
+                      type="checkbox"
+                      data-testid="sell-apply-buyer-advance-checkbox"
+                      checked={applyBuyerAdvance}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setApplyBuyerAdvance(checked);
+                        setError(null);
+                        if (checked) {
+                          const firstAdv = availableBuyerAdvances[0];
+                          if (!selectedBuyerAdvanceId && firstAdv) {
+                            setSelectedBuyerAdvanceId(firstAdv.id);
+                            if (!buyerName.trim() || buyerName.trim().toLowerCase() === 'walk-in cash') {
+                              setBuyerName(firstAdv.buyerName);
+                              if (firstAdv.buyerPhone) setBuyerPhone(firstAdv.buyerPhone);
+                            }
+                          }
+                        }
+                      }}
+                      className="mt-0.5 accent-cyan-400"
+                    />
+                    <div className="min-w-0">
+                      <span className="font-bold text-cyan-200 block">
+                        Apply against Buyer Advance (Rs. 0 Cash Due)
+                      </span>
+                      <span className="text-[11px] text-cyan-300/80 block">
+                        Deducts delivery from prepaid Buyer Advance fund. Generates a Rs. 0 Due bill without touching Cash, Bank, or Wallet.
+                      </span>
                     </div>
-                    <div>
-                      <span className="block text-[11px] text-slate-400 mb-1">Credit Due</span>
-                      <div className="px-2.5 py-1.5 bg-slate-900/60 border border-slate-800 rounded-lg text-sm font-mono text-blue-400 font-bold tabular-nums">
-                        {formatCurrency(billSummary.creditAmount)}
-                      </div>
-                    </div>
-                  </div>
-                )}
+                  </label>
 
-                {paymentType !== 'FULL_CREDIT' && (
-                  <div className="space-y-1.5 pt-0.5">
-                    <span className="block text-[11px] font-semibold text-slate-400">Money Location</span>
-                    <div className="grid grid-cols-3 gap-2">
-                      <button
-                        type="button"
-                        data-testid="sell-location-drawer"
-                        onClick={() => setPaymentModeForCash('CASH')}
-                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
-                          paymentModeForCash === 'CASH'
-                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
-                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="text-xs leading-tight">Drawer</div>
-                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
-                          {formatCurrency(drawerCash)}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="sell-location-bank"
-                        onClick={() => setPaymentModeForCash('BANK_UPI')}
-                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
-                          paymentModeForCash === 'BANK_UPI'
-                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
-                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="text-xs leading-tight">Bank</div>
-                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
-                          {formatCurrency(bankBalance)}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="sell-location-wallet"
-                        onClick={() => setPaymentModeForCash('WALLET')}
-                        className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
-                          paymentModeForCash === 'WALLET'
-                            ? 'bg-slate-800 border-slate-400 text-white font-semibold'
-                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="text-xs leading-tight">Wallet</div>
-                        <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
-                          {formatCurrency(walletBalance)}
-                        </div>
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {billSummary.creditAmount > 0 && (
-                  <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                    <label htmlFor="sell-due-date" className="block text-xs font-semibold text-amber-300">
-                      Due Date ({formatCurrency(billSummary.creditAmount)}) *
-                    </label>
-                    <div className="flex flex-wrap gap-1.5 items-center">
-                      {[
-                        { label: 'Tomorrow', days: 1 },
-                        { label: '2 Days', days: 2 },
-                        { label: '3 Days', days: 3 },
-                      ].map((opt) => {
-                        const targetDate = shiftLocalDateString(opt.days);
-                        const isSelected = dueDate === targetDate;
+                  {applyBuyerAdvance && (
+                    <div className="space-y-1.5 pt-1 border-t border-cyan-800/50">
+                      {availableBuyerAdvances.map((adv) => {
+                        const isChosen = selectedBuyerAdvanceId === adv.id;
+                        const enoughForBill =
+                          adv.remainingDeliveryBalance + 0.005 >= billSummary.totalAmount;
+                        const afterBill = Math.max(
+                          0,
+                          roundMoney(adv.remainingDeliveryBalance - billSummary.totalAmount)
+                        );
                         return (
                           <button
-                            key={opt.days}
+                            key={adv.id}
                             type="button"
-                            onClick={() => setDueDate(targetDate)}
-                            className={`px-2 py-1 rounded text-[11px] border cursor-pointer ${
-                              isSelected
-                                ? 'bg-amber-900/60 border-amber-500 text-amber-200 font-bold'
-                                : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                            data-testid={`sell-buyer-advance-option-${adv.id}`}
+                            onClick={() => {
+                              setSelectedBuyerAdvanceId(adv.id);
+                              if (
+                                !buyerName.trim() ||
+                                buyerName.trim().toLowerCase() === 'walk-in cash'
+                              ) {
+                                setBuyerName(adv.buyerName);
+                                if (adv.buyerPhone) setBuyerPhone(adv.buyerPhone);
+                              }
+                              setError(null);
+                            }}
+                            className={`w-full px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                              isChosen
+                                ? 'bg-cyan-900/50 border-cyan-400 text-white'
+                                : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:border-cyan-700'
                             }`}
                           >
-                            {opt.label}
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold truncate">{adv.buyerName}</div>
+                              <div className="text-[10px] font-mono text-cyan-200">
+                                Rem. Delivery Bal: {formatCurrency(adv.remainingDeliveryBalance)}
+                                {isChosen && billSummary.totalAmount > 0 && (
+                                  <span
+                                    className={`ml-1.5 ${
+                                      enoughForBill ? 'text-emerald-300' : 'text-rose-300'
+                                    }`}
+                                  >
+                                    · {enoughForBill
+                                      ? `After bill: ${formatCurrency(afterBill)}`
+                                      : 'Exceeds balance'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
+                                isChosen
+                                  ? 'bg-cyan-400 text-slate-950'
+                                  : 'bg-slate-800 text-slate-300'
+                              }`}
+                            >
+                              {isChosen ? 'Selected' : 'Select'}
+                            </span>
                           </button>
                         );
                       })}
-                      <input
-                        id="sell-due-date"
-                        type="date"
-                        required
-                        value={dueDate}
-                        onChange={(e) => setDueDate(e.target.value)}
-                        className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-[11px] text-white font-mono"
-                      />
+                      {advanceShortfall && activeBuyerAdvance && (
+                        <p className="text-[11px] text-rose-300 font-medium">
+                          Bill total ({formatCurrency(billSummary.totalAmount)}) exceeds{' '}
+                          {activeBuyerAdvance.buyerName}&apos;s remaining Buyer Advance balance (
+                          {formatCurrency(activeBuyerAdvance.remainingDeliveryBalance)}).
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Toned-Down Secondary Payment Terms & Money Location Controls */}
+              {applyBuyerAdvance ? (
+                <div
+                  data-testid="sell-advance-settled-banner"
+                  className="bg-cyan-950/35 border border-cyan-600/60 rounded-xl p-3 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <div className="font-bold text-cyan-200">
+                      Settled via Buyer Advance — Rs. 0 Cash Due
+                    </div>
+                    <div className="text-[11px] text-cyan-300/80">
+                      {activeBuyerAdvance
+                        ? `${activeBuyerAdvance.buyerName}'s delivery balance covers ${formatCurrency(billSummary.totalAmount)}.`
+                        : 'Select an active Buyer Advance above.'}
                     </div>
                   </div>
-                )}
-              </div>
+                  <span className="px-2 py-1 rounded bg-cyan-500/20 border border-cyan-500/40 text-[11px] font-mono font-bold text-cyan-200 shrink-0">
+                    Rs. 0 DUE
+                  </span>
+                </div>
+              ) : (
+                <div className="bg-slate-950/80 border border-slate-800/80 rounded-xl p-3 space-y-2.5">
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold text-slate-400">Payment Terms</span>
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        data-testid="sell-payment-paid-now"
+                        onClick={() => setPaymentType('FULL_CASH')}
+                        className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                          paymentType === 'FULL_CASH'
+                            ? 'bg-slate-800 border-slate-400 text-white'
+                            : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Paid Now
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="sell-payment-pay-later"
+                        onClick={() => setPaymentType('FULL_CREDIT')}
+                        className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                          paymentType === 'FULL_CREDIT'
+                            ? 'bg-slate-800 border-amber-500/70 text-amber-200'
+                            : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Pay Later
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="sell-payment-split"
+                        onClick={() => setPaymentType('SPLIT')}
+                        className={`py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                          paymentType === 'SPLIT'
+                            ? 'bg-slate-800 border-slate-400 text-white'
+                            : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Split
+                      </button>
+                    </div>
+                  </div>
+
+                  {paymentType === 'SPLIT' && (
+                    <div className="grid grid-cols-2 gap-2.5 pt-1">
+                      <div>
+                        <label htmlFor="sell-split-cash" className="block text-[11px] text-slate-300 mb-1">
+                          Paid Now (Rs.) *
+                        </label>
+                        <input
+                          id="sell-split-cash"
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          min="0"
+                          max={billSummary.totalAmount}
+                          placeholder="0"
+                          value={cashReceivedNow}
+                          onChange={(e) => setCashReceivedNow(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white font-mono font-bold focus:outline-none focus:border-slate-400"
+                        />
+                      </div>
+                      <div>
+                        <span className="block text-[11px] text-slate-400 mb-1">Credit Due</span>
+                        <div className="px-2.5 py-1.5 bg-slate-900/60 border border-slate-800 rounded-lg text-sm font-mono text-blue-400 font-bold tabular-nums">
+                          {formatCurrency(billSummary.creditAmount)}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {paymentType !== 'FULL_CREDIT' && (
+                    <div className="space-y-1.5 pt-0.5">
+                      <span className="block text-[11px] font-semibold text-slate-400">Money Location</span>
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          data-testid="sell-location-drawer"
+                          onClick={() => setPaymentModeForCash('CASH')}
+                          className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                            paymentModeForCash === 'CASH'
+                              ? 'bg-slate-800 border-slate-400 text-white font-semibold'
+                              : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="text-xs leading-tight">Drawer</div>
+                          <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
+                            {formatCurrency(drawerCash)}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="sell-location-bank"
+                          onClick={() => setPaymentModeForCash('BANK_UPI')}
+                          className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                            paymentModeForCash === 'BANK_UPI'
+                              ? 'bg-slate-800 border-slate-400 text-white font-semibold'
+                              : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="text-xs leading-tight">Bank</div>
+                          <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
+                            {formatCurrency(bankBalance)}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="sell-location-wallet"
+                          onClick={() => setPaymentModeForCash('WALLET')}
+                          className={`py-1.5 px-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                            paymentModeForCash === 'WALLET'
+                              ? 'bg-slate-800 border-slate-400 text-white font-semibold'
+                              : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="text-xs leading-tight">Wallet</div>
+                          <div className="text-[10px] font-mono tabular-nums mt-0.5 truncate text-slate-400">
+                            {formatCurrency(walletBalance)}
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {billSummary.creditAmount > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t border-slate-800">
+                      <label htmlFor="sell-due-date" className="block text-xs font-semibold text-amber-300">
+                        Due Date ({formatCurrency(billSummary.creditAmount)}) *
+                      </label>
+                      <div className="flex flex-wrap gap-1.5 items-center">
+                        {[
+                          { label: 'Tomorrow', days: 1 },
+                          { label: '2 Days', days: 2 },
+                          { label: '3 Days', days: 3 },
+                        ].map((opt) => {
+                          const targetDate = shiftLocalDateString(opt.days);
+                          const isSelected = dueDate === targetDate;
+                          return (
+                            <button
+                              key={opt.days}
+                              type="button"
+                              onClick={() => setDueDate(targetDate)}
+                              className={`px-2 py-1 rounded text-[11px] border cursor-pointer ${
+                                isSelected
+                                  ? 'bg-amber-900/60 border-amber-500 text-amber-200 font-bold'
+                                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                        <input
+                          id="sell-due-date"
+                          type="date"
+                          required
+                          value={dueDate}
+                          onChange={(e) => setDueDate(e.target.value)}
+                          className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-[11px] text-white font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Collapsible Optional Details */}
               <div className="border border-slate-800 rounded-xl bg-slate-950/50 overflow-hidden">

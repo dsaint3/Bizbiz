@@ -207,6 +207,7 @@ export const INITIAL_PURCHASES: FarmerPurchase[] = [
     unpaidPayableToFarmer: 0,
     paymentDueDate: '2026-10-27',
     paymentSettledDate: '2026-10-27',
+    paymentMode: 'CASH_DRAWER',
     notes: 'Paid cash on spot at store scale. Fresh green pods harvested this morning in Wanni.',
   },
   {
@@ -231,6 +232,7 @@ export const INITIAL_PURCHASES: FarmerPurchase[] = [
     unpaidPayableToFarmer: 0,
     paymentDueDate: '2026-10-28',
     paymentSettledDate: '2026-10-28',
+    paymentMode: 'CASH_DRAWER',
     notes: 'Cash handed at 9:30 AM after weighing 20 fresh mesh bags.',
   },
   {
@@ -254,6 +256,7 @@ export const INITIAL_PURCHASES: FarmerPurchase[] = [
     paymentStatus: 'PARTIAL',
     unpaidPayableToFarmer: 232900,
     paymentDueDate: '2026-10-31',
+    paymentMode: 'CASH_DRAWER',
     notes: 'Rs. 50,000 cash advance given at scale; agreed to settle remaining Rs. 232,900 balance in 3 days.',
   },
   {
@@ -278,6 +281,7 @@ export const INITIAL_PURCHASES: FarmerPurchase[] = [
     unpaidPayableToFarmer: 0,
     paymentDueDate: '2026-10-28',
     paymentSettledDate: '2026-10-28',
+    paymentMode: 'CASH_DRAWER',
     notes: 'Midday purchase after wholesale price moved up to Rs. 510/kg.',
   },
   {
