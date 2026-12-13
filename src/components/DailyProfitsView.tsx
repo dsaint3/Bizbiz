@@ -70,7 +70,7 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
 
   const selectedDateSales = useMemo(() => {
     if (!selectedSummary) return [];
-    return buyerSales.filter((s) => s.date === selectedSummary.date);
+    return buyerSales.filter((s) => s.date === selectedSummary.date && !s.isOpeningBaseline);
   }, [buyerSales, selectedSummary]);
 
   const selectedDateExpenses = useMemo(() => {

@@ -25,6 +25,7 @@ import {
   LentLoanRecord,
   LentLoanMovement,
   DeveloperOverrides,
+  PreservedLifetimeTotals,
   BuyerAdvanceCashByLocation,
   BuyerAdvanceRecord,
   BuyerAdvanceMovement,
@@ -143,6 +144,17 @@ import {
   allocateBuyBillAcrossItems,
   computeBuyBillSummary,
 } from '../utils/transactionBill';
+import {
+  DEFAULT_LIFETIME_TOTALS,
+  captureLifetimeTotalsForReset,
+  combineLifetimeTotals,
+  computeActiveLifetimeStats,
+  normalizeLifetimeTotals,
+} from '../utils/lifetimeTotals';
+import {
+  createOpeningBuyerCreditSale,
+  createOpeningFarmerPayablePurchase,
+} from '../utils/openingCredits';
 
 function formatTime24(dateObj: Date = new Date()): string {
   const hh = String(dateObj.getHours()).padStart(2, '0');
@@ -177,6 +189,8 @@ interface ChiliContextType {
   buyerAdvanceMovements: BuyerAdvanceMovement[];
   buyerAdvanceCashByLocation: BuyerAdvanceCashByLocation;
   developerOverrides: DeveloperOverrides;
+  lifetimeTotals: PreservedLifetimeTotals;
+  allTimeLifetimeTotals: PreservedLifetimeTotals;
   dailyCashHistory: DailyCashHistoryEntry[];
   todayDate: string;
 
@@ -529,6 +543,8 @@ interface ChiliContextType {
   deleteBuyerAdvance: (advanceId: string) => { success: boolean; message: string };
 
   setDeveloperOverrides: (next: DeveloperOverrides) => void;
+  updateLifetimeTotals: (next: Partial<PreservedLifetimeTotals>) => void;
+  resetLifetimeTotals: () => void;
   applyDeveloperManualBalances: (input: {
     drawerOwn: number;
     drawerLoan: number;
@@ -549,6 +565,18 @@ interface ChiliContextType {
     openingBaseline?: boolean;
     paymentLocation?: MoneyLocation;
   }) => { success: boolean; message: string; lot?: StockLot };
+  addDeveloperOpeningBuyerCredit: (input: {
+    buyerName: string;
+    amount: number;
+    notes?: string;
+    date?: string;
+  }) => { success: boolean; message: string; sale?: BuyerSale };
+  addDeveloperOpeningFarmerPayable: (input: {
+    farmerName: string;
+    amount: number;
+    notes?: string;
+    date?: string;
+  }) => { success: boolean; message: string; purchase?: FarmerPurchase };
   runLedgerAudit: () => LedgerAuditReport;
 
   saveEodReconciliation: (
@@ -588,7 +616,7 @@ interface ChiliContextType {
   }) => void;
 
   resetToDemoData: () => void;
-  wipeAllLedgerData: () => Promise<void>;
+  wipeAllLedgerData: (options?: { keepLifetimeTotals?: boolean }) => Promise<void>;
   exportDataJson: (overrides?: { eodHistory?: EodReconciliation[] }) => string;
   importDataJson: (json: string) => { success: boolean; message: string };
 }
@@ -643,6 +671,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       buyerAdvanceMovements: [] as BuyerAdvanceMovement[],
       buyerAdvanceCashByLocation: { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION },
       developerOverrides: { ...DEFAULT_DEVELOPER_OVERRIDES },
+      lifetimeTotals: { ...DEFAULT_LIFETIME_TOTALS },
     }),
     []
   );
@@ -744,6 +773,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [developerOverrides, setDeveloperOverridesState] = useState<DeveloperOverrides>(
     () => initialSeedOrEmpty.developerOverrides ?? { ...DEFAULT_DEVELOPER_OVERRIDES }
   );
+  const [lifetimeTotals, setLifetimeTotalsState] = useState<PreservedLifetimeTotals>(
+    () => normalizeLifetimeTotals(initialSeedOrEmpty.lifetimeTotals)
+  );
   const [storedDailyCashHistory, setStoredDailyCashHistory] = useState<DailyCashHistoryEntry[]>(
     () => initialSeedOrEmpty.dailyCashHistory ?? []
   );
@@ -807,6 +839,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setDeveloperOverridesState(
           snapshot.developerOverrides ?? { ...DEFAULT_DEVELOPER_OVERRIDES }
         );
+        setLifetimeTotalsState(normalizeLifetimeTotals(snapshot.lifetimeTotals));
         setStoredDailyCashHistory(snapshot.dailyCashHistory ?? []);
         writeSnapshotToLocalStorage(snapshot);
       }
@@ -878,6 +911,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       buyerAdvanceMovements,
       buyerAdvanceCashByLocation,
       developerOverrides,
+      lifetimeTotals,
       dailyCashHistory,
     };
 
@@ -910,6 +944,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     buyerAdvanceMovements,
     buyerAdvanceCashByLocation,
     developerOverrides,
+    lifetimeTotals,
     dailyCashHistory,
   ]);
 
@@ -956,6 +991,18 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         : undefined
     );
   }, [buyerSales, cashTransactions, profitPayouts, shrinkageLogs, activePreviousDaysOverride, todayDate]);
+
+  const allTimeLifetimeTotals = useMemo<PreservedLifetimeTotals>(() => {
+    const activeStats = computeActiveLifetimeStats({
+      farmerPurchases,
+      buyerSales,
+      cashTransactions,
+      shrinkageLogs,
+      todayDate,
+      developerOverrides,
+    });
+    return combineLifetimeTotals(lifetimeTotals, activeStats);
+  }, [lifetimeTotals, farmerPurchases, buyerSales, cashTransactions, shrinkageLogs, todayDate, developerOverrides]);
 
   const inventoryValue = useMemo(() => {
     return calculateTotalInventoryValue(varieties, stockLots);
@@ -1053,9 +1100,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Comprehensive Daily Profits History
   const dailyProfitsHistory = useMemo(() => {
-    // Collect all unique dates across sales, expenses, and spoilage write-offs
+    // Collect all unique dates across real trading sales, expenses, and spoilage write-offs
+    const realSales = buyerSales.filter((s) => !s.isOpeningBaseline);
     const datesSet = new Set<string>();
-    buyerSales.forEach((s) => datesSet.add(s.date));
+    realSales.forEach((s) => datesSet.add(s.date));
     cashTransactions.forEach((t) => datesSet.add(t.date));
     shrinkageLogs.forEach((l) => {
       if (l.date) datesSet.add(l.date);
@@ -1065,7 +1113,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const sortedDates = Array.from(datesSet).sort((a, b) => b.localeCompare(a));
 
     return sortedDates.map((date) => {
-      const dateSales = buyerSales.filter((s) => s.date === date);
+      const dateSales = realSales.filter((s) => s.date === date);
       const dateExpenses = cashTransactions
         .filter((t) => t.date === date && t.type === 'OPERATING_EXPENSE')
         .reduce((acc, t) => acc + t.amount, 0);
@@ -1173,8 +1221,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [dailyProfitsHistory, todayDate]);
 
   const todayStats = useMemo(() => {
-    const todayPurchases = farmerPurchases.filter((p) => p.date === todayDate);
-    const todaySales = buyerSales.filter((s) => s.date === todayDate);
+    const todayPurchases = farmerPurchases.filter(
+      (p) => p.date === todayDate && !p.isOpeningBaseline
+    );
+    const todaySales = buyerSales.filter(
+      (s) => s.date === todayDate && !s.isOpeningBaseline
+    );
     const todayTxs = cashTransactions.filter((t) => t.date === todayDate);
 
     const farmerPayouts = todayPurchases.reduce((acc, p) => acc + p.netCashPaidToFarmer, 0);
@@ -1257,27 +1309,31 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         buyersMap.set(key, buyer);
       }
 
-      buyer.totalOrders += 1;
-      buyer.totalKgBought += sale.netWeightKg;
-      buyer.totalBagsBought += sale.bagsCount;
-      buyer.totalAmountBilled += sale.totalAmount;
-      buyer.totalPaid += paid;
+      if (!sale.isOpeningBaseline) {
+        buyer.totalOrders += 1;
+        buyer.totalKgBought += sale.netWeightKg;
+        buyer.totalBagsBought += sale.bagsCount;
+        buyer.totalAmountBilled += sale.totalAmount;
+        buyer.totalPaid += paid;
+      }
       buyer.outstandingBalance += remaining;
 
       if (!buyer.phone || buyer.phone === 'Not provided') {
         if (sale.buyerPhone) buyer.phone = sale.buyerPhone;
       }
 
-      if (new Date(sale.date).getTime() > new Date(buyer.lastSaleDate).getTime()) {
+      if (!sale.isOpeningBaseline && new Date(sale.date).getTime() > new Date(buyer.lastSaleDate).getTime()) {
         buyer.lastSaleDate = sale.date;
       }
 
-      if (sale.varietyName && !buyer.preferredVarieties.includes(sale.varietyName)) {
+      if (!sale.isOpeningBaseline && sale.varietyName && !buyer.preferredVarieties.includes(sale.varietyName)) {
         buyer.preferredVarieties.push(sale.varietyName);
       }
     });
 
-    return Array.from(buyersMap.values()).sort((a, b) => b.totalAmountBilled - a.totalAmountBilled);
+    return Array.from(buyersMap.values()).sort(
+      (a, b) => b.totalAmountBilled - a.totalAmountBilled || b.outstandingBalance - a.outstandingBalance
+    );
   }, [buyerContacts, buyerSales]);
 
   const totalBuyersCount = buyersDirectory.length;
@@ -3956,6 +4012,21 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDeveloperOverridesState(next);
   };
 
+  const updateLifetimeTotals: ChiliContextType['updateLifetimeTotals'] = (next) => {
+    markActiveLedger();
+    setLifetimeTotalsState((prev) =>
+      normalizeLifetimeTotals({
+        ...prev,
+        ...next,
+      })
+    );
+  };
+
+  const resetLifetimeTotals: ChiliContextType['resetLifetimeTotals'] = () => {
+    markActiveLedger();
+    setLifetimeTotalsState({ ...DEFAULT_LIFETIME_TOTALS });
+  };
+
   const applyDeveloperManualBalances: ChiliContextType['applyDeveloperManualBalances'] = (input) => {
     const fields = [
       input.drawerOwn,
@@ -4130,6 +4201,36 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }).`,
       lot: newLot,
     };
+  };
+
+  const addDeveloperOpeningBuyerCredit: ChiliContextType['addDeveloperOpeningBuyerCredit'] = (input) => {
+    const res = createOpeningBuyerCreditSale({
+      buyerName: input.buyerName,
+      amount: input.amount,
+      notes: input.notes,
+      date: input.date || todayDate,
+    });
+    if (!res.success || !res.sale) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setBuyerSales((prev) => [res.sale!, ...prev]);
+    return res;
+  };
+
+  const addDeveloperOpeningFarmerPayable: ChiliContextType['addDeveloperOpeningFarmerPayable'] = (input) => {
+    const res = createOpeningFarmerPayablePurchase({
+      farmerName: input.farmerName,
+      amount: input.amount,
+      notes: input.notes,
+      date: input.date || todayDate,
+    });
+    if (!res.success || !res.purchase) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setFarmerPurchases((prev) => [res.purchase!, ...prev]);
+    return res;
   };
 
   const runLedgerAudit: ChiliContextType['runLedgerAudit'] = () => {
@@ -4380,17 +4481,44 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBuyerAdvanceMovements([]);
     setBuyerAdvanceCashByLocation({ ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION });
     setDeveloperOverridesState({ ...DEFAULT_DEVELOPER_OVERRIDES });
+    setLifetimeTotalsState({ ...DEFAULT_LIFETIME_TOTALS });
     setStoredDailyCashHistory([]);
   };
 
-  const wipeAllLedgerData = async () => {
+  const wipeAllLedgerData = async (options?: { keepLifetimeTotals?: boolean }) => {
     hasUserMutatedRef.current = true;
-    isWipedRef.current = true;
-    clearLocalStorageLedger();
-    setLedgerWipedFlag(true);
-    await clearIndexedDBLedger();
+    const keepLifetime = Boolean(options?.keepLifetimeTotals);
+    const nextLifetimeBaseline = keepLifetime
+      ? captureLifetimeTotalsForReset(lifetimeTotals, {
+          farmerPurchases,
+          buyerSales,
+          cashTransactions,
+          shrinkageLogs,
+          todayDate,
+          developerOverrides,
+        })
+      : { ...DEFAULT_LIFETIME_TOTALS };
 
     const empty = createEmptyLedgerSnapshot(INITIAL_VARIETIES);
+
+    if (keepLifetime) {
+      isWipedRef.current = false;
+      setLedgerWipedFlag(false);
+      const resetSnapshot: PersistedLedgerSnapshot = {
+        ...empty,
+        version: LEDGER_SCHEMA_VERSION,
+        updatedAt: Date.now(),
+        lifetimeTotals: nextLifetimeBaseline,
+      };
+      writeSnapshotToLocalStorage(resetSnapshot);
+      await writeSnapshotToIndexedDB(resetSnapshot);
+    } else {
+      isWipedRef.current = true;
+      clearLocalStorageLedger();
+      setLedgerWipedFlag(true);
+      await clearIndexedDBLedger();
+    }
+
     setVarieties(empty.varieties);
     setStockLots(empty.stockLots);
     setManualDailyProfits(empty.manualDailyProfits);
@@ -4420,6 +4548,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDeveloperOverridesState(
       empty.developerOverrides ?? { ...DEFAULT_DEVELOPER_OVERRIDES }
     );
+    setLifetimeTotalsState(nextLifetimeBaseline);
     setStoredDailyCashHistory(empty.dailyCashHistory ?? []);
   };
 
@@ -4461,6 +4590,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       buyerAdvanceMovements,
       buyerAdvanceCashByLocation,
       developerOverrides,
+      lifetimeTotals,
       dailyCashHistory,
     };
     return JSON.stringify(dump, null, 2);
@@ -4524,6 +4654,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDeveloperOverridesState(
       data.developerOverrides ?? { ...DEFAULT_DEVELOPER_OVERRIDES }
     );
+    setLifetimeTotalsState(normalizeLifetimeTotals(data.lifetimeTotals));
     setStoredDailyCashHistory(Array.isArray(data.dailyCashHistory) ? data.dailyCashHistory : []);
     return { success: true, message: parsed.message };
   };
@@ -4557,6 +4688,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         buyerAdvanceMovements,
         buyerAdvanceCashByLocation,
         developerOverrides,
+        lifetimeTotals,
+        allTimeLifetimeTotals,
         dailyCashHistory,
         todayDate,
         totalLiquidCash,
@@ -4626,8 +4759,12 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateBuyerAdvance,
         deleteBuyerAdvance,
         setDeveloperOverrides,
+        updateLifetimeTotals,
+        resetLifetimeTotals,
         applyDeveloperManualBalances,
         addDeveloperOpeningStockBatch,
+        addDeveloperOpeningBuyerCredit,
+        addDeveloperOpeningFarmerPayable,
         runLedgerAudit,
         saveEodReconciliation,
         saveManualMarketRate,

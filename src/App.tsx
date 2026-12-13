@@ -28,7 +28,7 @@ import { DailyExpenseModal } from './components/DailyExpenseModal';
 import { BottomActionDock } from './components/BottomActionDock';
 
 function MainApp() {
-  const { wipeAllLedgerData } = useChili();
+  const { wipeAllLedgerData, allTimeLifetimeTotals } = useChili();
   const [activeTab, setActiveTab] = useState<ActiveTab>('today');
   const [isFarmerModalOpen, setIsFarmerModalOpen] = useState(false);
   const [isBuyerModalOpen, setIsBuyerModalOpen] = useState(false);
@@ -37,6 +37,7 @@ function MainApp() {
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [resetCompletedCount, setResetCompletedCount] = useState(0);
+  const [lastResetKeptLifetime, setLastResetKeptLifetime] = useState(false);
   const [receiptSale, setReceiptSale] = useState<BuyerSale | null>(null);
   const [selectedBuyerForSale, setSelectedBuyerForSale] = useState<{ name: string; phone: string } | null>(null);
 
@@ -50,68 +51,74 @@ function MainApp() {
     setSelectedBuyerForSale(null);
   };
 
-  const handleConfirmWipe = async () => {
-    await wipeAllLedgerData();
+  const handleConfirmWipe = async (options?: { keepLifetimeTotals?: boolean }) => {
+    const keepLifetime = Boolean(options?.keepLifetimeTotals);
+    await wipeAllLedgerData({ keepLifetimeTotals: keepLifetime });
+    setLastResetKeptLifetime(keepLifetime);
     setResetCompletedCount((c) => c + 1);
   };
 
   return (
-    <div className="min-h-dvh flex-1 bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-white overflow-x-hidden">
-      {/* 3-Zone Top Navigation Contract */}
-      <Navbar
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        onOpenReceiptMaker={() => setIsCustomReceiptOpen(true)}
-        onOpenBackupModal={() => setIsBackupModalOpen(true)}
-        onOpenResetModal={() => setIsResetModalOpen(true)}
-        resetCompletedCount={resetCompletedCount}
-      />
+    <>
+      <div className="min-h-dvh flex-1 bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-white overflow-x-clip">
+        {/* 3-Zone Top Navigation Contract */}
+        <Navbar
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          onOpenReceiptMaker={() => setIsCustomReceiptOpen(true)}
+          onOpenBackupModal={() => setIsBackupModalOpen(true)}
+          onOpenResetModal={() => setIsResetModalOpen(true)}
+          resetCompletedCount={resetCompletedCount}
+          lastResetKeptLifetime={lastResetKeptLifetime}
+        />
 
-      {/* Main Content Workspace */}
-      <main className="flex-1 min-w-0 max-w-7xl w-full max-w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 overflow-x-hidden">
-        {activeTab === 'today' && <TodayView />}
+        {/* Main Content Workspace */}
+        <main className="flex-1 min-w-0 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-28 sm:pb-24 overflow-x-clip">
+          {activeTab === 'today' && <TodayView />}
 
-        {activeTab === 'overview' && (
-          <CapitalShield
-            onNavigateToCredits={() => setActiveTab('credits')}
-            onNavigateToStock={() => setActiveTab('stock')}
-            onNavigateToRegister={() => setActiveTab('register')}
-            onNavigateToProfits={() => setActiveTab('profits')}
-          />
-        )}
+          {activeTab === 'overview' && (
+            <CapitalShield
+              onNavigateToCredits={() => setActiveTab('credits')}
+              onNavigateToStock={() => setActiveTab('stock')}
+              onNavigateToRegister={() => setActiveTab('register')}
+              onNavigateToProfits={() => setActiveTab('profits')}
+            />
+          )}
 
-        {activeTab === 'records' && (
-          <AllRecordsView onOpenReceipt={(sale) => setReceiptSale(sale)} />
-        )}
+          {activeTab === 'records' && (
+            <AllRecordsView onOpenReceipt={(sale) => setReceiptSale(sale)} />
+          )}
 
-        {activeTab === 'profits' && (
-          <DailyProfitsView onOpenReceipt={(sale) => setReceiptSale(sale)} />
-        )}
+          {activeTab === 'profits' && (
+            <DailyProfitsView onOpenReceipt={(sale) => setReceiptSale(sale)} />
+          )}
 
-        {activeTab === 'credits' && (
-          <BuyerCreditsView onOpenReceipt={(sale) => setReceiptSale(sale)} />
-        )}
+          {activeTab === 'credits' && (
+            <BuyerCreditsView onOpenReceipt={(sale) => setReceiptSale(sale)} />
+          )}
 
-        {activeTab === 'buyers' && (
-          <BuyersDirectoryView
-            onOpenSaleForBuyer={handleOpenSaleForBuyer}
-            onNavigateToCredits={() => setActiveTab('credits')}
-          />
-        )}
+          {activeTab === 'buyers' && (
+            <BuyersDirectoryView
+              onOpenSaleForBuyer={handleOpenSaleForBuyer}
+              onNavigateToCredits={() => setActiveTab('credits')}
+            />
+          )}
 
-        {activeTab === 'stock' && <WarehouseStockView />}
+          {activeTab === 'stock' && <WarehouseStockView />}
 
-        {activeTab === 'register' && <CashRegisterView />}
+          {activeTab === 'register' && <CashRegisterView />}
 
-        {activeTab === 'payout' && <PayoutView />}
+          {activeTab === 'payout' && <PayoutView />}
 
-        {activeTab === 'analytics' && (
-          <AnalyticsView
-            onOpenResetModal={() => setIsResetModalOpen(true)}
-            resetCompletedCount={resetCompletedCount}
-          />
-        )}
-      </main>
+          {activeTab === 'analytics' && (
+            <AnalyticsView
+              onOpenResetModal={() => setIsResetModalOpen(true)}
+              resetCompletedCount={resetCompletedCount}
+              lastResetKeptLifetime={lastResetKeptLifetime}
+            />
+          )}
+        </main>
+      </div>
 
       {/* Global Quick Action Modals */}
       <FarmerPurchaseModal
@@ -144,12 +151,14 @@ function MainApp() {
         onClose={() => setIsBackupModalOpen(false)}
         onOpenResetModal={() => setIsResetModalOpen(true)}
         resetCompletedCount={resetCompletedCount}
+        lastResetKeptLifetime={lastResetKeptLifetime}
       />
 
       <SafeResetModal
         isOpen={isResetModalOpen}
         onClose={() => setIsResetModalOpen(false)}
         onConfirmReset={handleConfirmWipe}
+        lifetimeTotalsPreview={allTimeLifetimeTotals}
       />
 
       <DailyExpenseModal
@@ -167,7 +176,7 @@ function MainApp() {
         }}
         onOpenExpense={() => setIsExpenseModalOpen(true)}
       />
-    </div>
+    </>
   );
 }
 

@@ -45,6 +45,7 @@ export interface FarmerPurchase {
   buyerAdvanceId?: string;
   buyerAdvancePaid?: number;
   notes?: string;
+  isOpeningBaseline?: boolean;
 }
 
 export type SalePaymentStatus = 'PAID' | 'PARTIAL' | 'PENDING' | 'OVERDUE';
@@ -123,6 +124,7 @@ export interface BuyerSale {
   buyerAdvanceId?: string;
   buyerAdvanceAppliedAmount?: number;
   notes?: string;
+  isOpeningBaseline?: boolean;
 }
 
 export interface BuyerContact {
@@ -339,6 +341,20 @@ export interface DeveloperOverrides {
   previousDaysProfitOverride: number | null;
   baseCapitalOverride: number | null;
   cumulativeKgSoldOverride: number | null;
+  cumulativeKgBoughtOverride: number | null;
+}
+
+export interface PreservedLifetimeTotals {
+  netProfit: number;
+  grossProfit: number;
+  kgBought: number;
+  kgSold: number;
+  salesRevenue: number;
+  cashExpenses: number;
+  shrinkageKg: number;
+  shrinkageLossValue: number;
+  resetCount: number;
+  lastResetAt: string | null;
 }
 
 export interface DailyCashLocationSnapshot {

@@ -150,7 +150,7 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
   const totalPurchaseAmount = useMemo(
     () =>
       allRecords
-        .filter((r) => r.kind === 'PURCHASE')
+        .filter((r) => r.kind === 'PURCHASE' && !r.purchase?.isOpeningBaseline)
         .reduce((acc, r) => acc + r.amount, 0),
     [allRecords]
   );
@@ -158,7 +158,7 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
   const totalSalesAmount = useMemo(
     () =>
       allRecords
-        .filter((r) => r.kind === 'SALE')
+        .filter((r) => r.kind === 'SALE' && !r.sale?.isOpeningBaseline)
         .reduce((acc, r) => acc + r.amount, 0),
     [allRecords]
   );
@@ -265,16 +265,28 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
     switch (row.kind) {
       case 'PURCHASE':
         return (
-          <span className={`${baseCls} bg-red-950/70 text-red-300 border-red-800/60`}>
+          <span
+            className={`${baseCls} ${
+              row.purchase?.isOpeningBaseline
+                ? 'bg-amber-950/70 text-amber-300 border-amber-800/60'
+                : 'bg-red-950/70 text-red-300 border-red-800/60'
+            }`}
+          >
             <ArrowDownLeft className="w-3 h-3 shrink-0" />
-            <span>Purchase</span>
+            <span>{row.badgeLabel}</span>
           </span>
         );
       case 'SALE':
         return (
-          <span className={`${baseCls} bg-emerald-950/70 text-emerald-300 border-emerald-800/60`}>
+          <span
+            className={`${baseCls} ${
+              row.sale?.isOpeningBaseline
+                ? 'bg-blue-950/70 text-blue-300 border-blue-800/60'
+                : 'bg-emerald-950/70 text-emerald-300 border-emerald-800/60'
+            }`}
+          >
             <ArrowUpRight className="w-3 h-3 shrink-0" />
-            <span>Sale</span>
+            <span>{row.badgeLabel}</span>
           </span>
         );
       case 'OPERATING_EXPENSE':
@@ -628,7 +640,7 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
 
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          {row.kind === 'SALE' && row.sale && onOpenReceipt && (
+                          {row.kind === 'SALE' && row.sale && !row.sale.isOpeningBaseline && onOpenReceipt && (
                             <button
                               type="button"
                               onClick={() => onOpenReceipt(row.sale!)}
@@ -638,7 +650,10 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
                               <span>Receipt</span>
                             </button>
                           )}
-                          {row.kind !== 'LENT_OUT' && row.kind !== 'LENT_REPAYMENT' && (
+                          {row.kind !== 'LENT_OUT' &&
+                            row.kind !== 'LENT_REPAYMENT' &&
+                            !row.purchase?.isOpeningBaseline &&
+                            !row.sale?.isOpeningBaseline && (
                             <button
                               type="button"
                               onClick={() => openEditForRow(row)}
@@ -722,7 +737,7 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
                         {row.reference}
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {row.kind === 'SALE' && row.sale && onOpenReceipt && (
+                        {row.kind === 'SALE' && row.sale && !row.sale.isOpeningBaseline && onOpenReceipt && (
                           <button
                             type="button"
                             onClick={() => onOpenReceipt(row.sale!)}
@@ -732,7 +747,10 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
                             <span>Receipt</span>
                           </button>
                         )}
-                        {row.kind !== 'LENT_OUT' && row.kind !== 'LENT_REPAYMENT' && (
+                        {row.kind !== 'LENT_OUT' &&
+                          row.kind !== 'LENT_REPAYMENT' &&
+                          !row.purchase?.isOpeningBaseline &&
+                          !row.sale?.isOpeningBaseline && (
                           <button
                             type="button"
                             onClick={() => openEditForRow(row)}

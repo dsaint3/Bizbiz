@@ -385,7 +385,7 @@ export function calculateWorkingCapitalBreakdown(input: {
   uncollectedCredits: number;
   totalFarmerPayables: number;
   unspentBuyerAdvances?: number;
-  buyerSales: Pick<BuyerSale, 'date' | 'totalAmount' | 'grossProfit'>[];
+  buyerSales: Pick<BuyerSale, 'date' | 'totalAmount' | 'grossProfit' | 'isOpeningBaseline'>[];
   cashTransactions: Pick<CashTransaction, 'date' | 'type' | 'amount'>[];
   profitPayouts: Pick<ProfitPayout, 'amount'>[];
   shrinkageLogs?: Pick<ShrinkageLog, 'date' | 'reason' | 'estimatedCostLoss'>[];
@@ -415,6 +415,7 @@ export function calculateWorkingCapitalBreakdown(input: {
   >();
 
   for (const sale of input.buyerSales) {
+    if (sale.isOpeningBaseline) continue;
     const entry = dayMap.get(sale.date) || {
       salesRevenue: 0,
       grossProfit: 0,

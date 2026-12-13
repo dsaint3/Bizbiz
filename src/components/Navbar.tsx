@@ -44,6 +44,7 @@ interface NavbarProps {
   onOpenBackupModal: () => void;
   onOpenResetModal: () => void;
   resetCompletedCount?: number;
+  lastResetKeptLifetime?: boolean;
 }
 
 const NAV_TABS: Array<{
@@ -72,6 +73,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenBackupModal,
   onOpenResetModal,
   resetCompletedCount = 0,
+  lastResetKeptLifetime = false,
 }) => {
   const { exportDataJson, importDataJson, stockLots, buyerSales, farmerPurchases } = useChili();
   const [isBackupMenuOpen, setIsBackupMenuOpen] = useState(false);
@@ -102,10 +104,12 @@ export const Navbar: React.FC<NavbarProps> = ({
     if (resetCompletedCount > 0) {
       setHeaderToast({
         type: 'success',
-        text: 'All saved ledger records on this device have been permanently erased.',
+        text: lastResetKeptLifetime
+          ? 'Active ledger records cleared. All-Time Lifetime Totals were kept.'
+          : 'All saved ledger records on this device have been permanently erased.',
       });
     }
-  }, [resetCompletedCount]);
+  }, [resetCompletedCount, lastResetKeptLifetime]);
 
   const handleHeaderExportBackup = () => {
     const filename = buildBackupFilename();

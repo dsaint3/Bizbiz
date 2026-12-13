@@ -286,6 +286,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                   : 'bg-amber-950/70 text-amber-300 border-amber-700/70';
             }
 
+            const isOpening = Boolean(sale.isOpeningBaseline);
             return (
               <div
                 key={sale.id}
@@ -295,8 +296,15 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                 {/* Top row: Bold Buyer Name + Invoice/Date on left; Bold Balance Due + status/aging badge on right */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-sm sm:text-base font-bold text-white leading-snug break-words">
-                      {sale.buyerName}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm sm:text-base font-bold text-white leading-snug break-words">
+                        {sale.buyerName}
+                      </span>
+                      {isOpening && (
+                        <span className="px-1.5 py-0.5 rounded bg-blue-500/15 border border-blue-500/40 text-[10px] font-bold text-blue-300 whitespace-nowrap">
+                          Opening Credit
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono mt-0.5">
                       {sale.invoiceNo} · {sale.date}
@@ -326,10 +334,21 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
                   <div className="min-w-0 space-y-0.5">
                     <div className="text-xs font-medium text-slate-200">
-                      {sale.varietyName} · {formatWeight(sale.netWeightKg)}
-                      {sale.bagsCount > 0 ? (
-                        <span className="text-slate-400 font-normal"> · {sale.bagsCount} bags</span>
-                      ) : null}
+                      {isOpening ? (
+                        <span>
+                          Opening Receivable
+                          {sale.notes ? (
+                            <span className="text-slate-400 font-normal"> · {sale.notes}</span>
+                          ) : null}
+                        </span>
+                      ) : (
+                        <>
+                          {sale.varietyName} · {formatWeight(sale.netWeightKg)}
+                          {sale.bagsCount > 0 ? (
+                            <span className="text-slate-400 font-normal"> · {sale.bagsCount} bags</span>
+                          ) : null}
+                        </>
+                      )}
                     </div>
                     <div className="text-[11px] font-mono text-slate-400">
                       Paid {formatCurrency(totalPaid)} / {formatCurrency(sale.totalAmount)} · Due{' '}
@@ -338,7 +357,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                   </div>
 
                   <div className="flex items-center gap-1.5 ml-auto">
-                    {onOpenReceipt && (
+                    {onOpenReceipt && !isOpening && (
                       <button
                         type="button"
                         onClick={() => onOpenReceipt(sale)}

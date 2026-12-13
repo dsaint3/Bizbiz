@@ -582,6 +582,7 @@ export const WarehouseStockView: React.FC = () => {
         ) : (
           <div data-testid="stock-purchases-card-list" className="space-y-2.5">
             {filteredPurchases.map((p) => {
+              const isOpening = Boolean(p.isOpeningBaseline);
               const unpaid = p.unpaidPayableToFarmer || 0;
               const paid = p.netCashPaidToFarmer || 0;
               const hasPayable = unpaid > 0;
@@ -599,14 +600,32 @@ export const WarehouseStockView: React.FC = () => {
                   {/* Top row: Bold Farmer Name + Item/Variety & Weight on left; Bold Total + Status badge on right */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-white leading-snug break-words">
-                        {p.farmerName}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-bold text-white leading-snug break-words">
+                          {p.farmerName}
+                        </span>
+                        {isOpening && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-bold text-amber-300 whitespace-nowrap">
+                            Opening Payable
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs font-semibold text-amber-300 mt-0.5">
-                        {p.varietyName} · {formatWeight(p.netWeightKg)}
-                        {p.bagsCount > 0 ? (
-                          <span className="text-slate-400 font-normal"> · {p.bagsCount} sacks</span>
-                        ) : null}
+                        {isOpening ? (
+                          <span>
+                            Opening Supplier Payable
+                            {p.notes ? (
+                              <span className="text-slate-400 font-normal"> · {p.notes}</span>
+                            ) : null}
+                          </span>
+                        ) : (
+                          <>
+                            {p.varietyName} · {formatWeight(p.netWeightKg)}
+                            {p.bagsCount > 0 ? (
+                              <span className="text-slate-400 font-normal"> · {p.bagsCount} sacks</span>
+                            ) : null}
+                          </>
+                        )}
                       </div>
                       {(p.village || p.phone) && (
                         <div className="text-[11px] text-slate-400 mt-0.5 truncate">
@@ -642,7 +661,9 @@ export const WarehouseStockView: React.FC = () => {
                   {/* Bottom row: Voucher/Date + Rate/kg on left; Settle Pay Later & Edit on right */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70">
                     <div className="text-[11px] font-mono text-slate-400">
-                      {p.invoiceNo} · {p.date} · Rs. {p.ratePerKg.toLocaleString('en-LK')}/kg
+                      {isOpening
+                        ? `${p.invoiceNo} · ${p.date}`
+                        : `${p.invoiceNo} · ${p.date} · Rs. ${p.ratePerKg.toLocaleString('en-LK')}/kg`}
                     </div>
 
                     <div className="flex items-center gap-1.5 ml-auto">
@@ -655,15 +676,17 @@ export const WarehouseStockView: React.FC = () => {
                           Settle Pay Later
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => setEditingEntry({ kind: 'PURCHASE', purchase: p })}
-                        aria-label={`Edit purchase ${p.invoiceNo}`}
-                        className="min-h-[34px] px-2.5 py-1 bg-slate-800 hover:bg-emerald-600/20 text-emerald-300 border border-emerald-700/60 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        <span>Edit</span>
-                      </button>
+                      {!isOpening && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingEntry({ kind: 'PURCHASE', purchase: p })}
+                          aria-label={`Edit purchase ${p.invoiceNo}`}
+                          className="min-h-[34px] px-2.5 py-1 bg-slate-800 hover:bg-emerald-600/20 text-emerald-300 border border-emerald-700/60 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

@@ -18,11 +18,13 @@ import {
   LentLoanRecord,
   LentLoanMovement,
   DeveloperOverrides,
+  PreservedLifetimeTotals,
   BuyerAdvanceRecord,
   BuyerAdvanceMovement,
   BuyerAdvanceCashByLocation,
 } from '../types';
 import { normalizeLegacyNamesInSnapshot } from './legacyNameCleanup';
+import { DEFAULT_LIFETIME_TOTALS, normalizeLifetimeTotals } from './lifetimeTotals';
 
 export const LEGACY_STORAGE_PREFIX = 'chilli_ledger_data_v6';
 export const UNIFIED_STORAGE_KEY = 'chilli_ledger_snapshot_v6';
@@ -60,6 +62,7 @@ export interface PersistedLedgerSnapshot {
   lentLoans?: LentLoanRecord[];
   lentLoanMovements?: LentLoanMovement[];
   developerOverrides?: DeveloperOverrides;
+  lifetimeTotals?: PreservedLifetimeTotals;
   buyerAdvances?: BuyerAdvanceRecord[];
   buyerAdvanceMovements?: BuyerAdvanceMovement[];
   buyerAdvanceCashByLocation?: BuyerAdvanceCashByLocation;
@@ -95,6 +98,7 @@ const LEGACY_KEYS = [
   'lentLoans',
   'lentLoanMovements',
   'developerOverrides',
+  'lifetimeTotals',
   'buyerAdvances',
   'buyerAdvanceMovements',
   'buyerAdvanceCashByLocation',
@@ -117,6 +121,7 @@ export const DEFAULT_DEVELOPER_OVERRIDES: DeveloperOverrides = {
   previousDaysProfitOverride: null,
   baseCapitalOverride: null,
   cumulativeKgSoldOverride: null,
+  cumulativeKgBoughtOverride: null,
 };
 
 function normalizeLoanCashByLocation(
@@ -150,6 +155,7 @@ function normalizeDeveloperOverrides(raw: unknown): DeveloperOverrides {
     previousDaysProfitOverride: optNum(obj.previousDaysProfitOverride),
     baseCapitalOverride: optNum(obj.baseCapitalOverride),
     cumulativeKgSoldOverride: optNum(obj.cumulativeKgSoldOverride),
+    cumulativeKgBoughtOverride: optNum(obj.cumulativeKgBoughtOverride),
   };
 }
 
@@ -185,6 +191,7 @@ export function createEmptyLedgerSnapshot(
     lentLoans: [],
     lentLoanMovements: [],
     developerOverrides: { ...DEFAULT_DEVELOPER_OVERRIDES },
+    lifetimeTotals: { ...DEFAULT_LIFETIME_TOTALS },
     buyerAdvances: [],
     buyerAdvanceMovements: [],
     buyerAdvanceCashByLocation: { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION },
@@ -309,6 +316,7 @@ export function normalizeLedgerSnapshot(
     lentLoans: Array.isArray(raw.lentLoans) ? raw.lentLoans : [],
     lentLoanMovements: Array.isArray(raw.lentLoanMovements) ? raw.lentLoanMovements : [],
     developerOverrides: normalizeDeveloperOverrides(raw.developerOverrides),
+    lifetimeTotals: normalizeLifetimeTotals(raw.lifetimeTotals),
     buyerAdvances: Array.isArray(raw.buyerAdvances) ? raw.buyerAdvances : [],
     buyerAdvanceMovements: Array.isArray(raw.buyerAdvanceMovements) ? raw.buyerAdvanceMovements : [],
     buyerAdvanceCashByLocation: (() => {
@@ -368,6 +376,8 @@ export function isValidLedgerSnapshot(data: unknown): data is PersistedLedgerSna
     (candidate.lentLoanMovements === undefined || Array.isArray(candidate.lentLoanMovements)) &&
     (candidate.developerOverrides === undefined ||
       (typeof candidate.developerOverrides === 'object' && candidate.developerOverrides !== null)) &&
+    (candidate.lifetimeTotals === undefined ||
+      (typeof candidate.lifetimeTotals === 'object' && candidate.lifetimeTotals !== null)) &&
     (candidate.buyerAdvances === undefined || Array.isArray(candidate.buyerAdvances)) &&
     (candidate.buyerAdvanceMovements === undefined || Array.isArray(candidate.buyerAdvanceMovements)) &&
     (candidate.buyerAdvanceCashByLocation === undefined ||
@@ -508,6 +518,10 @@ export function readSnapshotFromLocalStorage(
         'developerOverrides',
         fallbackDefaults.developerOverrides ?? { ...DEFAULT_DEVELOPER_OVERRIDES }
       ),
+      lifetimeTotals: readKey(
+        'lifetimeTotals',
+        fallbackDefaults.lifetimeTotals ?? { ...DEFAULT_LIFETIME_TOTALS }
+      ),
       buyerAdvances: readKey('buyerAdvances', fallbackDefaults.buyerAdvances ?? []),
       buyerAdvanceMovements: readKey(
         'buyerAdvanceMovements',
@@ -577,6 +591,10 @@ export function writeSnapshotToLocalStorage(
     storage.setItem(
       `${LEGACY_STORAGE_PREFIX}_developerOverrides`,
       JSON.stringify(snapshot.developerOverrides ?? DEFAULT_DEVELOPER_OVERRIDES)
+    );
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_lifetimeTotals`,
+      JSON.stringify(snapshot.lifetimeTotals ?? DEFAULT_LIFETIME_TOTALS)
     );
     storage.setItem(
       `${LEGACY_STORAGE_PREFIX}_buyerAdvances`,

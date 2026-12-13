@@ -24,20 +24,27 @@ import {
   FileText,
   Scale,
   Trash2,
+  Award,
 } from 'lucide-react';
 import { QuickGraphs } from './QuickGraphs';
 import { PriceHistoryView } from './PriceHistoryView';
+import {
+  computeActiveLifetimeStats,
+  hasAnyPreservedLifetimeTotals,
+} from '../utils/lifetimeTotals';
 
 type ReportsSubTab = 'REPORTS' | 'GRAPHS' | 'PRICES';
 
 interface AnalyticsViewProps {
   onOpenResetModal: () => void;
   resetCompletedCount?: number;
+  lastResetKeptLifetime?: boolean;
 }
 
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   onOpenResetModal,
   resetCompletedCount = 0,
+  lastResetKeptLifetime = false,
 }) => {
   const {
     totalWorkingCapital,
@@ -57,7 +64,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     buyersDirectory,
     varieties,
     stockLots,
+    todayDate,
     developerOverrides,
+    lifetimeTotals,
+    allTimeLifetimeTotals,
     exportDataJson,
     importDataJson,
   } = useChili();
@@ -71,13 +81,29 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
   React.useEffect(() => {
     if (resetCompletedCount > 0) {
-      setImportStatus('All saved ledger records on this device have been permanently erased.');
+      setImportStatus(
+        lastResetKeptLifetime
+          ? 'Active ledger records cleared. All-Time Lifetime Totals were preserved.'
+          : 'All saved ledger records on this device have been permanently erased.'
+      );
     }
-  }, [resetCompletedCount]);
+  }, [resetCompletedCount, lastResetKeptLifetime]);
 
-  // Cumulative numbers
-  const totalPurchasedKg = farmerPurchases.reduce((acc, p) => acc + p.netWeightKg, 0);
-  const computedSoldKg = buyerSales.reduce((acc, s) => acc + s.netWeightKg, 0);
+  // Cumulative numbers (excluding opening credit/payable baseline placeholders)
+  const computedPurchasedKg = farmerPurchases
+    .filter((p) => !p.isOpeningBaseline)
+    .reduce((acc, p) => acc + p.netWeightKg, 0);
+  const hasBoughtKgOverride =
+    developerOverrides.enabled &&
+    typeof developerOverrides.cumulativeKgBoughtOverride === 'number' &&
+    Number.isFinite(developerOverrides.cumulativeKgBoughtOverride);
+  const totalPurchasedKg = hasBoughtKgOverride
+    ? developerOverrides.cumulativeKgBoughtOverride!
+    : computedPurchasedKg;
+
+  const computedSoldKg = buyerSales
+    .filter((s) => !s.isOpeningBaseline)
+    .reduce((acc, s) => acc + s.netWeightKg, 0);
   const hasSoldKgOverride =
     developerOverrides.enabled &&
     typeof developerOverrides.cumulativeKgSoldOverride === 'number' &&
@@ -85,7 +111,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const totalSoldKg = hasSoldKgOverride
     ? developerOverrides.cumulativeKgSoldOverride!
     : computedSoldKg;
-  const totalRealizedProfit = buyerSales.reduce((acc, s) => acc + s.grossProfit, 0);
+  const totalRealizedProfit = buyerSales
+    .filter((s) => !s.isOpeningBaseline)
+    .reduce((acc, s) => acc + s.grossProfit, 0);
   const totalShrinkageLostKg = shrinkageLogs.reduce((acc, s) => acc + s.lostKg, 0);
   const totalShrinkageLossValue = Math.round(
     shrinkageLogs.reduce((acc, s) => acc + (Number.isFinite(s.estimatedCostLoss) ? s.estimatedCostLoss : 0), 0)
@@ -98,6 +126,17 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const totalAllExpenses = totalCashExpenses + totalShrinkageLossValue;
   // Deduct moisture/shrinkage losses ONCE alongside cash expenses
   const totalCumulativeNetProfit = Math.round(totalRealizedProfit - totalAllExpenses);
+  const hasPreservedLifetime = hasAnyPreservedLifetimeTotals(lifetimeTotals);
+  const activeLifetimeStats = computeActiveLifetimeStats({
+    farmerPurchases,
+    buyerSales,
+    cashTransactions,
+    shrinkageLogs,
+    todayDate,
+    developerOverrides,
+  });
+  const allTimeAllExpenses =
+    allTimeLifetimeTotals.cashExpenses + allTimeLifetimeTotals.shrinkageLossValue;
 
   const handleDownloadBackup = () => {
     const json = exportDataJson();
@@ -218,6 +257,89 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       {/* Header */}
       <h1 className="text-2xl font-bold text-white tracking-tight">Audit &amp; Business Analytics</h1>
 
+      {/* Preserved All-Time Lifetime Totals Summary (shown when carried over or manually set) */}
+      {hasPreservedLifetime && (
+        <div
+          data-testid="preserved-lifetime-summary"
+          className="bg-emerald-950/25 border border-emerald-700/50 rounded-xl p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Award className="w-4 h-4 text-emerald-400 shrink-0" />
+              <h2 className="text-sm font-bold text-white">All-Time Lifetime Totals</h2>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-[11px] font-semibold text-emerald-300">
+              {lifetimeTotals.resetCount > 0
+                ? `Preserved across ${lifetimeTotals.resetCount} ${
+                    lifetimeTotals.resetCount === 1 ? 'reset' : 'resets'
+                  }`
+                : 'Preserved Lifetime Baseline'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
+              <span className="text-[11px] text-slate-400 block">All-Time Net Profit</span>
+              <div
+                data-testid="lifetime-all-time-profit"
+                className={`text-lg font-bold font-mono mt-0.5 tabular-nums ${
+                  allTimeLifetimeTotals.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {allTimeLifetimeTotals.netProfit >= 0 ? '+' : '-'}
+                {formatCurrency(Math.abs(allTimeLifetimeTotals.netProfit))}
+              </div>
+              <span className="text-[11px] text-slate-400 font-mono block mt-0.5 tabular-nums">
+                Margin: {allTimeLifetimeTotals.grossProfit >= 0 ? '+' : '-'}
+                {formatCurrency(Math.abs(allTimeLifetimeTotals.grossProfit))}
+              </span>
+            </div>
+
+            <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
+              <span className="text-[11px] text-slate-400 block">All-Time Kilos Bought</span>
+              <div
+                data-testid="lifetime-all-time-kg-bought"
+                className="text-lg font-bold text-white font-mono mt-0.5 tabular-nums"
+              >
+                {formatWeight(allTimeLifetimeTotals.kgBought)}
+              </div>
+              <span className="text-[11px] text-slate-400 font-mono block mt-0.5 tabular-nums">
+                Prior: {formatWeight(lifetimeTotals.kgBought)} · Active:{' '}
+                {formatWeight(activeLifetimeStats.kgBought)}
+              </span>
+            </div>
+
+            <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
+              <span className="text-[11px] text-slate-400 block">All-Time Kilos Sold</span>
+              <div
+                data-testid="lifetime-all-time-kg-sold"
+                className="text-lg font-bold text-white font-mono mt-0.5 tabular-nums"
+              >
+                {formatWeight(allTimeLifetimeTotals.kgSold)}
+              </div>
+              <span className="text-[11px] text-slate-400 font-mono block mt-0.5 tabular-nums">
+                Prior: {formatWeight(lifetimeTotals.kgSold)} · Active:{' '}
+                {formatWeight(activeLifetimeStats.kgSold)}
+              </span>
+            </div>
+
+            <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
+              <span className="text-[11px] text-slate-400 block">All-Time Expenses &amp; Loss</span>
+              <div
+                data-testid="lifetime-all-time-expenses"
+                className="text-lg font-bold text-rose-400 font-mono mt-0.5 tabular-nums"
+              >
+                -{formatCurrency(allTimeAllExpenses)}
+              </div>
+              <span className="text-[11px] text-slate-400 font-mono block mt-0.5 tabular-nums">
+                Cash: {formatCurrency(allTimeLifetimeTotals.cashExpenses)} · Loss:{' '}
+                {formatWeight(allTimeLifetimeTotals.shrinkageKg)}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Capital Performance Summary */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
@@ -239,7 +361,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-slate-400">Cumulative Volume Traded</span>
-            {hasSoldKgOverride && (
+            {(hasSoldKgOverride || hasBoughtKgOverride) && (
               <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-semibold text-amber-300">
                 Override
               </span>
@@ -251,7 +373,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           >
             {formatWeight(totalSoldKg)}
           </div>
-          <span className="text-[11px] text-slate-500 mt-0.5 block">Bought: {formatWeight(totalPurchasedKg)}</span>
+          <span
+            data-testid="analytics-cumulative-kg-bought"
+            className="text-[11px] text-slate-400 mt-0.5 block font-mono tabular-nums"
+          >
+            Bought: {formatWeight(totalPurchasedKg)}
+          </span>
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">

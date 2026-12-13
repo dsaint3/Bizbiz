@@ -177,7 +177,7 @@ export function getDefaultSellingRateForItem(
   dateStr: string,
   target: { itemKey?: string; varietyId?: string; itemName?: string },
   manualMarketRates: ManualMarketRateEntry[] = [],
-  buyerSales: Pick<BuyerSale, 'date' | 'varietyId' | 'varietyName' | 'ratePerKg' | 'items'>[] = [],
+  buyerSales: Pick<BuyerSale, 'date' | 'varietyId' | 'varietyName' | 'ratePerKg' | 'items' | 'isOpeningBaseline'>[] = [],
   fallbackBenchmarkRate: number = 0
 ): number | '' {
   const todaySaved = getSavedSellingRateForItem(dateStr, target, manualMarketRates);
@@ -209,6 +209,7 @@ export function getDefaultSellingRateForItem(
 
   let latestSale: { date: string; rate: number } | undefined;
   for (const sale of buyerSales || []) {
+    if (sale?.isOpeningBaseline) continue;
     const saleDate = sale?.date || '';
     if (Array.isArray(sale.items) && sale.items.length > 0) {
       for (const line of sale.items) {
@@ -247,10 +248,10 @@ export function collectBuyingRateCatalogItems(
     benchmarkMarketRate?: number;
   })[],
   stockLots: Pick<StockLot, 'varietyId' | 'varietyName' | 'remainingWeightKg'>[],
-  farmerPurchases: Pick<FarmerPurchase, 'date' | 'varietyId' | 'varietyName' | 'ratePerKg'>[],
+  farmerPurchases: Pick<FarmerPurchase, 'date' | 'varietyId' | 'varietyName' | 'ratePerKg' | 'isOpeningBaseline'>[],
   manualMarketRates: ManualMarketRateEntry[] = [],
   extraProduceNames: string[] = [],
-  buyerSales: Pick<BuyerSale, 'date' | 'varietyId' | 'varietyName' | 'ratePerKg' | 'items'>[] = []
+  buyerSales: Pick<BuyerSale, 'date' | 'varietyId' | 'varietyName' | 'ratePerKg' | 'items' | 'isOpeningBaseline'>[] = []
 ): BuyingRateCatalogItem[] {
   const itemMap = new Map<string, BuyingRateCatalogItem>();
 
@@ -317,7 +318,7 @@ export function collectBuyingRateCatalogItems(
 
   // Items bought on dateStr
   for (const p of farmerPurchases || []) {
-    if (p?.date !== dateStr) continue;
+    if (!p || p.isOpeningBaseline || p.date !== dateStr) continue;
     const kind = classifyStockItemKind(p.varietyId, p.varietyName);
     const { itemKey, displayName } = normalizePriceItemIdentity(p.varietyId, p.varietyName);
     ensureEntry(itemKey, displayName, p.varietyId, kind !== 'OTHER');
@@ -348,7 +349,7 @@ export function collectBuyingRateCatalogItems(
   // Latest historical buy rate hints
   const latestBuyMap = new Map<string, { date: string; rate: number }>();
   for (const p of farmerPurchases || []) {
-    if (!p?.date || !(Number(p.ratePerKg) > 0)) continue;
+    if (!p || p.isOpeningBaseline || !p.date || !(Number(p.ratePerKg) > 0)) continue;
     const { itemKey } = normalizePriceItemIdentity(p.varietyId, p.varietyName);
     const prev = latestBuyMap.get(itemKey);
     if (!prev || p.date >= prev.date) {
@@ -437,8 +438,12 @@ export function computeDayActivitySummary(
   cashTransactions: CashTransaction[],
   shrinkageLogs: ShrinkageLog[] = []
 ): DayActivitySummary {
-  const dayPurchases = (farmerPurchases || []).filter((p) => p?.date === dateStr);
-  const daySales = (buyerSales || []).filter((s) => s?.date === dateStr);
+  const dayPurchases = (farmerPurchases || []).filter(
+    (p) => p?.date === dateStr && !p.isOpeningBaseline
+  );
+  const daySales = (buyerSales || []).filter(
+    (s) => s?.date === dateStr && !s.isOpeningBaseline
+  );
   const dayExpenses = (cashTransactions || []).filter(
     (t) => t?.date === dateStr && t.type === 'OPERATING_EXPENSE'
   );

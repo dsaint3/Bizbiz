@@ -3,7 +3,7 @@ import { useChili } from '../context/ChiliContext';
 import { buildBackupFilename } from '../utils/ledgerStorage';
 import { LedgerAuditReport } from '../utils/ledgerAudit';
 import { MoneyLocation } from '../types';
-import { formatCurrency } from '../utils/tradingMath';
+import { formatCurrency, formatWeight } from '../utils/tradingMath';
 import {
   ALL_MONEY_LOCATIONS,
   MONEY_LOCATION_LABELS,
@@ -27,6 +27,7 @@ import {
   Unlock,
   RotateCcw,
   PackagePlus,
+  Award,
 } from 'lucide-react';
 
 interface BackupRestoreModalProps {
@@ -34,6 +35,7 @@ interface BackupRestoreModalProps {
   onClose: () => void;
   onOpenResetModal: () => void;
   resetCompletedCount?: number;
+  lastResetKeptLifetime?: boolean;
 }
 
 export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
@@ -41,6 +43,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   onClose,
   onOpenResetModal,
   resetCompletedCount = 0,
+  lastResetKeptLifetime = false,
 }) => {
   const {
     varieties,
@@ -58,8 +61,14 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     todayDate,
     developerOverrides,
     setDeveloperOverrides,
+    lifetimeTotals,
+    allTimeLifetimeTotals,
+    updateLifetimeTotals,
+    resetLifetimeTotals,
     applyDeveloperManualBalances,
     addDeveloperOpeningStockBatch,
+    addDeveloperOpeningBuyerCredit,
+    addDeveloperOpeningFarmerPayable,
     runLedgerAudit,
     exportDataJson,
     importDataJson,
@@ -75,6 +84,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const [prevProfitInput, setPrevProfitInput] = useState('');
   const [baseCapitalInput, setBaseCapitalInput] = useState('');
   const [kgSoldInput, setKgSoldInput] = useState('');
+  const [kgBoughtInput, setKgBoughtInput] = useState('');
 
   const [drawerOwnInput, setDrawerOwnInput] = useState('0');
   const [drawerLoanInput, setDrawerLoanInput] = useState('0');
@@ -95,14 +105,30 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const [openBaselineChecked, setOpenBaselineChecked] = useState<boolean>(true);
   const [openPaymentLocation, setOpenPaymentLocation] = useState<MoneyLocation | ''>('');
 
+  // Developer Mode Opening / Existing Credits (Receivables & Payables)
+  const [openCreditType, setOpenCreditType] = useState<'BUYER_RECEIVABLE' | 'FARMER_PAYABLE'>(
+    'BUYER_RECEIVABLE'
+  );
+  const [openCreditParty, setOpenCreditParty] = useState<string>('');
+  const [openCreditAmount, setOpenCreditAmount] = useState<string>('');
+  const [openCreditNote, setOpenCreditNote] = useState<string>('');
+
+  // Developer Mode Preserved Lifetime Totals inputs
+  const [ltNetProfitInput, setLtNetProfitInput] = useState('0');
+  const [ltGrossProfitInput, setLtGrossProfitInput] = useState('0');
+  const [ltKgBoughtInput, setLtKgBoughtInput] = useState('0');
+  const [ltKgSoldInput, setLtKgSoldInput] = useState('0');
+
   useEffect(() => {
     if (resetCompletedCount > 0) {
       setStatus({
         type: 'success',
-        text: 'All saved ledger records on this device have been permanently erased.',
+        text: lastResetKeptLifetime
+          ? 'Active ledger records cleared. All-Time Lifetime Totals were preserved.'
+          : 'All saved ledger records on this device have been permanently erased.',
       });
     }
-  }, [resetCompletedCount]);
+  }, [resetCompletedCount, lastResetKeptLifetime]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -120,6 +146,11 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     setKgSoldInput(
       typeof developerOverrides.cumulativeKgSoldOverride === 'number'
         ? String(developerOverrides.cumulativeKgSoldOverride)
+        : ''
+    );
+    setKgBoughtInput(
+      typeof developerOverrides.cumulativeKgBoughtOverride === 'number'
+        ? String(developerOverrides.cumulativeKgBoughtOverride)
         : ''
     );
     setDrawerOwnInput(
@@ -155,9 +186,14 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     setHeldUpInput(String(heldUpBalance || 0));
     setOpenVarietyId((prev) => prev || varieties[0]?.id || '__CUSTOM__');
     setOpenDateInput((prev) => prev || todayDate);
+    setLtNetProfitInput(String(lifetimeTotals.netProfit || 0));
+    setLtGrossProfitInput(String(lifetimeTotals.grossProfit || 0));
+    setLtKgBoughtInput(String(lifetimeTotals.kgBought || 0));
+    setLtKgSoldInput(String(lifetimeTotals.kgSold || 0));
   }, [
     isOpen,
     developerOverrides,
+    lifetimeTotals,
     drawerCash,
     bankBalance,
     walletBalance,
@@ -180,7 +216,8 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const handleApplyMetricOverrides = () => {
     const nextPrev = parseOptionalNum(prevProfitInput);
     const nextBase = parseOptionalNum(baseCapitalInput);
-    const nextKg = parseOptionalNum(kgSoldInput);
+    const nextKgSold = parseOptionalNum(kgSoldInput);
+    const nextKgBought = parseOptionalNum(kgBoughtInput);
 
     if (prevProfitInput.trim() && nextPrev === null) {
       setStatus({ type: 'error', text: 'Previous Days Profit override must be a valid number.' });
@@ -190,8 +227,12 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       setStatus({ type: 'error', text: 'Base Capital override must be 0 or greater.' });
       return;
     }
-    if (kgSoldInput.trim() && (nextKg === null || nextKg < 0)) {
+    if (kgSoldInput.trim() && (nextKgSold === null || nextKgSold < 0)) {
       setStatus({ type: 'error', text: 'Cumulative Kg Sold override must be 0 or greater.' });
+      return;
+    }
+    if (kgBoughtInput.trim() && (nextKgBought === null || nextKgBought < 0)) {
+      setStatus({ type: 'error', text: 'Cumulative Kg Bought override must be 0 or greater.' });
       return;
     }
 
@@ -200,7 +241,8 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       enabled: true,
       previousDaysProfitOverride: nextPrev,
       baseCapitalOverride: nextBase,
-      cumulativeKgSoldOverride: nextKg,
+      cumulativeKgSoldOverride: nextKgSold,
+      cumulativeKgBoughtOverride: nextKgBought,
     });
     setStatus({ type: 'success', text: 'Developer metric overrides updated.' });
   };
@@ -209,16 +251,51 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     setPrevProfitInput('');
     setBaseCapitalInput('');
     setKgSoldInput('');
+    setKgBoughtInput('');
     setDeveloperOverrides({
       ...developerOverrides,
       previousDaysProfitOverride: null,
       baseCapitalOverride: null,
       cumulativeKgSoldOverride: null,
+      cumulativeKgBoughtOverride: null,
     });
     setStatus({
       type: 'success',
       text: 'Cleared all Developer metric overrides back to calculated ledger values.',
     });
+  };
+
+  const handleApplyLifetimeTotals = () => {
+    const netProfit = Number(ltNetProfitInput.trim() || 0);
+    const grossProfit = Number(ltGrossProfitInput.trim() || 0);
+    const kgBought = Number(ltKgBoughtInput.trim() || 0);
+    const kgSold = Number(ltKgSoldInput.trim() || 0);
+
+    if (!Number.isFinite(netProfit) || !Number.isFinite(grossProfit)) {
+      setStatus({ type: 'error', text: 'Lifetime Profit and Margin must be valid numbers.' });
+      return;
+    }
+    if (!Number.isFinite(kgBought) || kgBought < 0 || !Number.isFinite(kgSold) || kgSold < 0) {
+      setStatus({ type: 'error', text: 'Lifetime Kilos Bought and Sold must be 0 or greater.' });
+      return;
+    }
+
+    updateLifetimeTotals({
+      netProfit,
+      grossProfit,
+      kgBought,
+      kgSold,
+    });
+    setStatus({ type: 'success', text: 'Updated preserved All-Time Lifetime Totals baseline.' });
+  };
+
+  const handleResetLifetimeTotals = () => {
+    resetLifetimeTotals();
+    setLtNetProfitInput('0');
+    setLtGrossProfitInput('0');
+    setLtKgBoughtInput('0');
+    setLtKgSoldInput('0');
+    setStatus({ type: 'success', text: 'Preserved All-Time Lifetime Totals reset to 0.' });
   };
 
   const handleApplyManualBuckets = () => {
@@ -299,6 +376,48 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       setOpenSupplierNote('');
       setOpenBaselineChecked(true);
       setOpenPaymentLocation('');
+    }
+  };
+
+  const handleAddOpeningCredit = () => {
+    const cleanParty = openCreditParty.trim();
+    const amount = roundMoney(parseFloat(openCreditAmount) || 0);
+
+    if (!cleanParty) {
+      setStatus({
+        type: 'error',
+        text:
+          openCreditType === 'BUYER_RECEIVABLE'
+            ? 'Please enter the Buyer Name.'
+            : 'Please enter the Farmer / Supplier Name.',
+      });
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setStatus({ type: 'error', text: 'Amount Owed (Rs.) must be greater than zero.' });
+      return;
+    }
+
+    const res =
+      openCreditType === 'BUYER_RECEIVABLE'
+        ? addDeveloperOpeningBuyerCredit({
+            buyerName: cleanParty,
+            amount,
+            notes: openCreditNote.trim() || undefined,
+            date: todayDate,
+          })
+        : addDeveloperOpeningFarmerPayable({
+            farmerName: cleanParty,
+            amount,
+            notes: openCreditNote.trim() || undefined,
+            date: todayDate,
+          });
+
+    setStatus({ type: res.success ? 'success' : 'error', text: res.message });
+    if (res.success) {
+      setOpenCreditParty('');
+      setOpenCreditAmount('');
+      setOpenCreditNote('');
     }
   };
 
@@ -544,7 +663,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                 className="p-3 rounded-lg bg-amber-950/40 border border-amber-600/60 space-y-2.5 text-xs"
               >
                 <p className="text-amber-200 leading-relaxed">
-                  <strong>Enable Developer Mode?</strong> This exposes manual overrides for Base Capital, Previous Days Profit, Cumulative Kg Sold, and Drawer/Bank/Wallet/Held Up balances. Only use for advanced ledger audits or reconciliation.
+                  <strong>Enable Developer Mode?</strong> This exposes manual overrides for Base Capital, Previous Days Profit, Cumulative Kg Sold &amp; Bought, Opening Credits/Payables, and Drawer/Bank/Wallet/Held Up balances. Only use for advanced ledger audits or reconciliation.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -674,7 +793,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                       <span>Reset All Overrides</span>
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <label className="block text-[11px] text-slate-400 mb-1">
                         Prev. Days Profit (Rs.)
@@ -770,6 +889,38 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                         )}
                       </div>
                     </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Cumul. Kg Bought (kg)
+                      </label>
+                      <div className="flex gap-1">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="Auto"
+                          data-testid="dev-override-kg-bought"
+                          value={kgBoughtInput}
+                          onChange={(e) => setKgBoughtInput(e.target.value)}
+                          className="w-full min-w-0 px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                        />
+                        {kgBoughtInput && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setKgBoughtInput('');
+                              setDeveloperOverrides({
+                                ...developerOverrides,
+                                cumulativeKgBoughtOverride: null,
+                              });
+                            }}
+                            className="px-1.5 bg-slate-800 hover:bg-slate-700 rounded text-[10px] text-slate-300 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -778,6 +929,107 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                     className="w-full py-2 px-3 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-bold cursor-pointer"
                   >
                     Apply Metric Overrides
+                  </button>
+                </div>
+
+                {/* Preserved All-Time Lifetime Totals Editor */}
+                <div
+                  data-testid="dev-lifetime-totals-panel"
+                  className="bg-slate-900/80 border border-emerald-800/50 rounded-lg p-3 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                      <Award className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>Preserved All-Time Lifetime Totals</span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="dev-lt-reset-btn"
+                      onClick={handleResetLifetimeTotals}
+                      className="text-[11px] text-rose-300 hover:text-rose-200 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Reset Lifetime Totals to 0</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Baseline carried across resets (added to current active ledger in Reports without affecting Working Capital or Bucket cash). Combined All-Time:{' '}
+                    <span className="font-mono text-emerald-300">
+                      {allTimeLifetimeTotals.netProfit >= 0 ? '' : '-'}
+                      {formatCurrency(Math.abs(allTimeLifetimeTotals.netProfit))}
+                    </span>{' '}
+                    · Bought{' '}
+                    <span className="font-mono text-white">
+                      {formatWeight(allTimeLifetimeTotals.kgBought)}
+                    </span>{' '}
+                    · Sold{' '}
+                    <span className="font-mono text-white">
+                      {formatWeight(allTimeLifetimeTotals.kgSold)}
+                    </span>
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Net Profit (Rs.)
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        data-testid="dev-lt-net-profit"
+                        value={ltNetProfitInput}
+                        onChange={(e) => setLtNetProfitInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Gross Margin (Rs.)
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        data-testid="dev-lt-gross-profit"
+                        value={ltGrossProfitInput}
+                        onChange={(e) => setLtGrossProfitInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Kg Bought (kg)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        data-testid="dev-lt-kg-bought"
+                        value={ltKgBoughtInput}
+                        onChange={(e) => setLtKgBoughtInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Kg Sold (kg)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        data-testid="dev-lt-kg-sold"
+                        value={ltKgSoldInput}
+                        onChange={(e) => setLtKgSoldInput(e.target.value)}
+                        className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="dev-lt-apply-btn"
+                    onClick={handleApplyLifetimeTotals}
+                    className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold cursor-pointer"
+                  >
+                    Apply Lifetime Totals
                   </button>
                 </div>
 
@@ -1088,6 +1340,114 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                     className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold cursor-pointer"
                   >
                     Add Opening Stock Batch
+                  </button>
+                </div>
+
+                {/* Opening / Existing Credits (Receivables & Payables) */}
+                <div
+                  data-testid="dev-opening-credits-panel"
+                  className="bg-slate-900/80 border border-blue-800/50 rounded-lg p-3 space-y-2.5"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-white">
+                      Opening / Existing Credits (Receivables &amp; Payables)
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Seed unpaid buyer credits or supplier payables from before a reset without creating fake sales, purchases, or cash changes.
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-lg">
+                    <button
+                      type="button"
+                      data-testid="dev-open-credit-tab-buyer"
+                      onClick={() => setOpenCreditType('BUYER_RECEIVABLE')}
+                      className={`py-1.5 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                        openCreditType === 'BUYER_RECEIVABLE'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Buyer Credit (Receivable)
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="dev-open-credit-tab-farmer"
+                      onClick={() => setOpenCreditType('FARMER_PAYABLE')}
+                      className={`py-1.5 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                        openCreditType === 'FARMER_PAYABLE'
+                          ? 'bg-amber-600 text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Farmer Credit (Payable)
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-0.5">
+                        {openCreditType === 'BUYER_RECEIVABLE'
+                          ? 'Buyer Name *'
+                          : 'Farmer / Supplier Name *'}
+                      </label>
+                      <input
+                        type="text"
+                        data-testid="dev-open-credit-party"
+                        placeholder={
+                          openCreditType === 'BUYER_RECEIVABLE'
+                            ? 'e.g. Kandy Trader'
+                            : 'e.g. Rathnayake Farms'
+                        }
+                        value={openCreditParty}
+                        onChange={(e) => setOpenCreditParty(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-0.5">
+                        Amount Owed (Rs.) *
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        data-testid="dev-open-credit-amount"
+                        placeholder="e.g. 25000"
+                        value={openCreditAmount}
+                        onChange={(e) => setOpenCreditAmount(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-0.5">
+                      Note (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="dev-open-credit-note"
+                      placeholder="e.g. Pre-reset unpaid invoice balance"
+                      value={openCreditNote}
+                      onChange={(e) => setOpenCreditNote(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded text-xs text-white"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="dev-add-opening-credit-btn"
+                    onClick={handleAddOpeningCredit}
+                    className={`w-full py-2 px-3 rounded-lg text-xs font-bold cursor-pointer text-white ${
+                      openCreditType === 'BUYER_RECEIVABLE'
+                        ? 'bg-blue-600 hover:bg-blue-500'
+                        : 'bg-amber-600 hover:bg-amber-500'
+                    }`}
+                  >
+                    {openCreditType === 'BUYER_RECEIVABLE'
+                      ? 'Add Opening Buyer Credit (Receivable)'
+                      : 'Add Opening Farmer Credit (Payable)'}
                   </button>
                 </div>
               </div>

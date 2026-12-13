@@ -289,7 +289,12 @@ export function buildUnifiedRecordsFeed(input: {
       time: p.time ?? linkedLot?.time ?? linkedTx?.time,
     };
     const timeDisplay = formatTime24h(timeMeta);
-    const locLabel = p.buyerAdvanceId && (p.buyerAdvancePaid || 0) > 0
+    const isOpening = Boolean(p.isOpeningBaseline);
+    const locLabel = isOpening
+      ? p.unpaidPayableToFarmer > 0
+        ? 'Opening Payable'
+        : 'Settled'
+      : p.buyerAdvanceId && (p.buyerAdvancePaid || 0) > 0
       ? 'Buyer Advance'
       : linkedTx
       ? MONEY_LOCATION_LABELS[channelToLocation(linkedTx.paymentMode)]
@@ -308,14 +313,16 @@ export function buildUnifiedRecordsFeed(input: {
       timeDisplay,
       timestamp: computeSortableTimestamp({ date: p.date, ...timeMeta, id: p.id }),
       title: p.farmerName,
-      subtitle: `${p.varietyName} · ${p.netWeightKg} kg @ Rs. ${p.ratePerKg.toLocaleString('en-LK')}/kg`,
+      subtitle: isOpening
+        ? `Opening Supplier Payable · Unpaid ${formatRupees(p.unpaidPayableToFarmer || 0)}`
+        : `${p.varietyName} · ${p.netWeightKg} kg @ Rs. ${p.ratePerKg.toLocaleString('en-LK')}/kg`,
       reference: p.invoiceNo,
       amount: p.totalGrossAmount,
       amountTone: 'outflow',
-      badgeLabel: 'Purchase',
+      badgeLabel: isOpening ? 'Opening Payable' : 'Purchase',
       locationLabel: locLabel,
       notes: p.notes,
-      searchText: `${p.invoiceNo} ${p.farmerName} ${p.varietyName} ${p.village} ${p.notes || ''}`.toLowerCase(),
+      searchText: `${p.invoiceNo} ${p.farmerName} ${p.varietyName} ${p.village} ${p.notes || ''} ${isOpening ? 'opening payable credit' : ''}`.toLowerCase(),
       purchase: p,
     });
   }
@@ -337,18 +344,22 @@ export function buildUnifiedRecordsFeed(input: {
           ? 'CASH'
           : linkedTx.paymentMode
         : undefined);
-    const locLabel =
-      s.buyerAdvanceId && (s.buyerAdvanceAppliedAmount || 0) > 0 && payTotals.totalPaid === 0
-        ? 'Buyer Advance'
-        : payTotals.totalPaid === 0
-        ? 'Credit'
-        : lastMode === 'BANK_UPI'
-        ? 'Bank'
-        : lastMode === 'WALLET'
-        ? 'Wallet'
-        : lastMode === 'CASH'
-        ? 'Drawer'
-        : 'Recorded';
+    const isOpening = Boolean(s.isOpeningBaseline);
+    const locLabel = isOpening
+      ? payTotals.remainingCredit > 0
+        ? 'Opening Credit'
+        : 'Collected'
+      : s.buyerAdvanceId && (s.buyerAdvanceAppliedAmount || 0) > 0 && payTotals.totalPaid === 0
+      ? 'Buyer Advance'
+      : payTotals.totalPaid === 0
+      ? 'Credit'
+      : lastMode === 'BANK_UPI'
+      ? 'Bank'
+      : lastMode === 'WALLET'
+      ? 'Wallet'
+      : lastMode === 'CASH'
+      ? 'Drawer'
+      : 'Recorded';
 
     entries.push({
       uid: `SALE:${s.id}`,
@@ -359,14 +370,16 @@ export function buildUnifiedRecordsFeed(input: {
       timeDisplay,
       timestamp: computeSortableTimestamp({ date: s.date, ...timeMeta, id: s.id }),
       title: s.buyerName,
-      subtitle: `${s.varietyName} · ${s.netWeightKg} kg @ Rs. ${s.ratePerKg.toLocaleString('en-LK')}/kg (Profit ${s.grossProfit >= 0 ? '+' : ''}Rs. ${Math.round(s.grossProfit).toLocaleString('en-LK')})`,
+      subtitle: isOpening
+        ? `Opening Buyer Receivable · Remaining ${formatRupees(payTotals.remainingCredit)}`
+        : `${s.varietyName} · ${s.netWeightKg} kg @ Rs. ${s.ratePerKg.toLocaleString('en-LK')}/kg (Profit ${s.grossProfit >= 0 ? '+' : ''}Rs. ${Math.round(s.grossProfit).toLocaleString('en-LK')})`,
       reference: s.invoiceNo,
       amount: s.totalAmount,
       amountTone: 'inflow',
-      badgeLabel: 'Sale',
+      badgeLabel: isOpening ? 'Opening Credit' : 'Sale',
       locationLabel: locLabel,
       notes: s.notes,
-      searchText: `${s.invoiceNo} ${s.buyerName} ${s.varietyName} ${s.notes || ''}`.toLowerCase(),
+      searchText: `${s.invoiceNo} ${s.buyerName} ${s.varietyName} ${s.notes || ''} ${isOpening ? 'opening receivable credit' : ''}`.toLowerCase(),
       sale: s,
     });
   }
