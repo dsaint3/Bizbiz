@@ -69,6 +69,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     addDeveloperOpeningStockBatch,
     addDeveloperOpeningBuyerCredit,
     addDeveloperOpeningFarmerPayable,
+    deleteDeveloperStockBatch,
     runLedgerAudit,
     exportDataJson,
     importDataJson,
@@ -113,6 +114,9 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const [openCreditAmount, setOpenCreditAmount] = useState<string>('');
   const [openCreditNote, setOpenCreditNote] = useState<string>('');
 
+  // Developer Mode Manage / Delete Stock state
+  const [confirmingDeleteLotId, setConfirmingDeleteLotId] = useState<string | null>(null);
+
   // Developer Mode Preserved Lifetime Totals inputs
   const [ltNetProfitInput, setLtNetProfitInput] = useState('0');
   const [ltGrossProfitInput, setLtGrossProfitInput] = useState('0');
@@ -133,6 +137,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setShowUnlockConfirm(false);
+    setConfirmingDeleteLotId(null);
     setPrevProfitInput(
       typeof developerOverrides.previousDaysProfitOverride === 'number'
         ? String(developerOverrides.previousDaysProfitOverride)
@@ -378,6 +383,16 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       setOpenPaymentLocation('');
     }
   };
+
+  const handleConfirmDeleteStockBatch = (lotId: string) => {
+    const res = deleteDeveloperStockBatch(lotId);
+    setConfirmingDeleteLotId(null);
+    setStatus({ type: res.success ? 'success' : 'error', text: res.message });
+  };
+
+  const activeStockBatches = stockLots
+    .filter((l) => (Number(l.remainingWeightKg) || 0) > 0.0005)
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.timestamp || 0) - (a.timestamp || 0));
 
   const handleAddOpeningCredit = () => {
     const cleanParty = openCreditParty.trim();
@@ -1341,6 +1356,151 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                   >
                     Add Opening Stock Batch
                   </button>
+                </div>
+
+                {/* Manage / Delete Active Stock Batches */}
+                <div
+                  data-testid="dev-manage-stock-panel"
+                  className="bg-slate-900/80 border border-rose-800/50 rounded-lg p-3 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span className="text-xs font-bold text-white">
+                        Manage / Delete Stock Batches
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-[10px] font-mono text-slate-300 tabular-nums">
+                      {activeStockBatches.length} active ·{' '}
+                      {formatWeight(
+                        activeStockBatches.reduce(
+                          (sum, l) => sum + (Number(l.remainingWeightKg) || 0),
+                          0
+                        )
+                      )}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Remove active stock batches from warehouse inventory without changing Drawer, Bank, Wallet, Held Up, loans, or past sales profits.
+                  </p>
+
+                  {activeStockBatches.length === 0 ? (
+                    <div
+                      data-testid="dev-manage-stock-empty"
+                      className="py-3 px-3 rounded-lg bg-slate-950/60 border border-slate-800 text-[11px] text-slate-400 text-center"
+                    >
+                      No active produce stock batches in inventory.
+                    </div>
+                  ) : (
+                    <div
+                      data-testid="dev-manage-stock-list"
+                      className="max-h-72 overflow-y-auto space-y-2 pr-0.5"
+                    >
+                      {activeStockBatches.map((lot) => {
+                        const isConfirming = confirmingDeleteLotId === lot.id;
+                        const usedKg = Math.max(
+                          0,
+                          Math.round(((Number(lot.initialWeightKg) || 0) - (Number(lot.remainingWeightKg) || 0)) * 1000) /
+                            1000
+                        );
+                        const isPartial = usedKg > 0.005;
+                        const sacksCount = Math.max(0, Math.round(Number(lot.remainingBags) || 0));
+
+                        return (
+                          <div
+                            key={lot.id}
+                            data-testid={`dev-stock-batch-row-${lot.id}`}
+                            className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 space-y-2"
+                          >
+                            <div className="space-y-1">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                                  <span className="text-xs font-bold text-white truncate">
+                                    {lot.varietyName}
+                                  </span>
+                                  {lot.isOpeningBaseline && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-[10px] font-semibold text-emerald-300 whitespace-nowrap">
+                                      Opening Baseline
+                                    </span>
+                                  )}
+                                  {isPartial && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-semibold text-amber-300 whitespace-nowrap">
+                                      Partial ({formatWeight(usedKg)} used)
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="text-xs font-bold font-mono text-emerald-300 tabular-nums whitespace-nowrap">
+                                    {formatWeight(lot.remainingWeightKg)}
+                                  </span>
+                                  {!isConfirming && (
+                                    <button
+                                      type="button"
+                                      data-testid={`dev-delete-stock-btn-${lot.id}`}
+                                      onClick={() => setConfirmingDeleteLotId(lot.id)}
+                                      aria-label={`Delete ${lot.varietyName} batch ${lot.invoiceNo}`}
+                                      className="px-2 py-1 rounded-md bg-rose-950/60 hover:bg-rose-900/70 border border-rose-700/60 text-rose-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                    >
+                                      <Trash2 className="w-3 h-3 text-rose-400" />
+                                      <span>Delete</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span>{lot.date}</span>
+                                <span>·</span>
+                                <span>Rs. {lot.ratePerKg.toLocaleString('en-LK')}/kg</span>
+                                <span>·</span>
+                                <span>
+                                  {sacksCount} {sacksCount === 1 ? 'sack' : 'sacks'}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-500 truncate">
+                                {lot.invoiceNo}
+                                {lot.farmerName ? ` · ${lot.farmerName}` : ''}
+                              </div>
+                            </div>
+
+                            {isConfirming && (
+                              <div
+                                data-testid={`dev-delete-stock-confirm-box-${lot.id}`}
+                                className="p-2 rounded-md bg-rose-950/40 border border-rose-700/60 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                              >
+                                <span className="text-rose-200">
+                                  Delete{' '}
+                                  <strong className="font-mono text-white">
+                                    {formatWeight(lot.remainingWeightKg)}
+                                  </strong>{' '}
+                                  {lot.varietyName}? Cash &amp; profit stay untouched.
+                                </span>
+                                <div className="flex items-center gap-1.5 ml-auto">
+                                  <button
+                                    type="button"
+                                    data-testid={`dev-cancel-delete-stock-btn-${lot.id}`}
+                                    onClick={() => setConfirmingDeleteLotId(null)}
+                                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`dev-confirm-delete-stock-btn-${lot.id}`}
+                                    onClick={() => handleConfirmDeleteStockBatch(lot.id)}
+                                    className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                                  >
+                                    Confirm Delete
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {/* Opening / Existing Credits (Receivables & Payables) */}

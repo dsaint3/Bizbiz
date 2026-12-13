@@ -155,6 +155,7 @@ import {
   createOpeningBuyerCreditSale,
   createOpeningFarmerPayablePurchase,
 } from '../utils/openingCredits';
+import { deleteStockBatchSafely } from '../utils/developerStock';
 
 function formatTime24(dateObj: Date = new Date()): string {
   const hh = String(dateObj.getHours()).padStart(2, '0');
@@ -577,6 +578,7 @@ interface ChiliContextType {
     notes?: string;
     date?: string;
   }) => { success: boolean; message: string; purchase?: FarmerPurchase };
+  deleteDeveloperStockBatch: (lotId: string) => { success: boolean; message: string };
   runLedgerAudit: () => LedgerAuditReport;
 
   saveEodReconciliation: (
@@ -4233,6 +4235,23 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return res;
   };
 
+  const deleteDeveloperStockBatch: ChiliContextType['deleteDeveloperStockBatch'] = (lotId) => {
+    const res = deleteStockBatchSafely({
+      lotId,
+      stockLots,
+      varieties,
+      buyerSales,
+      shrinkageLogs,
+    });
+    if (!res.success) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setStockLots(res.nextStockLots);
+    setVarieties(res.nextVarieties);
+    return { success: true, message: res.message };
+  };
+
   const runLedgerAudit: ChiliContextType['runLedgerAudit'] = () => {
     return runFullLedgerMathAudit({
       todayDate,
@@ -4765,6 +4784,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addDeveloperOpeningStockBatch,
         addDeveloperOpeningBuyerCredit,
         addDeveloperOpeningFarmerPayable,
+        deleteDeveloperStockBatch,
         runLedgerAudit,
         saveEodReconciliation,
         saveManualMarketRate,
