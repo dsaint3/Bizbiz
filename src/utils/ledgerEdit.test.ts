@@ -8,6 +8,8 @@ import {
   applyUpdateShrinkageLog,
   applyDeleteShrinkageLog,
   applyRecordMultiShrinkage,
+  splitPurchasePayments,
+  splitSalePayments,
   LedgerEditableState,
 } from './ledgerEdit';
 import {
@@ -646,5 +648,239 @@ test('applyPurchaseEdit and applySaleEdit preserve .9 decimal weights and rates 
   assert.equal(editedSale.totalAmount, 585.45);
   assert.equal(editedSale.cashReceivedNow, 585.45);
 });
+
+test('applySaleEdit with upfrontCashPaid preserves subsequent CREDIT_COLLECTION settlements, updates Credit balance in place, and auto-marks PAID when remaining <= 0', () => {
+  const base = createSampleState();
+  // Create a credit sale with Rs. 10,000 upfront in WALLET and Rs. 15,000 subsequent CREDIT_COLLECTION in BANK_UPI
+  // Total = 600kg @ 650 = 390,000 => Remaining = 365,000
+  const saleId = 'sale-credit-sync';
+  const creditSale = {
+    ...base.buyerSales.find((s) => s.id === 'sale-204')!,
+    id: saleId,
+    invoiceNo: 'INV-2026-901',
+    date: '2026-10-28',
+    buyerName: 'Matale Mart',
+    items: [
+      {
+        varietyId: 'var-mich',
+        varietyName: 'MICH',
+        bagsCount: 15,
+        netWeightKg: 600,
+        ratePerKg: 650,
+        costBasisPerKg: 540,
+        lineTotal: 390000,
+        lineGrossProfit: 66000,
+        lotAllocations: [
+          {
+            lotId: 'lot-mich-01',
+            lotLabel: 'FP-102 · S. Premadasa',
+            purchaseRatePerKg: 540,
+            weightKg: 600,
+            bagsCount: 15,
+          },
+        ],
+      },
+    ],
+    totalAmount: 390000,
+    creditAmount: 390000,
+    cashReceivedNow: 10000,
+    status: 'PARTIAL' as const,
+    paymentHistory: [
+      { id: 'cp-upfront', date: '2026-10-28', amount: 10000, paymentMode: 'WALLET' as const, notes: 'Upfront' },
+      { id: 'cp-later', date: '2026-10-29', amount: 15000, paymentMode: 'BANK_UPI' as const, notes: 'Subsequent' },
+    ],
+  };
+
+  const state: LedgerEditableState = {
+    ...base,
+    buyerSales: [creditSale, ...base.buyerSales],
+    cashTransactions: [
+      {
+        id: 'tx-upfront-901',
+        date: '2026-10-28',
+        time: '09:00',
+        type: 'BUYER_CASH_SALE',
+        category: 'Sale Cash Receipt',
+        amount: 10000,
+        description: 'Upfront wallet',
+        paymentMode: 'WALLET',
+        relatedEntityId: saleId,
+      },
+      {
+        id: 'tx-coll-901',
+        date: '2026-10-29',
+        time: '14:00',
+        type: 'CREDIT_COLLECTION',
+        category: 'Buyer Credit Collection',
+        amount: 15000,
+        description: 'Subsequent collection',
+        paymentMode: 'BANK_UPI',
+        relatedEntityId: saleId,
+      },
+      ...base.cashTransactions,
+    ],
+  };
+
+  const splitBefore = splitSalePayments(creditSale, state.cashTransactions);
+  assert.equal(splitBefore.upfrontPaid, 10000);
+  assert.equal(splitBefore.subsequentPaid, 15000);
+
+  // 1. Reject reducing bill below already-collected Rs. 15,000 subsequent credit
+  const blockedTooLow = applySaleEdit(state, {
+    id: saleId,
+    date: '2026-10-28',
+    buyerName: 'Matale Mart',
+    buyerPhone: creditSale.buyerPhone,
+    items: [{ varietyId: 'var-mich', bagsCount: 0, netWeightKg: 20, ratePerKg: 500 }], // total 10,000 < 15,000
+    cashPaidTotal: 0,
+    upfrontCashPaid: 0,
+    paymentMode: 'WALLET',
+    dueDate: '2026-11-05',
+  });
+  assert.equal(blockedTooLow.success, false);
+
+  // 2. Edit rate to Rs. 700/kg (total 420,000) & increase upfront from 10,000 -> 20,000 in WALLET
+  const editedRes = applySaleEdit(state, {
+    id: saleId,
+    date: '2026-10-28',
+    buyerName: 'Matale Mart',
+    buyerPhone: creditSale.buyerPhone,
+    items: [{ varietyId: 'var-mich', bagsCount: 15, netWeightKg: 600, ratePerKg: 700 }],
+    cashPaidTotal: 35000,
+    upfrontCashPaid: 20000,
+    paymentMode: 'WALLET',
+    dueDate: '2026-11-05',
+  });
+  assert.equal(editedRes.success, true);
+  const next = editedRes.nextState!;
+  assert.equal(next.walletBalance, state.walletBalance + 10000); // only upfront +10,000 delta
+  assert.equal(next.bankBalance, state.bankBalance); // BANK untouched!
+  assert.equal(next.drawerCash, state.drawerCash); // DRAWER untouched!
+  const editedSale = next.buyerSales.find((s) => s.id === saleId)!;
+  assert.equal(editedSale.cashReceivedNow, 20000);
+  assert.equal(getSalePaymentTotals(editedSale).totalPaid, 35000); // 20,000 upfront + 15,000 subsequent
+  assert.equal(getSalePaymentTotals(editedSale).remainingCredit, 385000); // 420,000 - 35,000
+  assert.equal(next.cashTransactions.filter((t) => t.relatedEntityId === saleId && t.type === 'CREDIT_COLLECTION').length, 1);
+
+  // 3. Edit qty/rate down so New Bill Total = 35,000 (= 20,000 upfront + 15,000 collected) -> auto PAID
+  const settledByEdit = applySaleEdit(next, {
+    id: saleId,
+    date: '2026-10-28',
+    buyerName: 'Matale Mart',
+    buyerPhone: creditSale.buyerPhone,
+    items: [{ varietyId: 'var-mich', bagsCount: 0, netWeightKg: 50, ratePerKg: 700 }], // total 35,000
+    cashPaidTotal: 35000,
+    upfrontCashPaid: 20000,
+    paymentMode: 'WALLET',
+    dueDate: '2026-11-05',
+  });
+  assert.equal(settledByEdit.success, true);
+  const paidSale = settledByEdit.nextState!.buyerSales.find((s) => s.id === saleId)!;
+  assert.equal(paidSale.status, 'PAID');
+  assert.equal(getSalePaymentTotals(paidSale).remainingCredit, 0);
+
+  // 4. Delete sale from Records -> removes linked Credit & reverses both WALLET (20,000) and BANK (15,000)
+  const deleted = applyDeleteSale(settledByEdit.nextState!, saleId);
+  assert.equal(deleted.success, true);
+  assert.equal(deleted.nextState!.buyerSales.some((s) => s.id === saleId), false);
+  assert.equal(deleted.nextState!.walletBalance, settledByEdit.nextState!.walletBalance - 20000);
+  assert.equal(deleted.nextState!.bankBalance, settledByEdit.nextState!.bankBalance - 15000);
+  assert.equal(deleted.nextState!.cashTransactions.some((t) => t.relatedEntityId === saleId), false);
+});
+
+test('applyPurchaseEdit with upfrontCashPaid preserves subsequent Farmer Pay-Later Settlements and syncs payable cleanly', () => {
+  const base = createSampleState();
+  const pur104 = base.farmerPurchases.find((p) => p.id === 'pur-104')!;
+  // Convert pur-104 into partial purchase: total 510,000, upfront 100,000 from CASH_DRAWER, subsequent 50,000 from BANK_UPI => unpaid 360,000
+  const partialPur = {
+    ...pur104,
+    unloadingLaborFee: 0,
+    weighScaleFee: 0,
+    totalGrossAmount: 510000,
+    netCashPaidToFarmer: 150000,
+    unpaidPayableToFarmer: 360000,
+    paymentStatus: 'PARTIAL' as const,
+    ownCashPaid: 150000,
+    loanMoneyPaid: 0,
+    paymentMode: 'CASH_DRAWER' as const,
+  };
+  const state: LedgerEditableState = {
+    ...base,
+    farmerPurchases: base.farmerPurchases.map((p) => (p.id === 'pur-104' ? partialPur : p)),
+    cashTransactions: [
+      {
+        id: 'tx-settle-104',
+        date: '2026-10-28',
+        time: '11:00',
+        type: 'FARMER_PAYOUT',
+        category: 'Farmer Pay-Later Settlement',
+        amount: 50000,
+        description: 'Subsequent bank settlement',
+        paymentMode: 'BANK_UPI',
+        relatedEntityId: 'pur-104',
+        ownCashPortion: 50000,
+        loanMoneyPortion: 0,
+      },
+      {
+        id: 'tx-upfront-104',
+        date: partialPur.date,
+        time: '10:00',
+        type: 'FARMER_PAYOUT',
+        category: 'Farmer Cash Purchase',
+        amount: 100000,
+        description: 'Upfront cash paid on pur-104',
+        paymentMode: 'CASH_DRAWER',
+        relatedEntityId: 'pur-104',
+        ownCashPortion: 100000,
+        loanMoneyPortion: 0,
+      },
+      ...base.cashTransactions,
+    ],
+  };
+
+  const splitBefore = splitPurchasePayments(partialPur, state.cashTransactions);
+  assert.equal(splitBefore.upfrontPaid, 100000);
+  assert.equal(splitBefore.subsequentPaid, 50000);
+
+  // Edit purchase weight/rate so net payable = 200,000 (1,000 kg -> 400 kg @ 500), upfront stays 100,000 -> unpaid becomes 50,000
+  const res = applyPurchaseEdit(state, {
+    id: 'pur-104',
+    date: partialPur.date,
+    farmerName: partialPur.farmerName,
+    phone: partialPur.phone,
+    village: partialPur.village,
+    varietyId: partialPur.varietyId,
+    bagsCount: 10,
+    netWeightKg: 400,
+    ratePerKg: 500,
+    unloadingLaborFee: 0,
+    weighScaleFee: 0,
+    cashPaidTotal: 150000,
+    upfrontCashPaid: 100000,
+    paymentMode: 'CASH_DRAWER',
+  });
+  assert.equal(res.success, true);
+  const next = res.nextState!;
+  assert.equal(next.drawerCash, state.drawerCash);
+  assert.equal(next.bankBalance, state.bankBalance); // BANK settlement untouched
+  const editedPur = next.farmerPurchases.find((p) => p.id === 'pur-104')!;
+  assert.equal(editedPur.netCashPaidToFarmer, 150000);
+  assert.equal(editedPur.unpaidPayableToFarmer, 50000);
+  assert.equal(editedPur.paymentStatus, 'PARTIAL');
+  assert.equal(
+    next.cashTransactions.filter(
+      (t) => t.relatedEntityId === 'pur-104' && t.category === 'Farmer Pay-Later Settlement'
+    ).length,
+    1
+  );
+
+  // Delete purchase -> restores BOTH upfront CASH_DRAWER (100,000) and subsequent BANK_UPI (50,000)
+  const delRes = applyDeletePurchase(next, 'pur-104');
+  assert.equal(delRes.success, true);
+  assert.equal(delRes.nextState!.drawerCash, next.drawerCash + 100000);
+  assert.equal(delRes.nextState!.bankBalance, next.bankBalance + 50000);
+  assert.equal(delRes.nextState!.farmerPurchases.some((p) => p.id === 'pur-104'), false);
+});
+
 
 

@@ -13,6 +13,7 @@ import {
 } from '../types';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency, formatWeight, getSalePaymentTotals } from '../utils/tradingMath';
+import { splitPurchasePayments, splitSalePayments } from '../utils/ledgerEdit';
 import {
   ALL_MONEY_LOCATIONS,
   EXPENSE_CATEGORIES,
@@ -157,31 +158,25 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       setLaborFee(String(p.unloadingLaborFee || 0));
       setScaleFee(String(p.weighScaleFee || 0));
 
+      const pNet = Math.max(
+        0,
+        roundMoney(p.totalGrossAmount - (p.unloadingLaborFee || 0) - (p.weighScaleFee || 0))
+      );
+      const pSplit = splitPurchasePayments(p, cashTransactions);
+      const pMaxUpfront = Math.max(0, roundMoney(pNet - pSplit.subsequentPaid));
       const unpaid = p.unpaidPayableToFarmer || 0;
-      const paid = p.netCashPaidToFarmer || 0;
-      if (unpaid <= 0) {
+      if (unpaid <= 0 && pSplit.upfrontPaid >= pMaxUpfront - 0.01) {
         setPurchasePayType('FULL_CASH');
-      } else if (paid <= 0) {
+      } else if (pSplit.upfrontPaid <= 0.01) {
         setPurchasePayType('PAY_LATER');
       } else {
         setPurchasePayType('SPLIT');
       }
-      setPurchaseCashPaid(String(paid));
+      setPurchaseCashPaid(String(pSplit.upfrontPaid));
       setPurchaseCoverFromLoan(false);
       setPurchasePayFullyFromLoan(false);
-      const linkedTx = cashTransactions.find(
-        (tx) => tx.type === 'FARMER_PAYOUT' && tx.relatedEntityId === p.id
-      );
-      if (linkedTx) {
-        setPurchasePayMode(
-          linkedTx.paymentMode === 'WALLET'
-            ? 'WALLET'
-            : linkedTx.paymentMode === 'BANK_UPI'
-            ? 'BANK_UPI'
-            : 'CASH_DRAWER'
-        );
-      } else if (p.paymentMode) {
-        setPurchasePayMode(p.paymentMode);
+      if (pSplit.upfrontPaymentMode) {
+        setPurchasePayMode(pSplit.upfrontPaymentMode);
       } else {
         setPurchasePayMode('');
       }
@@ -219,26 +214,19 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         }))
       );
 
-      const { totalPaid, remainingCredit } = getSalePaymentTotals(s);
-      if (remainingCredit <= 0) {
+      const sSplit = splitSalePayments(s, cashTransactions);
+      const { remainingCredit } = getSalePaymentTotals(s);
+      const sMaxUpfront = Math.max(0, roundMoney(s.totalAmount - sSplit.subsequentPaid));
+      if (remainingCredit <= 0.01 && sSplit.upfrontPaid >= sMaxUpfront - 0.01) {
         setSalePayType('FULL_CASH');
-      } else if (totalPaid <= 0) {
+      } else if (sSplit.upfrontPaid <= 0.01) {
         setSalePayType('FULL_CREDIT');
       } else {
         setSalePayType('SPLIT');
       }
-      setSaleCashPaid(String(totalPaid));
-      const linkedSaleTx = cashTransactions.find(
-        (tx) => tx.type === 'BUYER_CASH_SALE' && tx.relatedEntityId === s.id
-      );
-      const firstMode =
-        s.paymentHistory && s.paymentHistory.length > 0
-          ? s.paymentHistory[0].paymentMode
-          : linkedSaleTx?.paymentMode;
-      if (firstMode) {
-        setSalePayMode(
-          firstMode === 'WALLET' ? 'WALLET' : firstMode === 'BANK_UPI' ? 'BANK_UPI' : 'CASH'
-        );
+      setSaleCashPaid(String(sSplit.upfrontPaid));
+      if (sSplit.upfrontPaymentMode) {
+        setSalePayMode(sSplit.upfrontPaymentMode);
       } else {
         setSalePayMode('');
       }
@@ -300,7 +288,10 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
 
   if (!isOpen || !entry) return null;
 
-  // Derived Purchase calculations (preserving fractional decimals cleanly)
+  // Derived Purchase calculations (preserving subsequent pay-later settlements cleanly)
+  const pPaymentSplit =
+    entry.kind === 'PURCHASE' ? splitPurchasePayments(entry.purchase, cashTransactions) : null;
+  const pSubsequentPaid = pPaymentSplit ? pPaymentSplit.subsequentPaid : 0;
   const pWeight = Math.round(Math.max(0, parseNum(purchaseWeightKg)) * 1000) / 1000;
   const pBags = typeof purchaseBags === 'number' && purchaseBags > 0 ? Math.round(purchaseBags) : 0;
   const pRate = roundMoney(Math.max(0, parseNum(purchaseRate)));
@@ -308,16 +299,21 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
   const pScale = roundMoney(Math.max(0, parseNum(scaleFee)));
   const pGross = roundMoney(pWeight * pRate);
   const pNetPayable = Math.max(0, roundMoney(pGross - pLabor - pScale));
+  const pMaxUpfront = Math.max(0, roundMoney(pNetPayable - pSubsequentPaid));
 
   const pActualPaid =
     purchasePayType === 'FULL_CASH'
-      ? pNetPayable
+      ? pMaxUpfront
       : purchasePayType === 'PAY_LATER'
       ? 0
-      : Math.min(pNetPayable, roundMoney(Math.max(0, parseNum(purchaseCashPaid))));
-  const pUnpaid = Math.max(0, roundMoney(pNetPayable - pActualPaid));
+      : Math.min(pMaxUpfront, roundMoney(Math.max(0, parseNum(purchaseCashPaid))));
+  const pCombinedPaid = roundMoney(pActualPaid + pSubsequentPaid);
+  const pUnpaid = Math.max(0, roundMoney(pNetPayable - pCombinedPaid));
 
-  // Derived Sale calculations (preserving fractional decimals cleanly)
+  // Derived Sale calculations (preserving subsequent credit collections cleanly)
+  const sPaymentSplit =
+    entry.kind === 'SALE' ? splitSalePayments(entry.sale, cashTransactions) : null;
+  const sSubsequentPaid = sPaymentSplit ? sPaymentSplit.subsequentPaid : 0;
   const saleTotalWeight =
     Math.round(
       saleLines.reduce((acc, l) => acc + Math.max(0, parseNum(l.netWeightKg)), 0) * 1000
@@ -329,13 +325,15 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       return acc + roundMoney(wt * rt);
     }, 0)
   );
+  const sMaxUpfront = Math.max(0, roundMoney(saleInvoiceTotal - sSubsequentPaid));
   const sActualPaid =
     salePayType === 'FULL_CASH'
-      ? saleInvoiceTotal
+      ? sMaxUpfront
       : salePayType === 'FULL_CREDIT'
       ? 0
-      : Math.min(saleInvoiceTotal, roundMoney(Math.max(0, parseNum(saleCashPaid))));
-  const sRemainingCredit = Math.max(0, roundMoney(saleInvoiceTotal - sActualPaid));
+      : Math.min(sMaxUpfront, roundMoney(Math.max(0, parseNum(saleCashPaid))));
+  const sCombinedPaid = roundMoney(sActualPaid + sSubsequentPaid);
+  const sRemainingCredit = Math.max(0, roundMoney(saleInvoiceTotal - sCombinedPaid));
 
   const handleAddSaleLine = () => {
     const defaultVar = varieties[0]?.id || '';
@@ -375,6 +373,12 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       }
 
       const isBuyerAdvPurchase = Boolean(entry.purchase.buyerAdvanceId);
+      if (!isBuyerAdvPurchase && pNetPayable < pSubsequentPaid - 0.01) {
+        setError(
+          `New net payable (${formatCurrency(pNetPayable)}) cannot be less than ${formatCurrency(pSubsequentPaid)} in subsequent pay-later settlements already paid.`
+        );
+        return;
+      }
       if (!isBuyerAdvPurchase && pActualPaid > 0 && !purchasePayMode) {
         setError('Please select which money location paid this purchase (Drawer, Bank Account, or Wallet).');
         return;
@@ -392,7 +396,8 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         ratePerKg: pRate,
         unloadingLaborFee: pLabor,
         weighScaleFee: pScale,
-        cashPaidTotal: pActualPaid,
+        cashPaidTotal: isBuyerAdvPurchase ? pActualPaid : pCombinedPaid,
+        upfrontCashPaid: isBuyerAdvPurchase ? undefined : pActualPaid,
         paymentMode: isBuyerAdvPurchase ? undefined : purchasePayMode || undefined,
         buyerAdvanceId: isBuyerAdvPurchase ? entry.purchase.buyerAdvanceId : undefined,
         coverShortfallFromLoan: purchaseCoverFromLoan,
@@ -433,6 +438,12 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
       }
 
       const isBuyerAdvSale = Boolean(entry.sale.buyerAdvanceId && (entry.sale.buyerAdvanceAppliedAmount || 0) > 0);
+      if (!isBuyerAdvSale && saleInvoiceTotal < sSubsequentPaid - 0.01) {
+        setError(
+          `New bill total (${formatCurrency(saleInvoiceTotal)}) cannot be less than ${formatCurrency(sSubsequentPaid)} in subsequent credit collections already received.`
+        );
+        return;
+      }
       if (!isBuyerAdvSale && sActualPaid > 0 && !salePayMode) {
         setError('Please select which money location received this payment (Drawer, Bank Account, or Wallet).');
         return;
@@ -444,7 +455,8 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
         buyerName: buyerName.trim(),
         buyerPhone: buyerPhone.trim(),
         items: cleanedItems,
-        cashPaidTotal: isBuyerAdvSale ? 0 : sActualPaid,
+        cashPaidTotal: isBuyerAdvSale ? 0 : sCombinedPaid,
+        upfrontCashPaid: isBuyerAdvSale ? undefined : sActualPaid,
         paymentMode: isBuyerAdvSale ? undefined : salePayMode || undefined,
         applyBuyerAdvanceId: isBuyerAdvSale ? entry.sale.buyerAdvanceId : undefined,
         dueDate: saleDueDate || date,
@@ -961,18 +973,25 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </button>
                 </div>
 
+                {pSubsequentPaid > 0 && (
+                  <div className="p-2.5 rounded-lg bg-emerald-950/35 border border-emerald-700/50 text-[11px] text-emerald-200 flex items-center justify-between gap-2">
+                    <span>Subsequent Pay-Later Settlements Already Paid (Preserved):</span>
+                    <strong className="font-mono">{formatCurrency(pSubsequentPaid)}</strong>
+                  </div>
+                )}
+
                 {purchasePayType === 'SPLIT' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Total Amount Paid (Rs.)
+                        {pSubsequentPaid > 0 ? 'Upfront Paid Now (Rs.)' : 'Total Amount Paid (Rs.)'}
                       </label>
                       <input
                         type="number"
                         inputMode="decimal"
                         step="any"
                         min="0"
-                        max={pNetPayable}
+                        max={pMaxUpfront}
                         value={purchaseCashPaid}
                         onChange={(e) => setPurchaseCashPaid(e.target.value)}
                         className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-700 focus:border-white rounded-lg text-sm font-bold text-white font-mono focus:outline-none"
@@ -1044,14 +1063,9 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
 
                     {purchasePayMode && (() => {
                       const loc = channelToLocation(purchasePayMode);
-                      const oldLinked = cashTransactions.find(
-                        (tx) => tx.type === 'FARMER_PAYOUT' && tx.relatedEntityId === entry.purchase.id
-                      );
-                      const oldPaid = oldLinked ? oldLinked.amount : entry.purchase.netCashPaidToFarmer || 0;
-                      const oldLoc = oldLinked
-                        ? channelToLocation(oldLinked.paymentMode)
-                        : entry.purchase.paymentMode
-                        ? channelToLocation(entry.purchase.paymentMode)
+                      const oldPaid = pPaymentSplit ? pPaymentSplit.upfrontPaid : 0;
+                      const oldLoc = pPaymentSplit?.upfrontPaymentMode
+                        ? channelToLocation(pPaymentSplit.upfrontPaymentMode)
                         : null;
                       const netNeeded =
                         oldLoc === loc
@@ -1176,13 +1190,24 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   <span className="text-white">{formatCurrency(pNetPayable)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-400">
-                  <span>Paid Now:</span>
+                  <span>{pSubsequentPaid > 0 ? 'Upfront Paid Now:' : 'Paid Now:'}</span>
                   <span className="font-bold">{formatCurrency(pActualPaid)}</span>
                 </div>
-                {pUnpaid > 0 && (
+                {pSubsequentPaid > 0 && (
+                  <div className="flex justify-between text-emerald-300">
+                    <span>Subsequent Settlements Paid:</span>
+                    <span className="font-bold">{formatCurrency(pSubsequentPaid)}</span>
+                  </div>
+                )}
+                {pUnpaid > 0 ? (
                   <div className="flex justify-between text-amber-400 font-bold">
                     <span>Pay Later Balance:</span>
                     <span>{formatCurrency(pUnpaid)}</span>
+                  </div>
+                ) : (
+                  <div className="flex justify-between text-emerald-400 font-bold">
+                    <span>Payable Status:</span>
+                    <span>Settled in Full (Rs. 0 Due)</span>
                   </div>
                 )}
               </div>
@@ -1432,18 +1457,25 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                   </button>
                 </div>
 
+                {sSubsequentPaid > 0 && (
+                  <div className="p-2.5 rounded-lg bg-emerald-950/35 border border-emerald-700/50 text-[11px] text-emerald-200 flex items-center justify-between gap-2">
+                    <span>Subsequent Credit Collections Already Received (Preserved):</span>
+                    <strong className="font-mono">{formatCurrency(sSubsequentPaid)}</strong>
+                  </div>
+                )}
+
                 {salePayType === 'SPLIT' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Total Amount Paid (Rs.)
+                        {sSubsequentPaid > 0 ? 'Upfront Collected at Sale (Rs.)' : 'Total Amount Paid (Rs.)'}
                       </label>
                       <input
                         type="number"
                         inputMode="decimal"
                         step="any"
                         min="0"
-                        max={saleInvoiceTotal}
+                        max={sMaxUpfront}
                         value={saleCashPaid}
                         onChange={(e) => setSaleCashPaid(e.target.value)}
                         className="w-full px-3 py-2 bg-slate-900 border-2 border-slate-700 focus:border-white rounded-lg text-sm font-bold text-white font-mono focus:outline-none"
@@ -1543,13 +1575,24 @@ export const EditEntryModal: React.FC<EditEntryModalProps> = ({
                 ) : (
                   <>
                     <div className="flex justify-between text-emerald-400">
-                      <span>Collected:</span>
+                      <span>{sSubsequentPaid > 0 ? 'Upfront Collected at Sale:' : 'Collected:'}</span>
                       <span className="font-bold">{formatCurrency(sActualPaid)}</span>
                     </div>
-                    {sRemainingCredit > 0 && (
+                    {sSubsequentPaid > 0 && (
+                      <div className="flex justify-between text-emerald-300">
+                        <span>Subsequent Credit Collections:</span>
+                        <span className="font-bold">{formatCurrency(sSubsequentPaid)}</span>
+                      </div>
+                    )}
+                    {sRemainingCredit > 0 ? (
                       <div className="flex justify-between text-amber-400 font-bold">
                         <span>Remaining Buyer Credit:</span>
                         <span>{formatCurrency(sRemainingCredit)}</span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between text-emerald-400 font-bold">
+                        <span>Credit Status:</span>
+                        <span>Settled in Full (Rs. 0 Due)</span>
                       </div>
                     )}
                   </>

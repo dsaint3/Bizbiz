@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   createOpeningBuyerCreditSale,
   createOpeningFarmerPayablePurchase,
+  applyUpdateOpeningBuyerCredit,
+  applyDeleteOpeningBuyerCredit,
+  applyUpdateOpeningFarmerPayable,
+  applyDeleteOpeningFarmerPayable,
 } from './openingCredits';
 import { computeDayActivitySummary } from './todayDashboard';
 import { calculateWorkingCapitalBreakdown } from './treasuryMath';

@@ -154,6 +154,10 @@ import {
 import {
   createOpeningBuyerCreditSale,
   createOpeningFarmerPayablePurchase,
+  applyUpdateOpeningBuyerCredit,
+  applyDeleteOpeningBuyerCredit,
+  applyUpdateOpeningFarmerPayable,
+  applyDeleteOpeningFarmerPayable,
 } from '../utils/openingCredits';
 import { deleteStockBatchSafely } from '../utils/developerStock';
 
@@ -578,6 +582,22 @@ interface ChiliContextType {
     notes?: string;
     date?: string;
   }) => { success: boolean; message: string; purchase?: FarmerPurchase };
+  updateOpeningBuyerCredit: (input: {
+    id: string;
+    buyerName: string;
+    totalAmount: number;
+    dueDate: string;
+    notes?: string;
+  }) => { success: boolean; message: string; sale?: BuyerSale };
+  deleteOpeningBuyerCredit: (saleId: string) => { success: boolean; message: string };
+  updateOpeningFarmerPayable: (input: {
+    id: string;
+    farmerName: string;
+    totalAmount: number;
+    dueDate: string;
+    notes?: string;
+  }) => { success: boolean; message: string; purchase?: FarmerPurchase };
+  deleteOpeningFarmerPayable: (purchaseId: string) => { success: boolean; message: string };
   deleteDeveloperStockBatch: (lotId: string) => { success: boolean; message: string };
   runLedgerAudit: () => LedgerAuditReport;
 
@@ -4235,6 +4255,76 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return res;
   };
 
+  const updateOpeningBuyerCredit: ChiliContextType['updateOpeningBuyerCredit'] = (input) => {
+    const res = applyUpdateOpeningBuyerCredit({ buyerSales }, input);
+    if (!res.success || !res.buyerSales) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setBuyerSales(res.buyerSales);
+    return { success: true, message: res.message, sale: res.sale };
+  };
+
+  const deleteOpeningBuyerCredit: ChiliContextType['deleteOpeningBuyerCredit'] = (saleId) => {
+    const res = applyDeleteOpeningBuyerCredit(
+      {
+        buyerSales,
+        cashTransactions,
+        drawerCash,
+        bankBalance,
+        walletBalance,
+        loanCashByLocation,
+        buyerAdvanceCashByLocation,
+      },
+      saleId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setBuyerSales(res.nextState.buyerSales);
+    setCashTransactions(res.nextState.cashTransactions);
+    setDrawerCash(res.nextState.drawerCash);
+    setBankBalance(res.nextState.bankBalance);
+    setWalletBalance(res.nextState.walletBalance);
+    return { success: true, message: res.message };
+  };
+
+  const updateOpeningFarmerPayable: ChiliContextType['updateOpeningFarmerPayable'] = (input) => {
+    const res = applyUpdateOpeningFarmerPayable({ farmerPurchases }, input);
+    if (!res.success || !res.farmerPurchases) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setFarmerPurchases(res.farmerPurchases);
+    return { success: true, message: res.message, purchase: res.purchase };
+  };
+
+  const deleteOpeningFarmerPayable: ChiliContextType['deleteOpeningFarmerPayable'] = (purchaseId) => {
+    const res = applyDeleteOpeningFarmerPayable(
+      {
+        farmerPurchases,
+        cashTransactions,
+        drawerCash,
+        bankBalance,
+        walletBalance,
+        loanCashByLocation,
+      },
+      purchaseId
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setFarmerPurchases(res.nextState.farmerPurchases);
+    setCashTransactions(res.nextState.cashTransactions);
+    setDrawerCash(res.nextState.drawerCash);
+    setBankBalance(res.nextState.bankBalance);
+    setWalletBalance(res.nextState.walletBalance);
+    setLoanCashByLocation(res.nextState.loanCashByLocation);
+    return { success: true, message: res.message };
+  };
+
   const deleteDeveloperStockBatch: ChiliContextType['deleteDeveloperStockBatch'] = (lotId) => {
     const res = deleteStockBatchSafely({
       lotId,
@@ -4784,6 +4874,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addDeveloperOpeningStockBatch,
         addDeveloperOpeningBuyerCredit,
         addDeveloperOpeningFarmerPayable,
+        updateOpeningBuyerCredit,
+        deleteOpeningBuyerCredit,
+        updateOpeningFarmerPayable,
+        deleteOpeningFarmerPayable,
         deleteDeveloperStockBatch,
         runLedgerAudit,
         saveEodReconciliation,

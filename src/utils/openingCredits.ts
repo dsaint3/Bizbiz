@@ -1,6 +1,18 @@
-import { BuyerSale, FarmerPurchase } from '../types';
-import { getLocalDateString } from './tradingMath';
-import { roundMoney } from './treasuryMath';
+import {
+  BuyerAdvanceCashByLocation,
+  BuyerSale,
+  CashTransaction,
+  FarmerPurchase,
+  LoanCashByLocation,
+} from '../types';
+import { getLocalDateString, getSalePaymentTotals } from './tradingMath';
+import {
+  MONEY_LOCATION_LABELS,
+  channelToLocation,
+  clampLoanCashByLocation,
+  roundMoney,
+} from './treasuryMath';
+import { clampBuyerAdvanceCashByLocation } from './buyerAdvanceMath';
 
 function formatTime24(date: Date): string {
   const hh = String(date.getHours()).padStart(2, '0');
@@ -127,3 +139,364 @@ export function createOpeningFarmerPayablePurchase(input: {
     purchase,
   };
 }
+
+export function applyUpdateOpeningBuyerCredit(
+  state: { buyerSales: BuyerSale[] },
+  input: {
+    id: string;
+    buyerName: string;
+    totalAmount: number;
+    dueDate: string;
+    notes?: string;
+  }
+): { success: boolean; message: string; buyerSales?: BuyerSale[]; sale?: BuyerSale } {
+  const existing = state.buyerSales.find((s) => s.id === input.id && s.isOpeningBaseline);
+  if (!existing) {
+    return { success: false, message: 'Opening buyer receivable record was not found.' };
+  }
+
+  const cleanName = (input.buyerName || '').trim();
+  if (!cleanName) {
+    return { success: false, message: 'Buyer name is required.' };
+  }
+
+  const cleanTotal = roundMoney(Number(input.totalAmount) || 0);
+  if (!Number.isFinite(cleanTotal) || cleanTotal <= 0) {
+    return { success: false, message: 'Total opening amount (Rs.) must be greater than zero.' };
+  }
+
+  const cleanDueDate = (input.dueDate || '').trim();
+  if (!cleanDueDate) {
+    return { success: false, message: 'Due date is required.' };
+  }
+
+  const alreadyPaid = getSalePaymentTotals(existing).totalPaid;
+  if (cleanTotal < alreadyPaid - 0.01) {
+    return {
+      success: false,
+      message: `Total opening amount (Rs. ${cleanTotal.toLocaleString('en-LK')}) cannot be less than Rs. ${alreadyPaid.toLocaleString('en-LK')} already collected.`,
+    };
+  }
+
+  const remaining = Math.max(0, roundMoney(cleanTotal - alreadyPaid));
+  const nextStatus: BuyerSale['status'] =
+    remaining <= 0.01 ? 'PAID' : alreadyPaid > 0 ? 'PARTIAL' : 'PENDING';
+
+  const cleanNotes = (input.notes || '').trim();
+  const updated: BuyerSale = {
+    ...existing,
+    buyerName: cleanName,
+    totalAmount: cleanTotal,
+    creditAmount: cleanTotal,
+    dueDate: cleanDueDate,
+    status: nextStatus,
+    notes: cleanNotes || undefined,
+  };
+
+  return {
+    success: true,
+    message: `Updated opening buyer receivable for ${cleanName} (${existing.invoiceNo}) in place without altering cash buckets.`,
+    buyerSales: state.buyerSales.map((s) => (s.id === existing.id ? updated : s)),
+    sale: updated,
+  };
+}
+
+export function applyDeleteOpeningBuyerCredit(
+  state: {
+    buyerSales: BuyerSale[];
+    cashTransactions: CashTransaction[];
+    drawerCash: number;
+    bankBalance: number;
+    walletBalance: number;
+    loanCashByLocation?: LoanCashByLocation;
+    buyerAdvanceCashByLocation?: BuyerAdvanceCashByLocation;
+  },
+  saleId: string
+): {
+  success: boolean;
+  message: string;
+  nextState?: {
+    buyerSales: BuyerSale[];
+    cashTransactions: CashTransaction[];
+    drawerCash: number;
+    bankBalance: number;
+    walletBalance: number;
+  };
+} {
+  const existing = state.buyerSales.find((s) => s.id === saleId && s.isOpeningBaseline);
+  if (!existing) {
+    return { success: false, message: 'Opening buyer receivable record was not found.' };
+  }
+
+  const alreadyPaid = getSalePaymentTotals(existing).totalPaid;
+  let drawerCash = roundMoney(state.drawerCash);
+  let bankBalance = roundMoney(state.bankBalance);
+  let walletBalance = roundMoney(state.walletBalance);
+  let nextCashTransactions = state.cashTransactions;
+
+  if (alreadyPaid > 0.01) {
+    const balances: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
+      CASH_DRAWER: drawerCash,
+      BANK_UPI: bankBalance,
+      WALLET: walletBalance,
+    };
+
+    const relatedTxs = state.cashTransactions.filter(
+      (t) =>
+        t.relatedEntityId === existing.id &&
+        (t.type === 'CREDIT_COLLECTION' ||
+          t.type === 'BUYER_CASH_SALE' ||
+          t.type === 'CAPITAL_OUT')
+    );
+
+    if (relatedTxs.length > 0) {
+      for (const tx of relatedTxs) {
+        if (tx.type === 'CAPITAL_OUT') {
+          balances[tx.paymentMode] = roundMoney(balances[tx.paymentMode] + tx.amount);
+        } else {
+          balances[tx.paymentMode] = roundMoney(balances[tx.paymentMode] - tx.amount);
+        }
+      }
+    } else if ((existing.paymentHistory || []).length > 0) {
+      for (const pay of existing.paymentHistory) {
+        if (
+          pay.paymentMode !== 'CASH' &&
+          pay.paymentMode !== 'BANK_UPI' &&
+          pay.paymentMode !== 'WALLET'
+        ) {
+          return {
+            success: false,
+            message: `Cannot delete ${existing.invoiceNo} because a collected settlement has no recorded money location.`,
+          };
+        }
+        const channel =
+          pay.paymentMode === 'CASH'
+            ? 'CASH_DRAWER'
+            : pay.paymentMode === 'WALLET'
+            ? 'WALLET'
+            : 'BANK_UPI';
+        balances[channel] = roundMoney(balances[channel] - pay.amount);
+      }
+    } else {
+      return {
+        success: false,
+        message: `Cannot delete ${existing.invoiceNo} safely because its Rs. ${alreadyPaid.toLocaleString('en-LK')} collected settlement has no recorded money location.`,
+      };
+    }
+
+    const loanByLoc = clampLoanCashByLocation(
+      { DRAWER: state.drawerCash, BANK: state.bankBalance, WALLET: state.walletBalance },
+      state.loanCashByLocation
+    );
+    const advByLoc = clampBuyerAdvanceCashByLocation(
+      { DRAWER: state.drawerCash, BANK: state.bankBalance, WALLET: state.walletBalance },
+      loanByLoc,
+      state.buyerAdvanceCashByLocation
+    );
+
+    for (const channel of ['CASH_DRAWER', 'BANK_UPI', 'WALLET'] as const) {
+      const loc = channelToLocation(channel);
+      const minRequired = roundMoney((loanByLoc[loc] || 0) + (advByLoc[loc] || 0));
+      if (balances[channel] < -0.01 || balances[channel] < minRequired - 0.01) {
+        return {
+          success: false,
+          message: `Cannot delete ${existing.invoiceNo} because ${MONEY_LOCATION_LABELS[loc]} does not have enough Own Cash remaining to reverse its collected settlements. Delete or adjust those collections first.`,
+        };
+      }
+    }
+
+    drawerCash = balances.CASH_DRAWER;
+    bankBalance = balances.BANK_UPI;
+    walletBalance = balances.WALLET;
+    nextCashTransactions = state.cashTransactions.filter(
+      (t) => t.relatedEntityId !== existing.id
+    );
+  }
+
+  return {
+    success: true,
+    message:
+      alreadyPaid > 0.01
+        ? `Deleted opening buyer receivable ${existing.invoiceNo} and reversed its recorded settlement collections.`
+        : `Deleted opening buyer receivable ${existing.invoiceNo} (cash buckets untouched).`,
+    nextState: {
+      buyerSales: state.buyerSales.filter((s) => s.id !== existing.id),
+      cashTransactions: nextCashTransactions,
+      drawerCash,
+      bankBalance,
+      walletBalance,
+    },
+  };
+}
+
+export function applyUpdateOpeningFarmerPayable(
+  state: { farmerPurchases: FarmerPurchase[] },
+  input: {
+    id: string;
+    farmerName: string;
+    totalAmount: number;
+    dueDate: string;
+    notes?: string;
+  }
+): {
+  success: boolean;
+  message: string;
+  farmerPurchases?: FarmerPurchase[];
+  purchase?: FarmerPurchase;
+} {
+  const existing = state.farmerPurchases.find((p) => p.id === input.id && p.isOpeningBaseline);
+  if (!existing) {
+    return { success: false, message: 'Opening supplier payable record was not found.' };
+  }
+
+  const cleanName = (input.farmerName || '').trim();
+  if (!cleanName) {
+    return { success: false, message: 'Farmer / Supplier name is required.' };
+  }
+
+  const cleanTotal = roundMoney(Number(input.totalAmount) || 0);
+  if (!Number.isFinite(cleanTotal) || cleanTotal <= 0) {
+    return { success: false, message: 'Total opening payable (Rs.) must be greater than zero.' };
+  }
+
+  const cleanDueDate = (input.dueDate || '').trim();
+  if (!cleanDueDate) {
+    return { success: false, message: 'Due date is required.' };
+  }
+
+  const alreadyPaid = roundMoney(existing.netCashPaidToFarmer || 0);
+  if (cleanTotal < alreadyPaid - 0.01) {
+    return {
+      success: false,
+      message: `Total opening payable (Rs. ${cleanTotal.toLocaleString('en-LK')}) cannot be less than Rs. ${alreadyPaid.toLocaleString('en-LK')} already paid.`,
+    };
+  }
+
+  const unpaidPayable = Math.max(0, roundMoney(cleanTotal - alreadyPaid));
+  const nextStatus: FarmerPurchase['paymentStatus'] =
+    unpaidPayable <= 0.01 ? 'PAID' : alreadyPaid > 0 ? 'PARTIAL' : 'PAY_LATER';
+
+  const cleanNotes = (input.notes || '').trim();
+  const updated: FarmerPurchase = {
+    ...existing,
+    farmerName: cleanName,
+    totalGrossAmount: cleanTotal,
+    unpaidPayableToFarmer: unpaidPayable,
+    paymentDueDate: cleanDueDate,
+    paymentStatus: nextStatus,
+    notes: cleanNotes || undefined,
+  };
+
+  return {
+    success: true,
+    message: `Updated opening supplier payable for ${cleanName} (${existing.invoiceNo}) in place without altering cash buckets.`,
+    farmerPurchases: state.farmerPurchases.map((p) => (p.id === existing.id ? updated : p)),
+    purchase: updated,
+  };
+}
+
+export function applyDeleteOpeningFarmerPayable(
+  state: {
+    farmerPurchases: FarmerPurchase[];
+    cashTransactions: CashTransaction[];
+    drawerCash: number;
+    bankBalance: number;
+    walletBalance: number;
+    loanCashByLocation: LoanCashByLocation;
+  },
+  purchaseId: string
+): {
+  success: boolean;
+  message: string;
+  nextState?: {
+    farmerPurchases: FarmerPurchase[];
+    cashTransactions: CashTransaction[];
+    drawerCash: number;
+    bankBalance: number;
+    walletBalance: number;
+    loanCashByLocation: LoanCashByLocation;
+  };
+} {
+  const existing = state.farmerPurchases.find((p) => p.id === purchaseId && p.isOpeningBaseline);
+  if (!existing) {
+    return { success: false, message: 'Opening supplier payable record was not found.' };
+  }
+
+  const alreadyPaid = roundMoney(existing.netCashPaidToFarmer || 0);
+  const balances: Record<'CASH_DRAWER' | 'BANK_UPI' | 'WALLET', number> = {
+    CASH_DRAWER: roundMoney(state.drawerCash),
+    BANK_UPI: roundMoney(state.bankBalance),
+    WALLET: roundMoney(state.walletBalance),
+  };
+  let nextLoanCash: LoanCashByLocation = clampLoanCashByLocation(
+    {
+      DRAWER: balances.CASH_DRAWER,
+      BANK: balances.BANK_UPI,
+      WALLET: balances.WALLET,
+    },
+    state.loanCashByLocation
+  );
+  let nextCashTransactions = state.cashTransactions;
+
+  if (alreadyPaid > 0.01) {
+    const relatedTxs = state.cashTransactions.filter(
+      (t) =>
+        t.relatedEntityId === existing.id &&
+        (t.type === 'FARMER_PAYOUT' || t.type === 'CAPITAL_IN')
+    );
+
+    if (relatedTxs.length > 0) {
+      for (const tx of relatedTxs) {
+        const loc = channelToLocation(tx.paymentMode);
+        if (tx.type === 'FARMER_PAYOUT') {
+          balances[tx.paymentMode] = roundMoney(balances[tx.paymentMode] + tx.amount);
+          if (typeof tx.loanMoneyPortion === 'number' && tx.loanMoneyPortion > 0) {
+            nextLoanCash[loc] = roundMoney(nextLoanCash[loc] + tx.loanMoneyPortion);
+          }
+        } else if (tx.type === 'CAPITAL_IN') {
+          balances[tx.paymentMode] = roundMoney(balances[tx.paymentMode] - tx.amount);
+        }
+      }
+      nextCashTransactions = state.cashTransactions.filter(
+        (t) => t.relatedEntityId !== existing.id
+      );
+    } else if (existing.paymentMode) {
+      balances[existing.paymentMode] = roundMoney(balances[existing.paymentMode] + alreadyPaid);
+      if (existing.loanMoneyPaid && existing.loanMoneyPaid > 0) {
+        const loc = channelToLocation(existing.paymentMode);
+        nextLoanCash[loc] = roundMoney(nextLoanCash[loc] + existing.loanMoneyPaid);
+      }
+    } else {
+      return {
+        success: false,
+        message: `Cannot delete ${existing.invoiceNo} safely because its Rs. ${alreadyPaid.toLocaleString('en-LK')} settlement has no recorded money location.`,
+      };
+    }
+
+    for (const channel of ['CASH_DRAWER', 'BANK_UPI', 'WALLET'] as const) {
+      if (balances[channel] < -0.01) {
+        return {
+          success: false,
+          message: `Cannot delete ${existing.invoiceNo} because reversing its transactions would leave a negative balance.`,
+        };
+      }
+    }
+  }
+
+  return {
+    success: true,
+    message:
+      alreadyPaid > 0.01
+        ? `Deleted opening supplier payable ${existing.invoiceNo} and restored its recorded settlement payouts.`
+        : `Deleted opening supplier payable ${existing.invoiceNo} (cash buckets untouched).`,
+    nextState: {
+      farmerPurchases: state.farmerPurchases.filter((p) => p.id !== existing.id),
+      cashTransactions: nextCashTransactions,
+      drawerCash: balances.CASH_DRAWER,
+      bankBalance: balances.BANK_UPI,
+      walletBalance: balances.WALLET,
+      loanCashByLocation: nextLoanCash,
+    },
+  };
+}
+
