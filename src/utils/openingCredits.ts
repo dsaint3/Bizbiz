@@ -170,15 +170,21 @@ export function applyUpdateOpeningBuyerCredit(
     return { success: false, message: 'Due date is required.' };
   }
 
-  const alreadyPaid = getSalePaymentTotals(existing).totalPaid;
-  if (cleanTotal < alreadyPaid - 0.01) {
+  const payTotals = getSalePaymentTotals(existing);
+  const alreadyPaid = payTotals.totalPaid;
+  const existingWriteOff = payTotals.writeOffAmount;
+  const minRequiredTotal = roundMoney(alreadyPaid + existingWriteOff);
+  if (cleanTotal < minRequiredTotal - 0.01) {
     return {
       success: false,
-      message: `Total opening amount (Rs. ${cleanTotal.toLocaleString('en-LK')}) cannot be less than Rs. ${alreadyPaid.toLocaleString('en-LK')} already collected.`,
+      message:
+        existingWriteOff > 0
+          ? `Total opening amount (Rs. ${cleanTotal.toLocaleString('en-LK')}) cannot be less than Rs. ${minRequiredTotal.toLocaleString('en-LK')} (Rs. ${alreadyPaid.toLocaleString('en-LK')} collected + Rs. ${existingWriteOff.toLocaleString('en-LK')} written off).`
+          : `Total opening amount (Rs. ${cleanTotal.toLocaleString('en-LK')}) cannot be less than Rs. ${alreadyPaid.toLocaleString('en-LK')} already collected.`,
     };
   }
 
-  const remaining = Math.max(0, roundMoney(cleanTotal - alreadyPaid));
+  const remaining = Math.max(0, roundMoney(cleanTotal - alreadyPaid - existingWriteOff));
   const nextStatus: BuyerSale['status'] =
     remaining <= 0.01 ? 'PAID' : alreadyPaid > 0 ? 'PARTIAL' : 'PENDING';
 
@@ -499,4 +505,100 @@ export function applyDeleteOpeningFarmerPayable(
     },
   };
 }
+
+/**
+ * Safely writes off or discounts an unpaid buyer credit balance (regular OR opening credit)
+ * without altering already-collected cash payments (`paymentHistory`, cash buckets, or cashTransactions).
+ */
+export function applyBuyerCreditWriteOff(
+  state: { buyerSales: BuyerSale[] },
+  input: {
+    saleId: string;
+    amount?: number;
+    reason?: string;
+    date?: string;
+  }
+): {
+  success: boolean;
+  message: string;
+  buyerSales?: BuyerSale[];
+  sale?: BuyerSale;
+  writtenOffNow?: number;
+} {
+  const existing = state.buyerSales.find((s) => s.id === input.saleId);
+  if (!existing) {
+    return { success: false, message: 'Buyer credit record was not found.' };
+  }
+
+  const payTotals = getSalePaymentTotals(existing);
+  const currentRemaining = payTotals.remainingCredit;
+  if (currentRemaining <= 0.005) {
+    return {
+      success: false,
+      message: `${existing.invoiceNo} is already fully settled (Rs. 0 remaining).`,
+    };
+  }
+
+  const requestedAmount =
+    input.amount === undefined ? currentRemaining : roundMoney(Number(input.amount) || 0);
+  if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
+    return {
+      success: false,
+      message: 'Write-off / price adjustment amount must be greater than zero.',
+    };
+  }
+  if (requestedAmount > currentRemaining + 0.01) {
+    return {
+      success: false,
+      message: `Write-off amount (Rs. ${requestedAmount.toLocaleString('en-LK')}) cannot exceed the remaining unpaid balance of Rs. ${currentRemaining.toLocaleString('en-LK')}.`,
+    };
+  }
+
+  const writeOffNow = Math.min(currentRemaining, requestedAmount);
+  const nextWriteOffTotal = roundMoney((existing.writeOffAmount || 0) + writeOffNow);
+  const cleanReason = (input.reason || '').trim();
+  const combinedReason = cleanReason
+    ? existing.writeOffReason
+      ? `${existing.writeOffReason}; ${cleanReason}`
+      : cleanReason
+    : existing.writeOffReason || 'Buyer price adjustment / short-settlement write-off';
+  const cleanDate = (input.date || '').trim() || getLocalDateString();
+
+  const nextRemaining = Math.max(
+    0,
+    roundMoney(
+      existing.totalAmount - payTotals.totalPaid - payTotals.advanceApplied - nextWriteOffTotal
+    )
+  );
+  const nextStatus: BuyerSale['status'] =
+    nextRemaining <= 0.01
+      ? 'PAID'
+      : payTotals.totalPaid + payTotals.advanceApplied > 0
+      ? 'PARTIAL'
+      : 'PENDING';
+
+  const updated: BuyerSale = {
+    ...existing,
+    writeOffAmount: nextWriteOffTotal,
+    writeOffDate: cleanDate,
+    writeOffReason: combinedReason,
+    status: nextStatus,
+  };
+
+  return {
+    success: true,
+    message:
+      nextRemaining <= 0.01
+        ? `Wrote off Rs. ${writeOffNow.toLocaleString('en-LK')} on ${existing.invoiceNo} for ${existing.buyerName} and marked settled (Paid Rs. ${payTotals.totalPaid.toLocaleString('en-LK')} kept untouched).`
+        : `Applied Rs. ${writeOffNow.toLocaleString('en-LK')} price adjustment on ${existing.invoiceNo} (${formatCurrencyText(nextRemaining)} remaining; Paid Rs. ${payTotals.totalPaid.toLocaleString('en-LK')} kept untouched).`,
+    buyerSales: state.buyerSales.map((s) => (s.id === existing.id ? updated : s)),
+    sale: updated,
+    writtenOffNow: writeOffNow,
+  };
+}
+
+function formatCurrencyText(amount: number): string {
+  return `Rs. ${roundMoney(amount).toLocaleString('en-LK')}`;
+}
+
 

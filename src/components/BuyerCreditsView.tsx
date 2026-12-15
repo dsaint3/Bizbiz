@@ -51,6 +51,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
     loanCashByLocation,
     buyerAdvanceCashByLocation,
     recordCreditPayment,
+    writeOffBuyerCredit,
     settleFarmerPayment,
     updateOpeningBuyerCredit,
     deleteOpeningBuyerCredit,
@@ -88,8 +89,8 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
 
   // Opening Credit / Payable Edit Modal state
   const [editingOpening, setEditingOpening] = useState<
-    | { kind: 'BUYER'; sale: BuyerSale; alreadyPaid: number }
-    | { kind: 'FARMER'; purchase: FarmerPurchase; alreadyPaid: number }
+    | { kind: 'BUYER'; sale: BuyerSale; alreadyPaid: number; alreadyWriteOff: number }
+    | { kind: 'FARMER'; purchase: FarmerPurchase; alreadyPaid: number; alreadyWriteOff: number }
     | null
   >(null);
   const [editPartyName, setEditPartyName] = useState('');
@@ -97,6 +98,12 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
   const [editDueDate, setEditDueDate] = useState('');
   const [editNote, setEditNote] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
+
+  // Buyer Credit Write-Off / Price Adjustment Modal state
+  const [writingOffSale, setWritingOffSale] = useState<BuyerSale | null>(null);
+  const [writeOffAmountInput, setWriteOffAmountInput] = useState('');
+  const [writeOffReasonInput, setWriteOffReasonInput] = useState('');
+  const [writeOffError, setWriteOffError] = useState<string | null>(null);
 
   // Opening Credit / Payable Delete Confirm state
   const [deletingOpening, setDeletingOpening] = useState<
@@ -310,8 +317,13 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
   };
 
   const openEditOpeningBuyer = (sale: BuyerSale) => {
-    const alreadyPaid = getSalePaymentTotals(sale).totalPaid;
-    setEditingOpening({ kind: 'BUYER', sale, alreadyPaid });
+    const payTotals = getSalePaymentTotals(sale);
+    setEditingOpening({
+      kind: 'BUYER',
+      sale,
+      alreadyPaid: payTotals.totalPaid,
+      alreadyWriteOff: payTotals.writeOffAmount,
+    });
     setEditPartyName(sale.buyerName);
     setEditTotalAmount(String(sale.totalAmount));
     setEditDueDate(sale.dueDate || sale.date);
@@ -321,12 +333,43 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
 
   const openEditOpeningFarmer = (purchase: FarmerPurchase) => {
     const alreadyPaid = roundMoney(purchase.netCashPaidToFarmer || 0);
-    setEditingOpening({ kind: 'FARMER', purchase, alreadyPaid });
+    setEditingOpening({ kind: 'FARMER', purchase, alreadyPaid, alreadyWriteOff: 0 });
     setEditPartyName(purchase.farmerName);
     setEditTotalAmount(String(purchase.totalGrossAmount));
     setEditDueDate(purchase.paymentDueDate || purchase.date);
     setEditNote(purchase.notes || '');
     setEditError(null);
+  };
+
+  const openWriteOffModal = (sale: BuyerSale) => {
+    const { remainingCredit } = getSalePaymentTotals(sale);
+    setWritingOffSale(sale);
+    setWriteOffAmountInput(remainingCredit > 0 ? String(remainingCredit) : '');
+    setWriteOffReasonInput('');
+    setWriteOffError(null);
+  };
+
+  const handleWriteOffSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!writingOffSale) return;
+    setWriteOffError(null);
+    const amt = roundMoney(parseFloat(writeOffAmountInput) || 0);
+    if (amt <= 0) {
+      setWriteOffError('Please enter a valid price adjustment / write-off amount.');
+      return;
+    }
+    const res = writeOffBuyerCredit({
+      saleId: writingOffSale.id,
+      amount: amt,
+      reason: writeOffReasonInput.trim() || undefined,
+      date: todayDate,
+    });
+    if (!res.success) {
+      setWriteOffError(res.message);
+      return;
+    }
+    setWritingOffSale(null);
+    setFeedbackBanner(res.message);
   };
 
   const handleSaveOpeningEdit = (e: React.FormEvent) => {
@@ -343,11 +386,16 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
       setEditError('Total opening amount (Rs.) must be greater than zero.');
       return;
     }
-    if (cleanAmt < editingOpening.alreadyPaid - 0.01) {
+    const minRequired = roundMoney(editingOpening.alreadyPaid + editingOpening.alreadyWriteOff);
+    if (cleanAmt < minRequired - 0.01) {
       setEditError(
-        `New total amount (${formatCurrency(cleanAmt)}) cannot be less than ${formatCurrency(
-          editingOpening.alreadyPaid
-        )} already settled.`
+        editingOpening.alreadyWriteOff > 0
+          ? `New total amount (${formatCurrency(cleanAmt)}) cannot be less than ${formatCurrency(
+              minRequired
+            )} (already collected + written off).`
+          : `New total amount (${formatCurrency(cleanAmt)}) cannot be less than ${formatCurrency(
+              editingOpening.alreadyPaid
+            )} already settled.`
       );
       return;
     }
@@ -640,7 +688,11 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
           filteredEntries.map((item) => {
             if (item.kind === 'BUYER') {
               const sale = item.sale;
-              const { totalPaid, remainingCredit: remaining } = getSalePaymentTotals(sale);
+              const {
+                totalPaid,
+                writeOffAmount,
+                remainingCredit: remaining,
+              } = getSalePaymentTotals(sale);
               const isSettled = remaining <= 0.01;
               const isOpening = Boolean(sale.isOpeningBaseline);
 
@@ -652,7 +704,7 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
               let agingBadgeClass = 'bg-slate-800 text-slate-300 border-slate-700';
 
               if (isSettled) {
-                agingLabel = 'Fully Settled';
+                agingLabel = writeOffAmount > 0 ? 'Settled · Price Adj.' : 'Fully Settled';
                 agingBadgeClass = 'bg-emerald-950/70 text-emerald-300 border-emerald-700/70';
               } else if (diffDays === 0) {
                 agingLabel = 'Due Today';
@@ -688,6 +740,11 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                         {isOpening && (
                           <span className="px-1.5 py-0.5 rounded bg-blue-500/15 border border-blue-500/40 text-[10px] font-bold text-blue-300 whitespace-nowrap">
                             Opening Credit
+                          </span>
+                        )}
+                        {writeOffAmount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-bold text-amber-300 whitespace-nowrap">
+                            Price Adj. -{formatCurrency(writeOffAmount)}
                           </span>
                         )}
                       </div>
@@ -738,9 +795,20 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                         )}
                       </div>
                       <div className="text-[11px] font-mono text-slate-400">
-                        Paid {formatCurrency(totalPaid)} / {formatCurrency(sale.totalAmount)} · Due{' '}
-                        {sale.dueDate}
+                        Paid {formatCurrency(totalPaid)} / {formatCurrency(sale.totalAmount)}
+                        {writeOffAmount > 0 ? (
+                          <span className="text-amber-300">
+                            {' '}
+                            · Adj. -{formatCurrency(writeOffAmount)}
+                          </span>
+                        ) : null}
+                        {' '}· Due {sale.dueDate}
                       </div>
+                      {writeOffAmount > 0 && sale.writeOffReason && (
+                        <div className="text-[11px] text-amber-300/90">
+                          Adj. Note: {sale.writeOffReason}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5 ml-auto flex-wrap">
@@ -792,6 +860,15 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                         <>
                           <button
                             type="button"
+                            onClick={() => openWriteOffModal(sale)}
+                            aria-label={`Write off or price adjustment for ${sale.invoiceNo}`}
+                            title="Write Off / Buyer Price Adjustment (keeps collected cash untouched)"
+                            className="min-h-[34px] px-2.5 py-1 bg-amber-950/70 hover:bg-amber-900/70 text-amber-200 border border-amber-700/70 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            Write Off / Adj.
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleOpenPayment(sale)}
                             className="min-h-[34px] px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                           >
@@ -808,7 +885,9 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                           </button>
                         </>
                       ) : (
-                        <span className="text-xs text-emerald-400 font-semibold px-1.5">Paid ✓</span>
+                        <span className="text-xs text-emerald-400 font-semibold px-1.5">
+                          {writeOffAmount > 0 ? 'Settled ✓' : 'Paid ✓'}
+                        </span>
                       )}
                     </div>
                   </div>
@@ -1511,13 +1590,25 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
                     {formatCurrency(editingOpening.alreadyPaid)}
                   </span>
                 </div>
+                {editingOpening.alreadyWriteOff > 0 && (
+                  <div className="flex justify-between text-slate-400">
+                    <span>Price Adj. / Written Off:</span>
+                    <span className="text-amber-300 font-bold">
+                      -{formatCurrency(editingOpening.alreadyWriteOff)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between text-slate-300 font-bold">
                   <span>New Remaining Balance:</span>
                   <span className="text-amber-400">
                     {formatCurrency(
                       Math.max(
                         0,
-                        roundMoney((parseFloat(editTotalAmount) || 0) - editingOpening.alreadyPaid)
+                        roundMoney(
+                          (parseFloat(editTotalAmount) || 0) -
+                            editingOpening.alreadyPaid -
+                            editingOpening.alreadyWriteOff
+                        )
                       )
                     )}
                   </span>
@@ -1647,6 +1738,122 @@ export const BuyerCreditsView: React.FC<BuyerCreditsViewProps> = ({ onOpenReceip
           </div>
         </div>
       )}
+
+      {/* Write Off / Price Adjustment Modal */}
+      {writingOffSale && (() => {
+        const payTotals = getSalePaymentTotals(writingOffSale);
+        return (
+          <div
+            data-testid="write-off-credit-modal"
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-md w-full p-5 text-slate-100 shadow-2xl">
+              <div className="flex items-center justify-between pb-2.5 border-b border-slate-800">
+                <div>
+                  <h3 className="font-bold text-white text-base">
+                    Write Off / Price Adjustment
+                  </h3>
+                  <p className="text-xs text-slate-400 font-mono">
+                    {writingOffSale.buyerName} · {writingOffSale.invoiceNo}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWritingOffSale(null)}
+                  className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={handleWriteOffSubmit}
+                onFocusCapture={handleFocusCenterScroll}
+                className="mt-3 space-y-3"
+              >
+                {writeOffError && (
+                  <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded text-rose-300 text-xs">
+                    {writeOffError}
+                  </div>
+                )}
+
+                <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono space-y-1">
+                  <div className="flex justify-between text-slate-400">
+                    <span>Original Credit Total:</span>
+                    <span className="text-white font-bold">
+                      {formatCurrency(writingOffSale.totalAmount)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-400">
+                    <span>Cash Already Collected (Untouched):</span>
+                    <span className="text-emerald-400 font-bold">
+                      {formatCurrency(payTotals.totalPaid)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-300 font-bold pt-1 border-t border-slate-800">
+                    <span>Current Unpaid Balance:</span>
+                    <span className="text-amber-400">
+                      {formatCurrency(payTotals.remainingCredit)}
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Amount to Write Off / Reduce Price (Rs.) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    required
+                    data-testid="write-off-amount-input"
+                    value={writeOffAmountInput}
+                    onChange={(e) => setWriteOffAmountInput(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Reason / Price Adjustment Note
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="write-off-reason-input"
+                    value={writeOffReasonInput}
+                    onChange={(e) => setWriteOffReasonInput(e.target.value)}
+                    placeholder="e.g. Buyer quality price reduction, short-settlement discount..."
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white"
+                  />
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-amber-950/35 border border-amber-800/50 text-[11px] text-amber-200 leading-relaxed">
+                  Already-collected cash ({formatCurrency(payTotals.totalPaid)}) stays safely untouched in its cash bucket. Only the remaining unpaid shortfall is written off as a price adjustment and reflected in net profit.
+                </div>
+
+                <div className="pt-2 flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setWritingOffSale(null)}
+                    className="w-1/3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="confirm-write-off-button"
+                    className="w-2/3 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold cursor-pointer"
+                  >
+                    Confirm Write-Off / Price Adj.
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* WhatsApp Reminder Modal */}
       <WhatsAppReminderModal

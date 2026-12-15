@@ -17,7 +17,7 @@ export function generateReceiptWhatsAppText(sale: BuyerSale, businessName: strin
         },
       ];
 
-  const { totalPaid, advanceApplied, remainingCredit } = getSalePaymentTotals(sale);
+  const { totalPaid, advanceApplied, writeOffAmount, remainingCredit } = getSalePaymentTotals(sale);
 
   let text = `🌶️ *${businessName.toUpperCase()}*\n`;
   text += `*WHOLESALE TRADE RECEIPT / INVOICE*\n`;
@@ -45,6 +45,9 @@ export function generateReceiptWhatsAppText(sale: BuyerSale, businessName: strin
   if (advanceApplied > 0) {
     text += `🤝 *Applied from Buyer Advance:* Rs. ${advanceApplied.toLocaleString('en-LK')}\n`;
   }
+  if (writeOffAmount > 0) {
+    text += `🏷️ *Price Adjustment / Write-Off:* Rs. ${writeOffAmount.toLocaleString('en-LK')}\n`;
+  }
 
   if (remainingCredit > 0) {
     text += `⏳ *Credit Balance Due:* Rs. ${remainingCredit.toLocaleString('en-LK')}\n`;
@@ -52,6 +55,8 @@ export function generateReceiptWhatsAppText(sale: BuyerSale, businessName: strin
     text += `⚠️ *Status:* PAYMENT PENDING (CREDIT)\n`;
   } else if (advanceApplied > 0) {
     text += `✅ *Status:* SETTLED VIA BUYER ADVANCE (Rs. 0 CASH DUE) ✓\n`;
+  } else if (writeOffAmount > 0) {
+    text += `✅ *Status:* SETTLED AFTER PRICE ADJUSTMENT ✓\n`;
   } else {
     text += `✅ *Status:* FULLY PAID IN FULL ✓\n`;
   }

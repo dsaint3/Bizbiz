@@ -55,7 +55,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, sal
   const totalBags = items.reduce((acc, it) => acc + it.bagsCount, 0);
   const totalWeight = items.reduce((acc, it) => acc + it.netWeightKg, 0);
 
-  const { totalPaid, advanceApplied, remainingCredit, isPaidInFull } = getSalePaymentTotals(sale);
+  const { totalPaid, advanceApplied, writeOffAmount, remainingCredit, isPaidInFull } =
+    getSalePaymentTotals(sale);
   const isAdvanceSettled = Boolean(sale.buyerAdvanceId) || advanceApplied > 0;
 
   const handleCopyText = () => {
@@ -227,6 +228,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, sal
                 <div className="flex justify-between items-center text-cyan-700 bg-cyan-50 px-2 py-1 rounded border border-cyan-200">
                   <span className="font-sans font-semibold">Applied via Buyer Advance:</span>
                   <span className="font-bold">Rs. {advanceApplied.toLocaleString('en-LK')}</span>
+                </div>
+              )}
+
+              {writeOffAmount > 0 && (
+                <div className="flex justify-between items-center text-amber-800 bg-amber-50 px-2 py-1 rounded border border-amber-200">
+                  <span className="font-sans font-semibold">Price Adjustment / Write-Off:</span>
+                  <span className="font-bold">-Rs. {writeOffAmount.toLocaleString('en-LK')}</span>
                 </div>
               )}
 

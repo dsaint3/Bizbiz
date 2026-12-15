@@ -1,5 +1,5 @@
 import { DailyProfitSummary, BuyerSale, FarmerPurchase, CashTransaction, BuyerSummary, ChiliVariety, ShrinkageLog } from '../types';
-import { getLocalDateString } from './tradingMath';
+import { getLocalDateString, getSalePaymentTotals } from './tradingMath';
 
 /**
  * Clean CSV field escaper handling commas, quotes, and newlines
@@ -41,6 +41,7 @@ export function exportDailyProfitsCSV(profits: DailyProfitSummary[]): void {
     'Total Expenses (LKR)',
     'Cash Expenses (LKR)',
     'Moisture/Shrinkage Loss (LKR)',
+    'Credit Price Adj. (LKR)',
     'Net Daily Profit (LKR)',
     'Gross Margin %',
     'Total Bags Sold',
@@ -58,7 +59,8 @@ export function exportDailyProfitsCSV(profits: DailyProfitSummary[]): void {
 
   profits.forEach((p) => {
     const shrinkageLosses = p.shrinkageLosses ?? 0;
-    const cashExpenses = p.cashExpenses ?? Math.max(0, p.operatingExpenses - shrinkageLosses);
+    const writeOffLosses = p.writeOffLosses ?? 0;
+    const cashExpenses = p.cashExpenses ?? Math.max(0, p.operatingExpenses - shrinkageLosses - writeOffLosses);
     rows.push([
       p.date,
       p.salesRevenue,
@@ -67,6 +69,7 @@ export function exportDailyProfitsCSV(profits: DailyProfitSummary[]): void {
       p.operatingExpenses,
       cashExpenses,
       shrinkageLosses,
+      writeOffLosses,
       p.netDailyProfit,
       p.profitMarginPercent.toFixed(1) + '%',
       p.totalBagsSold,
@@ -211,6 +214,7 @@ export function exportBuyerCreditsCSV(sales: BuyerSale[]): void {
     'Net Weight (kg)',
     'Total Invoice (LKR)',
     'Amount Collected (LKR)',
+    'Price Adjustment / Write-Off (LKR)',
     'Outstanding Credit Due (LKR)',
     'Expected Due Date',
     'Days Elapsed',
@@ -222,7 +226,10 @@ export function exportBuyerCreditsCSV(sales: BuyerSale[]): void {
   const now = new Date();
 
   sales
-    .filter((s) => s.creditAmount > 0)
+    .filter((s) => {
+      const { remainingCredit, writeOffAmount } = getSalePaymentTotals(s);
+      return s.creditAmount > 0 || remainingCredit > 0 || writeOffAmount > 0;
+    })
     .forEach((s) => {
       const saleDate = new Date(s.date);
       const diffDays = Math.max(0, Math.floor((now.getTime() - saleDate.getTime()) / (1000 * 3600 * 24)));
@@ -231,7 +238,8 @@ export function exportBuyerCreditsCSV(sales: BuyerSale[]): void {
       if (diffDays >= 8) agingCategory = 'Severe Overdue (>7 Days)';
       else if (diffDays >= 4) agingCategory = 'Warning (4-7 Days)';
 
-      const totalCollected = (s.paymentHistory || []).reduce((acc, p) => acc + p.amount, 0) + s.cashReceivedNow;
+      const { totalPaid, advanceApplied, writeOffAmount, remainingCredit } = getSalePaymentTotals(s);
+      const totalSettledCashAndAdvance = totalPaid + advanceApplied;
 
       rows.push([
         s.invoiceNo,
@@ -242,12 +250,13 @@ export function exportBuyerCreditsCSV(sales: BuyerSale[]): void {
         s.bagsCount,
         s.netWeightKg,
         s.totalAmount,
-        totalCollected,
-        s.creditAmount,
+        totalSettledCashAndAdvance,
+        writeOffAmount,
+        remainingCredit,
         s.dueDate,
         diffDays,
         agingCategory,
-        s.status,
+        remainingCredit <= 0 ? 'PAID' : s.status,
       ]);
     });
 

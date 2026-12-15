@@ -189,8 +189,13 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                       )}
                     </span>
                     {prevProfitPreset === 'ALL_TIME' && hasPrevProfitOverride && (
-                      <span className="ml-1 px-1 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-semibold">
-                        Override
+                      <span
+                        data-testid="previous-days-override-breakdown"
+                        className="ml-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[10px] font-mono font-semibold"
+                      >
+                        Baseline {formatCurrency(workingCapitalBreakdown.baselineProfitOverride)} + Live{' '}
+                        {workingCapitalBreakdown.livePreviousDaysNetProfit >= 0 ? '+' : ''}
+                        {formatCurrency(workingCapitalBreakdown.livePreviousDaysNetProfit)}
                       </span>
                     )}
                   </span>
@@ -206,6 +211,18 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                       >
                         {workingCapitalBreakdown.todayNetProfit >= 0 ? '+' : ''}
                         {formatCurrency(workingCapitalBreakdown.todayNetProfit)}
+                      </strong>
+                    </span>
+                  )}
+                  {(hasPrevProfitOverride || workingCapitalBreakdown.previousDaysCount > 0) && (
+                    <span
+                      data-testid="hero-total-earned-profit"
+                      className="text-xs text-emerald-300/90 font-mono tabular-nums"
+                    >
+                      All-Time Earned:{' '}
+                      <strong>
+                        {workingCapitalBreakdown.totalEarnedNetProfit >= 0 ? '+' : ''}
+                        {formatCurrency(workingCapitalBreakdown.totalEarnedNetProfit)}
                       </strong>
                     </span>
                   )}
@@ -474,6 +491,25 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                       </span>
                     </div>
 
+                    {hasPrevProfitOverride && (
+                      <div className="pt-1.5 border-t border-emerald-800/40 space-y-1 text-[11px]">
+                        <div className="flex items-center justify-between text-amber-200">
+                          <span>Baseline / Override Profit</span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            {workingCapitalBreakdown.baselineProfitOverride >= 0 ? '+' : ''}
+                            {formatCurrency(workingCapitalBreakdown.baselineProfitOverride)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-emerald-200/90">
+                          <span>Live Recorded Prior Days Subtotal</span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            {workingCapitalBreakdown.livePreviousDaysNetProfit >= 0 ? '+' : ''}
+                            {formatCurrency(workingCapitalBreakdown.livePreviousDaysNetProfit)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
                     {workingCapitalBreakdown.previousDaysBreakdown.length > 0 ? (
                       <div className="max-h-36 overflow-y-auto space-y-1 pt-1.5 border-t border-emerald-800/40 text-[11px]">
                         {workingCapitalBreakdown.previousDaysBreakdown.map((day) => (
@@ -486,6 +522,11 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                               {day.operatingExpenses > 0 && (
                                 <span className="text-rose-300/80 ml-1.5">
                                   (exp -{formatCurrency(day.operatingExpenses)})
+                                </span>
+                              )}
+                              {(day.writeOffLosses || 0) > 0 && (
+                                <span className="text-amber-300/80 ml-1.5">
+                                  (adj -{formatCurrency(day.writeOffLosses || 0)})
                                 </span>
                               )}
                             </span>
@@ -502,7 +543,9 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                       </div>
                     ) : (
                       <p className="text-[11px] text-slate-400 pt-1 border-t border-emerald-800/40">
-                        No profits recorded on dates prior to {todayDate}.
+                        {hasPrevProfitOverride
+                          ? `No live transactions recorded prior to ${todayDate}; new days will add onto your baseline.`
+                          : `No profits recorded on dates prior to ${todayDate}.`}
                       </p>
                     )}
                   </div>
@@ -524,6 +567,14 @@ export const CapitalShield: React.FC<CapitalShieldProps> = ({
                         {formatCurrency(workingCapitalBreakdown.todayNetProfit)}
                       </span>
                     </div>
+                    {workingCapitalBreakdown.todayWriteOffLosses > 0 && (
+                      <div className="flex items-center justify-between text-[11px] text-amber-300/90">
+                        <span>Includes Today Price Adj. / Write-Offs</span>
+                        <span className="font-mono font-semibold tabular-nums">
+                          -{formatCurrency(workingCapitalBreakdown.todayWriteOffLosses)}
+                        </span>
+                      </div>
+                    )}
                     {workingCapitalBreakdown.totalPaidOut > 0 && (
                       <div className="flex items-center justify-between text-amber-300">
                         <span>Less Owner Profit Payouts Taken</span>

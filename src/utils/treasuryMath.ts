@@ -229,56 +229,61 @@ export function computeLoanCoveredPaymentSplit(input: {
 
 export interface RetainedProfitSummary {
   totalEarnedNetProfit: number;
+  baselineProfitOverride: number;
+  liveRecordedNetProfit: number;
+  totalWriteOffLosses: number;
   totalPaidOut: number;
   availableRetainedProfit: number;
 }
 
 /**
- * Computes total earned net profit strictly from trading gross profit minus operating expenses & stock losses.
+ * Computes total earned net profit strictly from trading gross profit minus operating expenses,
+ * stock losses, and buyer credit write-offs/price adjustments, plus any active baseline profit override.
  * Profit payouts and internal transfers NEVER affect earned business profit.
  */
 export function calculateRetainedProfitSummary(
-  buyerSales: Array<Pick<BuyerSale, 'grossProfit'> & { date?: string }>,
+  buyerSales: Array<
+    Pick<BuyerSale, 'grossProfit'> & {
+      date?: string;
+      writeOffAmount?: number;
+      writeOffDate?: string;
+    }
+  >,
   cashTransactions: Array<Pick<CashTransaction, 'type' | 'amount'> & { date?: string }>,
   profitPayouts: Pick<ProfitPayout, 'amount'>[],
   shrinkageLogs: Array<Pick<ShrinkageLog, 'reason' | 'estimatedCostLoss'> & { date?: string }> = [],
   options?: { todayDate?: string; previousDaysProfitOverride?: number | null }
 ): RetainedProfitSummary {
   const overridePrev = options?.previousDaysProfitOverride;
-  const todayDate = options?.todayDate;
+  const baselineProfitOverride =
+    typeof overridePrev === 'number' && Number.isFinite(overridePrev)
+      ? roundMoney(overridePrev)
+      : 0;
 
-  let totalEarnedNetProfit: number;
-  if (
-    typeof overridePrev === 'number' &&
-    Number.isFinite(overridePrev) &&
-    todayDate
-  ) {
-    const todayGross = buyerSales
-      .filter((s) => (s.date || '') >= todayDate)
-      .reduce((sum, sale) => sum + (Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0), 0);
-    const todayExp = cashTransactions
-      .filter((tx) => tx.type === 'OPERATING_EXPENSE' && (tx.date || '') >= todayDate)
-      .reduce((sum, tx) => sum + (Number.isFinite(tx.amount) ? tx.amount : 0), 0);
-    const todayShrink = shrinkageLogs
-      .filter((log) => (log.date || '') >= todayDate)
-      .reduce((sum, log) => sum + (Number.isFinite(log.estimatedCostLoss) ? Math.max(0, log.estimatedCostLoss) : 0), 0);
-    totalEarnedNetProfit = roundMoney(overridePrev + (todayGross - todayExp - todayShrink));
-  } else {
-    const grossTradingProfit = buyerSales.reduce(
-      (sum, sale) => sum + (Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0),
+  const grossTradingProfit = buyerSales.reduce(
+    (sum, sale) => sum + (Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0),
+    0
+  );
+  const operatingExpenses = cashTransactions
+    .filter((tx) => tx.type === 'OPERATING_EXPENSE')
+    .reduce((sum, tx) => sum + (Number.isFinite(tx.amount) ? tx.amount : 0), 0);
+  const shrinkageAndSpoilageLosses = shrinkageLogs.reduce(
+    (sum, log) =>
+      sum + (Number.isFinite(log.estimatedCostLoss) ? Math.max(0, log.estimatedCostLoss) : 0),
+    0
+  );
+  const totalWriteOffLosses = roundMoney(
+    buyerSales.reduce(
+      (sum, sale) =>
+        sum + (Number.isFinite(sale.writeOffAmount) ? Math.max(0, sale.writeOffAmount!) : 0),
       0
-    );
-    const operatingExpenses = cashTransactions
-      .filter((tx) => tx.type === 'OPERATING_EXPENSE')
-      .reduce((sum, tx) => sum + (Number.isFinite(tx.amount) ? tx.amount : 0), 0);
-    const shrinkageAndSpoilageLosses = shrinkageLogs.reduce(
-      (sum, log) => sum + (Number.isFinite(log.estimatedCostLoss) ? Math.max(0, log.estimatedCostLoss) : 0),
-      0
-    );
-    totalEarnedNetProfit = roundMoney(
-      grossTradingProfit - operatingExpenses - shrinkageAndSpoilageLosses
-    );
-  }
+    )
+  );
+
+  const liveRecordedNetProfit = roundMoney(
+    grossTradingProfit - operatingExpenses - shrinkageAndSpoilageLosses - totalWriteOffLosses
+  );
+  const totalEarnedNetProfit = roundMoney(baselineProfitOverride + liveRecordedNetProfit);
 
   const totalPaidOut = roundMoney(
     profitPayouts.reduce(
@@ -290,6 +295,9 @@ export function calculateRetainedProfitSummary(
 
   return {
     totalEarnedNetProfit,
+    baselineProfitOverride,
+    liveRecordedNetProfit,
+    totalWriteOffLosses,
     totalPaidOut,
     availableRetainedProfit,
   };
@@ -342,6 +350,7 @@ export interface PriorDayProfitEntry {
   salesRevenue: number;
   grossProfit: number;
   operatingExpenses: number;
+  writeOffLosses?: number;
   netProfit: number;
 }
 
@@ -356,14 +365,20 @@ export interface WorkingCapitalBreakdown {
   uncollectedCredits: number;
   totalFarmerPayables: number;
   unspentBuyerAdvances: number;
+  baselineProfitOverride: number;
+  livePreviousDaysNetProfit: number;
+  liveRecordedNetProfit: number;
   previousDaysNetProfit: number;
   previousDaysGrossProfit: number;
   previousDaysExpenses: number;
+  previousDaysWriteOffLosses: number;
   previousDaysCount: number;
   previousDaysBreakdown: PriorDayProfitEntry[];
   todayNetProfit: number;
   todayGrossProfit: number;
   todayExpenses: number;
+  todayWriteOffLosses: number;
+  totalWriteOffLosses: number;
   totalEarnedNetProfit: number;
   totalPaidOut: number;
   retainedProfitsInCapital: number;
@@ -373,7 +388,7 @@ export interface WorkingCapitalBreakdown {
 /**
  * Reconciles Live Business Net Working Capital from BOTH sides:
  * 1) Asset side: Liquid Cash (Drawer + Bank + Wallet) + Held Up (Money Lent Out) + Stock Valuation + Buyer Credits - Unspent Buyer Advances = totalWorkingCapital
- * 2) Origin side: Base Working Capital + Retained Profits (Previous Days' Profits + Today's Profit - Owner Payouts) = totalWorkingCapital
+ * 2) Origin side: Base Working Capital + Retained Profits (Baseline Override + Live Previous Days' Profits + Today's Profit - Owner Payouts) = totalWorkingCapital
  */
 export function calculateWorkingCapitalBreakdown(input: {
   todayDate: string;
@@ -385,7 +400,10 @@ export function calculateWorkingCapitalBreakdown(input: {
   uncollectedCredits: number;
   totalFarmerPayables: number;
   unspentBuyerAdvances?: number;
-  buyerSales: Pick<BuyerSale, 'date' | 'totalAmount' | 'grossProfit' | 'isOpeningBaseline'>[];
+  buyerSales: Array<
+    Pick<BuyerSale, 'date' | 'totalAmount' | 'grossProfit' | 'isOpeningBaseline'> &
+      Partial<Pick<BuyerSale, 'writeOffAmount' | 'writeOffDate'>>
+  >;
   cashTransactions: Pick<CashTransaction, 'date' | 'type' | 'amount'>[];
   profitPayouts: Pick<ProfitPayout, 'amount'>[];
   shrinkageLogs?: Pick<ShrinkageLog, 'date' | 'reason' | 'estimatedCostLoss'>[];
@@ -408,22 +426,39 @@ export function calculateWorkingCapitalBreakdown(input: {
         100
     ) / 100;
 
-  // Group sales, operating expenses, and spoilage write-offs by date
+  // Group sales, operating expenses, spoilage write-offs, and credit write-offs by date
   const dayMap = new Map<
     string,
-    { salesRevenue: number; grossProfit: number; operatingExpenses: number }
+    { salesRevenue: number; grossProfit: number; operatingExpenses: number; writeOffLosses: number }
   >();
 
   for (const sale of input.buyerSales) {
-    if (sale.isOpeningBaseline) continue;
-    const entry = dayMap.get(sale.date) || {
-      salesRevenue: 0,
-      grossProfit: 0,
-      operatingExpenses: 0,
-    };
-    entry.salesRevenue += Number.isFinite(sale.totalAmount) ? sale.totalAmount : 0;
-    entry.grossProfit += Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0;
-    dayMap.set(sale.date, entry);
+    if (!sale.isOpeningBaseline) {
+      const entry = dayMap.get(sale.date) || {
+        salesRevenue: 0,
+        grossProfit: 0,
+        operatingExpenses: 0,
+        writeOffLosses: 0,
+      };
+      entry.salesRevenue += Number.isFinite(sale.totalAmount) ? sale.totalAmount : 0;
+      entry.grossProfit += Number.isFinite(sale.grossProfit) ? sale.grossProfit : 0;
+      dayMap.set(sale.date, entry);
+    }
+
+    const writeOff = Number.isFinite(sale.writeOffAmount)
+      ? Math.max(0, sale.writeOffAmount!)
+      : 0;
+    if (writeOff > 0) {
+      const writeOffDate = (sale.writeOffDate || '').trim() || sale.date;
+      const wEntry = dayMap.get(writeOffDate) || {
+        salesRevenue: 0,
+        grossProfit: 0,
+        operatingExpenses: 0,
+        writeOffLosses: 0,
+      };
+      wEntry.writeOffLosses += writeOff;
+      dayMap.set(writeOffDate, wEntry);
+    }
   }
 
   for (const tx of input.cashTransactions) {
@@ -432,6 +467,7 @@ export function calculateWorkingCapitalBreakdown(input: {
       salesRevenue: 0,
       grossProfit: 0,
       operatingExpenses: 0,
+      writeOffLosses: 0,
     };
     entry.operatingExpenses += Number.isFinite(tx.amount) ? tx.amount : 0;
     dayMap.set(tx.date, entry);
@@ -442,58 +478,76 @@ export function calculateWorkingCapitalBreakdown(input: {
       salesRevenue: 0,
       grossProfit: 0,
       operatingExpenses: 0,
+      writeOffLosses: 0,
     };
-    entry.operatingExpenses += Number.isFinite(log.estimatedCostLoss) ? Math.max(0, log.estimatedCostLoss) : 0;
+    entry.operatingExpenses += Number.isFinite(log.estimatedCostLoss)
+      ? Math.max(0, log.estimatedCostLoss)
+      : 0;
     dayMap.set(log.date, entry);
   }
 
   const previousDaysBreakdown: PriorDayProfitEntry[] = [];
   let previousDaysGrossProfit = 0;
   let previousDaysExpenses = 0;
+  let previousDaysWriteOffLosses = 0;
   let todayGrossProfit = 0;
   let todayExpenses = 0;
+  let todayWriteOffLosses = 0;
 
   for (const [date, stats] of dayMap.entries()) {
-    const netProfit = Math.round(stats.grossProfit - stats.operatingExpenses);
+    const netProfit = roundMoney(
+      stats.grossProfit - stats.operatingExpenses - stats.writeOffLosses
+    );
     if (date < input.todayDate) {
       previousDaysGrossProfit += stats.grossProfit;
       previousDaysExpenses += stats.operatingExpenses;
+      previousDaysWriteOffLosses += stats.writeOffLosses;
       previousDaysBreakdown.push({
         date,
         salesRevenue: Math.round(stats.salesRevenue),
         grossProfit: Math.round(stats.grossProfit),
         operatingExpenses: Math.round(stats.operatingExpenses),
+        writeOffLosses: roundMoney(stats.writeOffLosses),
         netProfit,
       });
     } else if (date === input.todayDate) {
       todayGrossProfit += stats.grossProfit;
       todayExpenses += stats.operatingExpenses;
+      todayWriteOffLosses += stats.writeOffLosses;
     }
   }
 
   previousDaysBreakdown.sort((a, b) => b.date.localeCompare(a.date));
 
-  const computedPreviousDaysNetProfit = Math.round(previousDaysGrossProfit - previousDaysExpenses);
+  const livePreviousDaysNetProfit = roundMoney(
+    previousDaysGrossProfit - previousDaysExpenses - previousDaysWriteOffLosses
+  );
   const hasPrevOverride =
     typeof input.previousDaysProfitOverride === 'number' &&
     Number.isFinite(input.previousDaysProfitOverride);
-  const previousDaysNetProfit = hasPrevOverride
+  const baselineProfitOverride = hasPrevOverride
     ? roundMoney(input.previousDaysProfitOverride!)
-    : computedPreviousDaysNetProfit;
-  const todayNetProfit = Math.round(todayGrossProfit - todayExpenses);
+    : 0;
+  const previousDaysNetProfit = roundMoney(baselineProfitOverride + livePreviousDaysNetProfit);
+  const todayNetProfit = roundMoney(
+    todayGrossProfit - todayExpenses - todayWriteOffLosses
+  );
 
   const retainedSummary = calculateRetainedProfitSummary(
-    input.buyerSales as Pick<BuyerSale, 'grossProfit' | 'date'>[],
+    input.buyerSales as Array<
+      Pick<BuyerSale, 'grossProfit' | 'date'> & {
+        writeOffAmount?: number;
+        writeOffDate?: string;
+      }
+    >,
     input.cashTransactions as Pick<CashTransaction, 'type' | 'amount' | 'date'>[],
     input.profitPayouts,
     shrinkageLogs as Pick<ShrinkageLog, 'reason' | 'estimatedCostLoss' | 'date'>[],
     hasPrevOverride
-      ? { todayDate: input.todayDate, previousDaysProfitOverride: previousDaysNetProfit }
+      ? { todayDate: input.todayDate, previousDaysProfitOverride: baselineProfitOverride }
       : undefined
   );
 
-  // Use retainedSummary.totalEarnedNetProfit so future-dated entries (if any) stay consistent,
-  // while previousDaysNetProfit + todayNetProfit equals totalEarnedNetProfit for all <= todayDate.
   const retainedProfitsInCapital = retainedSummary.availableRetainedProfit;
   const baseWorkingCapital =
     Math.round((totalWorkingCapital - retainedProfitsInCapital) * 100) / 100;
@@ -509,14 +563,20 @@ export function calculateWorkingCapitalBreakdown(input: {
     uncollectedCredits,
     totalFarmerPayables,
     unspentBuyerAdvances,
+    baselineProfitOverride,
+    livePreviousDaysNetProfit,
+    liveRecordedNetProfit: retainedSummary.liveRecordedNetProfit,
     previousDaysNetProfit,
     previousDaysGrossProfit: Math.round(previousDaysGrossProfit),
     previousDaysExpenses: Math.round(previousDaysExpenses),
+    previousDaysWriteOffLosses: roundMoney(previousDaysWriteOffLosses),
     previousDaysCount: previousDaysBreakdown.length,
     previousDaysBreakdown,
     todayNetProfit,
     todayGrossProfit: Math.round(todayGrossProfit),
     todayExpenses: Math.round(todayExpenses),
+    todayWriteOffLosses: roundMoney(todayWriteOffLosses),
+    totalWriteOffLosses: retainedSummary.totalWriteOffLosses,
     totalEarnedNetProfit: retainedSummary.totalEarnedNetProfit,
     totalPaidOut: retainedSummary.totalPaidOut,
     retainedProfitsInCapital,

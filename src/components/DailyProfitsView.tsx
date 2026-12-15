@@ -271,15 +271,23 @@ export const DailyProfitsView: React.FC<DailyProfitsViewProps> = ({ onOpenReceip
                 const dayCash =
                   selectedSummary.cashExpenses ??
                   Math.max(0, selectedSummary.operatingExpenses - dayLoss);
-                if (dayLoss <= 0) return null;
+                const dayWriteOff = selectedSummary.writeOffLosses ?? 0;
+                if (dayLoss <= 0 && dayWriteOff <= 0) return null;
                 return (
                   <div
                     data-testid="selected-day-stock-loss"
-                    className="text-[10px] sm:text-[11px] font-mono text-amber-400 tabular-nums mt-0.5"
+                    className="text-[10px] sm:text-[11px] font-mono text-amber-400 tabular-nums mt-0.5 space-y-0.5"
                   >
-                    {dayCash > 0
-                      ? `Cash: -${formatCurrency(dayCash)} · Loss: -${formatCurrency(dayLoss)}`
-                      : `Non-cash: -${formatCurrency(dayLoss)}`}
+                    {dayLoss > 0 && (
+                      <div>
+                        {dayCash > 0
+                          ? `Cash: -${formatCurrency(dayCash)} · Loss: -${formatCurrency(dayLoss)}`
+                          : `Non-cash: -${formatCurrency(dayLoss)}`}
+                      </div>
+                    )}
+                    {dayWriteOff > 0 && (
+                      <div>Credit Price Adj.: -{formatCurrency(dayWriteOff)}</div>
+                    )}
                   </div>
                 );
               })()}

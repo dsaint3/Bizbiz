@@ -811,7 +811,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <label className="block text-[11px] text-slate-400 mb-1">
-                        Prev. Days Profit (Rs.)
+                        Prev. Days Profit Baseline (Rs.)
                       </label>
                       <div className="flex gap-1">
                         <input

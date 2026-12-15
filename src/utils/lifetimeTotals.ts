@@ -26,12 +26,15 @@ export const DEFAULT_LIFETIME_TOTALS: PreservedLifetimeTotals = {
   cashExpenses: 0,
   shrinkageKg: 0,
   shrinkageLossValue: 0,
+  writeOffLossValue: 0,
   resetCount: 0,
   lastResetAt: null,
 };
 
 export interface ActiveLifetimeStats {
   netProfit: number;
+  liveNetProfit: number;
+  baselineProfitOverride: number;
   grossProfit: number;
   kgBought: number;
   kgSold: number;
@@ -39,6 +42,7 @@ export interface ActiveLifetimeStats {
   cashExpenses: number;
   shrinkageKg: number;
   shrinkageLossValue: number;
+  writeOffLossValue: number;
 }
 
 export function normalizeLifetimeTotals(raw: unknown): PreservedLifetimeTotals {
@@ -62,6 +66,7 @@ export function normalizeLifetimeTotals(raw: unknown): PreservedLifetimeTotals {
     cashExpenses: Math.max(0, roundMoneyInt(obj.cashExpenses)),
     shrinkageKg: Math.max(0, roundWeight2(obj.shrinkageKg)),
     shrinkageLossValue: Math.max(0, roundMoneyInt(obj.shrinkageLossValue)),
+    writeOffLossValue: Math.max(0, roundMoneyInt(obj.writeOffLossValue)),
     resetCount,
     lastResetAt,
   };
@@ -122,34 +127,29 @@ export function computeActiveLifetimeStats(input: {
       0
     )
   );
+  const writeOffLossValue = roundMoneyInt(
+    input.buyerSales.reduce(
+      (acc, s) => acc + (Number.isFinite(s.writeOffAmount) ? Math.max(0, s.writeOffAmount!) : 0),
+      0
+    )
+  );
 
-  let netProfit = roundMoneyInt(grossProfit - (cashExpenses + shrinkageLossValue));
-  if (
+  const liveNetProfit = roundMoneyInt(
+    grossProfit - (cashExpenses + shrinkageLossValue + writeOffLossValue)
+  );
+  const baselineProfitOverride =
     ovEnabled &&
     typeof ov?.previousDaysProfitOverride === 'number' &&
-    Number.isFinite(ov.previousDaysProfitOverride) &&
-    input.todayDate
-  ) {
-    const todayGross = realSales
-      .filter((s) => (s.date || '') >= input.todayDate!)
-      .reduce((sum, s) => sum + (Number.isFinite(s.grossProfit) ? s.grossProfit : 0), 0);
-    const todayExp = input.cashTransactions
-      .filter((t) => t.type === 'OPERATING_EXPENSE' && (t.date || '') >= input.todayDate!)
-      .reduce((sum, t) => sum + (Number.isFinite(t.amount) ? t.amount : 0), 0);
-    const todayShrink = input.shrinkageLogs
-      .filter((l) => (l.date || '') >= input.todayDate!)
-      .reduce(
-        (sum, l) =>
-          sum + (Number.isFinite(l.estimatedCostLoss) ? Math.max(0, l.estimatedCostLoss) : 0),
-        0
-      );
-    netProfit = roundMoneyInt(
-      ov.previousDaysProfitOverride + (todayGross - todayExp - todayShrink)
-    );
-  }
+    Number.isFinite(ov.previousDaysProfitOverride)
+      ? roundMoneyInt(ov.previousDaysProfitOverride)
+      : 0;
+
+  const netProfit = roundMoneyInt(baselineProfitOverride + liveNetProfit);
 
   return {
     netProfit,
+    liveNetProfit,
+    baselineProfitOverride,
     grossProfit,
     kgBought,
     kgSold,
@@ -157,6 +157,7 @@ export function computeActiveLifetimeStats(input: {
     cashExpenses,
     shrinkageKg,
     shrinkageLossValue,
+    writeOffLossValue,
   };
 }
 
@@ -176,6 +177,10 @@ export function combineLifetimeTotals(
     shrinkageLossValue: Math.max(
       0,
       roundMoneyInt(cleanBaseline.shrinkageLossValue + active.shrinkageLossValue)
+    ),
+    writeOffLossValue: Math.max(
+      0,
+      roundMoneyInt((cleanBaseline.writeOffLossValue || 0) + active.writeOffLossValue)
     ),
     resetCount: cleanBaseline.resetCount,
     lastResetAt: cleanBaseline.lastResetAt,
@@ -214,6 +219,7 @@ export function hasAnyPreservedLifetimeTotals(baseline: PreservedLifetimeTotals)
     clean.salesRevenue !== 0 ||
     clean.cashExpenses !== 0 ||
     clean.shrinkageKg !== 0 ||
-    clean.shrinkageLossValue !== 0
+    clean.shrinkageLossValue !== 0 ||
+    (clean.writeOffLossValue || 0) !== 0
   );
 }

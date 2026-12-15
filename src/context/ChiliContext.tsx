@@ -52,6 +52,7 @@ import {
   summarizeVarietyStockFromLots,
   calculateTotalInventoryValue,
   getLocalDateString,
+  getSalePaymentTotals,
   formatWeight,
 } from '../utils/tradingMath';
 import {
@@ -158,6 +159,7 @@ import {
   applyDeleteOpeningBuyerCredit,
   applyUpdateOpeningFarmerPayable,
   applyDeleteOpeningFarmerPayable,
+  applyBuyerCreditWriteOff,
 } from '../utils/openingCredits';
 import { deleteStockBatchSafely } from '../utils/developerStock';
 
@@ -335,6 +337,13 @@ interface ChiliContextType {
     referenceNo?: string,
     notes?: string
   ) => { success: boolean; message: string };
+
+  writeOffBuyerCredit: (input: {
+    saleId: string;
+    amount?: number;
+    reason?: string;
+    date?: string;
+  }) => { success: boolean; message: string; sale?: BuyerSale };
 
   recordShrinkage: (
     varietyId: string,
@@ -1039,10 +1048,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [varieties]);
 
   const uncollectedCredits = useMemo(() => {
-    return buyerSales.reduce((acc, s) => {
-      const remaining = s.creditAmount - s.paymentHistory.reduce((pAcc, p) => pAcc + p.amount, 0);
-      return acc + Math.max(0, remaining);
-    }, 0);
+    return roundMoney(
+      buyerSales.reduce((acc, s) => acc + getSalePaymentTotals(s).remainingCredit, 0)
+    );
   }, [buyerSales]);
 
   const totalFarmerPayables = useMemo(() => {
@@ -1105,14 +1113,10 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   ]);
 
   const creditAging = useMemo(() => {
-    const items = buyerSales.map((s) => {
-      const paid = s.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
-      const remaining = Math.max(0, s.creditAmount - paid);
-      return {
-        amountRemaining: remaining,
-        dueDateStr: s.dueDate,
-      };
-    });
+    const items = buyerSales.map((s) => ({
+      amountRemaining: getSalePaymentTotals(s).remainingCredit,
+      dueDateStr: s.dueDate,
+    }));
     return calculateCreditAging(items, todayDate);
   }, [buyerSales, todayDate]);
 
@@ -1122,10 +1126,16 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Comprehensive Daily Profits History
   const dailyProfitsHistory = useMemo(() => {
-    // Collect all unique dates across real trading sales, expenses, and spoilage write-offs
+    // Collect all unique dates across real trading sales, expenses, spoilage, and credit write-offs
     const realSales = buyerSales.filter((s) => !s.isOpeningBaseline);
     const datesSet = new Set<string>();
     realSales.forEach((s) => datesSet.add(s.date));
+    buyerSales.forEach((s) => {
+      if ((s.writeOffAmount || 0) > 0) {
+        const wDate = (s.writeOffDate || '').trim() || s.date;
+        if (wDate) datesSet.add(wDate);
+      }
+    });
     cashTransactions.forEach((t) => datesSet.add(t.date));
     shrinkageLogs.forEach((l) => {
       if (l.date) datesSet.add(l.date);
@@ -1142,14 +1152,20 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const dateSpoilageLosses = shrinkageLogs
         .filter((l) => l.date === date)
         .reduce((acc, l) => acc + (Number.isFinite(l.estimatedCostLoss) ? l.estimatedCostLoss : 0), 0);
+      const dateWriteOffLosses = buyerSales
+        .filter((s) => ((s.writeOffAmount || 0) > 0) && (((s.writeOffDate || '').trim() || s.date) === date))
+        .reduce((acc, s) => acc + Math.max(0, s.writeOffAmount || 0), 0);
 
       const salesRevenue = dateSales.reduce((acc, s) => acc + s.totalAmount, 0);
       const grossProfit = dateSales.reduce((acc, s) => acc + s.grossProfit, 0);
       const costOfGoodsSold = dateSales.reduce((acc, s) => acc + (s.totalAmount - s.grossProfit), 0);
       const cashExpensesRounded = Math.round(dateExpenses);
       const shrinkageLossesRounded = Math.round(dateSpoilageLosses);
+      const writeOffLossesRounded = roundMoney(dateWriteOffLosses);
       const totalExpensesWithShrinkage = cashExpensesRounded + shrinkageLossesRounded;
-      const netDailyProfit = grossProfit - totalExpensesWithShrinkage;
+      const netDailyProfit = roundMoney(
+        grossProfit - totalExpensesWithShrinkage - writeOffLossesRounded
+      );
       const profitMarginPercent = salesRevenue > 0 ? (netDailyProfit / salesRevenue) * 100 : 0;
       const totalBagsSold = dateSales.reduce((acc, s) => acc + s.bagsCount, 0);
       const totalKgSold = dateSales.reduce((acc, s) => acc + s.netWeightKg, 0);
@@ -1198,6 +1214,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         operatingExpenses: totalExpensesWithShrinkage,
         cashExpenses: cashExpensesRounded,
         shrinkageLosses: shrinkageLossesRounded,
+        writeOffLosses: writeOffLossesRounded,
         netDailyProfit,
         profitMarginPercent: Math.round(profitMarginPercent * 10) / 10,
         totalBagsSold,
@@ -1225,6 +1242,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         operatingExpenses: 0,
         cashExpenses: 0,
         shrinkageLosses: 0,
+        writeOffLosses: 0,
         netDailyProfit: 0,
         profitMarginPercent: 0,
         totalBagsSold: 0,
@@ -1267,8 +1285,15 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .filter((l) => l.date === todayDate)
       .reduce((acc, l) => acc + (Number.isFinite(l.estimatedCostLoss) ? l.estimatedCostLoss : 0), 0);
 
+    const writeOffLosses = buyerSales
+      .filter(
+        (s) =>
+          (s.writeOffAmount || 0) > 0 && (((s.writeOffDate || '').trim() || s.date) === todayDate)
+      )
+      .reduce((acc, s) => acc + Math.max(0, s.writeOffAmount || 0), 0);
+
     const expenses = Math.round(cashExpenses + spoilageLosses);
-    const netProfit = realizedProfit - expenses;
+    const netProfit = roundMoney(realizedProfit - expenses - writeOffLosses);
 
     return {
       farmerPayouts,
@@ -1308,10 +1333,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     buyerSales.forEach((sale) => {
       const key = sale.buyerName.trim().toLowerCase();
       let buyer = buyersMap.get(key);
-      const cashPaid = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
-      const advApplied = Math.max(0, sale.buyerAdvanceAppliedAmount || 0);
-      const paid = cashPaid + advApplied;
-      const remaining = Math.max(0, sale.creditAmount - cashPaid);
+      const { totalPaid, advanceApplied, remainingCredit: remaining } = getSalePaymentTotals(sale);
+      const paid = totalPaid + advanceApplied;
 
       if (!buyer) {
         buyer = {
@@ -2708,17 +2731,18 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const sale = buyerSales.find((s) => s.id === saleId);
     if (!sale) return { success: false, message: 'Sale invoice not found' };
 
-    const totalPaidSoFar = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
-    const balanceRemaining = sale.creditAmount - totalPaidSoFar;
+    const { totalPaid: totalPaidSoFar, remainingCredit: balanceRemaining } =
+      getSalePaymentTotals(sale);
 
     if (amount <= 0) return { success: false, message: 'Payment amount must be greater than zero' };
-    if (amount > balanceRemaining) {
+    if (amount > balanceRemaining + 0.01) {
       return {
         success: false,
         message: `Amount exceeds outstanding balance of Rs. ${balanceRemaining.toLocaleString('en-LK')}`,
       };
     }
 
+    const appliedAmount = Math.min(amount, balanceRemaining);
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
@@ -2726,14 +2750,14 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const newPaymentRecord: CreditPaymentRecord = {
       id: `cp-${Date.now()}`,
       date: currentDay,
-      amount,
+      amount: appliedAmount,
       paymentMode,
       referenceNo,
       notes,
     };
 
-    const newTotalPaid = totalPaidSoFar + amount;
-    const newStatus: BuyerSale['status'] = newTotalPaid >= sale.creditAmount ? 'PAID' : 'PARTIAL';
+    const nextRemaining = Math.max(0, roundMoney(balanceRemaining - appliedAmount));
+    const newStatus: BuyerSale['status'] = nextRemaining <= 0.01 ? 'PAID' : 'PARTIAL';
 
     markActiveLedger();
     setBuyerSales((prev) =>
@@ -2750,11 +2774,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     // Deposit to Drawer, Bank, or Wallet
     if (paymentMode === 'CASH') {
-      setDrawerCash((prev) => prev + amount);
+      setDrawerCash((prev) => roundMoney(prev + appliedAmount));
     } else if (paymentMode === 'BANK_UPI') {
-      setBankBalance((prev) => prev + amount);
+      setBankBalance((prev) => roundMoney(prev + appliedAmount));
     } else {
-      setWalletBalance((prev) => prev + amount);
+      setWalletBalance((prev) => roundMoney(prev + appliedAmount));
     }
 
     // Add Cash Transaction Log
@@ -2768,7 +2792,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         timestamp: baseTs,
         type: 'CREDIT_COLLECTION',
         category: 'Buyer Credit Collection',
-        amount,
+        amount: appliedAmount,
         description: `Credit collected from ${sale.buyerName} for invoice ${sale.invoiceNo}`,
         paymentMode:
           paymentMode === 'CASH'
@@ -2781,7 +2805,29 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...prev,
     ]);
 
-    return { success: true, message: `Successfully recorded collection of Rs. ${amount.toLocaleString('en-LK')}` };
+    return {
+      success: true,
+      message: `Successfully recorded collection of Rs. ${appliedAmount.toLocaleString('en-LK')}`,
+    };
+  };
+
+  // Action: Safe Buyer Credit Write-Off / Price Adjustment (preserves all collected cash)
+  const writeOffBuyerCredit: ChiliContextType['writeOffBuyerCredit'] = (input) => {
+    const res = applyBuyerCreditWriteOff(
+      { buyerSales },
+      {
+        saleId: input.saleId,
+        amount: input.amount,
+        reason: input.reason,
+        date: input.date || todayDate,
+      }
+    );
+    if (!res.success || !res.buyerSales) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setBuyerSales(res.buyerSales);
+    return { success: true, message: res.message, sale: res.sale };
   };
 
   // Action: Record Moisture / Drying Shrinkage Loss
@@ -4834,6 +4880,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saveManualDailyProfit,
         clearManualDailyProfit,
         recordCreditPayment,
+        writeOffBuyerCredit,
         recordShrinkage,
         recordMultiShrinkage,
         recordBatchSpoilage,

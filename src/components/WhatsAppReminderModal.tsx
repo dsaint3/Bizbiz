@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { BuyerSale } from '../types';
-import { formatCurrency } from '../utils/tradingMath';
+import { formatCurrency, getSalePaymentTotals } from '../utils/tradingMath';
 import { X, Copy, Check, MessageSquare, ExternalLink } from 'lucide-react';
 
 interface WhatsAppReminderModalProps {
@@ -18,8 +18,7 @@ export const WhatsAppReminderModal: React.FC<WhatsAppReminderModalProps> = ({
 
   if (!isOpen || !sale) return null;
 
-  const totalPaid = sale.paymentHistory.reduce((acc, p) => acc + p.amount, 0);
-  const remaining = sale.creditAmount - totalPaid;
+  const { totalPaid, writeOffAmount, remainingCredit: remaining } = getSalePaymentTotals(sale);
 
   const reminderMessage = `Dear ${sale.buyerName},
 
@@ -28,7 +27,9 @@ Greetings from Chilli Trade Ledger.
 This is a polite reminder regarding Invoice #${sale.invoiceNo} dated ${sale.date} for ${sale.bagsCount} bags (${sale.netWeightKg} kg) of ${sale.varietyName} chilli.
 
 Total Invoice Value: ${formatCurrency(sale.totalAmount)}
-Total Paid to Date: ${formatCurrency(totalPaid)}
+Total Paid to Date: ${formatCurrency(totalPaid)}${
+    writeOffAmount > 0 ? `\nPrice Adjustment / Discount: -${formatCurrency(writeOffAmount)}` : ''
+  }
 Outstanding Balance: ${formatCurrency(remaining)}
 Due Date: ${sale.dueDate}
 

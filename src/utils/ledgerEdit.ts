@@ -1355,10 +1355,15 @@ export function applySaleEdit(
     : null;
   const subsequentCollected = saleSplit ? saleSplit.subsequentPaid : 0;
 
-  if (useExplicitSaleUpfront && totalAmount < subsequentCollected - 0.01) {
+  const existingWriteOff = roundMoney(oldSale.writeOffAmount || 0);
+
+  if (useExplicitSaleUpfront && totalAmount < subsequentCollected + existingWriteOff - 0.01) {
     return {
       success: false,
-      message: `New bill total (Rs. ${totalAmount.toLocaleString('en-LK')}) cannot be less than Rs. ${subsequentCollected.toLocaleString('en-LK')} in subsequent credit payments already collected. Adjust or delete those credit collections first.`,
+      message:
+        existingWriteOff > 0
+          ? `New bill total (Rs. ${totalAmount.toLocaleString('en-LK')}) cannot be less than Rs. ${roundMoney(subsequentCollected + existingWriteOff).toLocaleString('en-LK')} (subsequent credit collections + price adjustments).`
+          : `New bill total (Rs. ${totalAmount.toLocaleString('en-LK')}) cannot be less than Rs. ${subsequentCollected.toLocaleString('en-LK')} in subsequent credit payments already collected. Adjust or delete those credit collections first.`,
     };
   }
 
@@ -1371,12 +1376,12 @@ export function applySaleEdit(
 
   if (
     useExplicitSaleUpfront &&
-    roundMoney(newPaidTotal + subsequentCollected) > totalAmount + 0.01
+    roundMoney(newPaidTotal + subsequentCollected + existingWriteOff) > totalAmount + 0.01
   ) {
-    const maxAllowed = Math.max(0, roundMoney(totalAmount - subsequentCollected));
+    const maxAllowed = Math.max(0, roundMoney(totalAmount - subsequentCollected - existingWriteOff));
     return {
       success: false,
-      message: `Upfront cash received (Rs. ${newPaidTotal.toLocaleString('en-LK')}) plus Rs. ${subsequentCollected.toLocaleString('en-LK')} collected later exceeds the new bill total (Rs. ${totalAmount.toLocaleString('en-LK')}). Reduce upfront paid to Rs. ${maxAllowed.toLocaleString('en-LK')} or less.`,
+      message: `Upfront cash received (Rs. ${newPaidTotal.toLocaleString('en-LK')}) plus Rs. ${roundMoney(subsequentCollected + existingWriteOff).toLocaleString('en-LK')} collected/adjusted later exceeds the new bill total (Rs. ${totalAmount.toLocaleString('en-LK')}). Reduce upfront paid to Rs. ${maxAllowed.toLocaleString('en-LK')} or less.`,
     };
   }
 
@@ -1594,7 +1599,7 @@ export function applySaleEdit(
   }
 
   const totalCollectedAfterEdit = roundMoney(
-    newPaidTotal + subsequentCollected + appliedBuyerAdvanceAmount
+    newPaidTotal + subsequentCollected + appliedBuyerAdvanceAmount + existingWriteOff
   );
   const remainingCredit = Math.max(0, roundMoney(totalAmount - totalCollectedAfterEdit));
   const nextStatus: BuyerSale['status'] =

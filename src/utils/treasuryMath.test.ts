@@ -698,4 +698,71 @@ test('historical edits of expenses and payouts never block on intermediate low c
   assert.equal(payoutRes.nextState!.balances.DRAWER, -1000);
 });
 
+test('previousDaysProfitOverride accumulates alongside live recorded prior-day and today profits + credit write-offs', () => {
+  const sales = [
+    { date: '2026-12-10', totalAmount: 100000, grossProfit: 14000 }, // yesterday live profit
+    { date: '2026-12-11', totalAmount: 80000, grossProfit: 10000, writeOffAmount: 380, writeOffDate: '2026-12-11' }, // today live + price adj write-off
+  ];
+  const txs: CashTransaction[] = [
+    {
+      id: 'exp-yesterday',
+      date: '2026-12-10',
+      time: '12:00',
+      type: 'OPERATING_EXPENSE',
+      category: 'Transport',
+      amount: 2000,
+      description: 'Yesterday fuel',
+      paymentMode: 'CASH_DRAWER',
+    },
+    {
+      id: 'exp-today',
+      date: '2026-12-11',
+      time: '12:00',
+      type: 'OPERATING_EXPENSE',
+      category: 'Meals',
+      amount: 2000,
+      description: 'Today meals',
+      paymentMode: 'CASH_DRAWER',
+    },
+  ];
+  const payouts = [{ amount: 5000 }];
 
+  // Live yesterday net = 14,000 - 2,000 = 12,000
+  // Live today net = 10,000 - 2,000 - 380 = 7,620
+  // Baseline override = 50,000 -> Total Earned = 50,000 + 12,000 + 7,620 = 69,620
+  const retained = calculateRetainedProfitSummary(
+    sales,
+    txs,
+    payouts,
+    [],
+    { todayDate: '2026-12-11', previousDaysProfitOverride: 50000 }
+  );
+  assert.equal(retained.baselineProfitOverride, 50000);
+  assert.equal(retained.liveRecordedNetProfit, 19620);
+  assert.equal(retained.totalWriteOffLosses, 380);
+  assert.equal(retained.totalEarnedNetProfit, 69620);
+  assert.equal(retained.availableRetainedProfit, 64620);
+
+  const wc = calculateWorkingCapitalBreakdown({
+    todayDate: '2026-12-11',
+    drawerCash: 200000,
+    bankBalance: 100000,
+    walletBalance: 0,
+    inventoryValue: 0,
+    uncollectedCredits: 0,
+    totalFarmerPayables: 0,
+    buyerSales: sales,
+    cashTransactions: txs,
+    profitPayouts: payouts,
+    previousDaysProfitOverride: 50000,
+  });
+
+  assert.equal(wc.baselineProfitOverride, 50000);
+  assert.equal(wc.livePreviousDaysNetProfit, 12000);
+  assert.equal(wc.previousDaysNetProfit, 62000);
+  assert.equal(wc.todayNetProfit, 7620);
+  assert.equal(wc.todayWriteOffLosses, 380);
+  assert.equal(wc.totalEarnedNetProfit, 69620);
+  assert.equal(wc.retainedProfitsInCapital, 64620);
+  assert.equal(wc.baseWorkingCapital + wc.retainedProfitsInCapital, wc.totalWorkingCapital);
+});

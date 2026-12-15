@@ -32,6 +32,7 @@ export const PayoutView: React.FC = () => {
     totalEarnedNetProfit,
     totalPaidOut,
     availableRetainedProfit,
+    workingCapitalBreakdown,
     profitPayouts,
     todayDate,
     recordProfitPayout,
@@ -219,6 +220,23 @@ export const PayoutView: React.FC = () => {
           >
             {formatCurrency(totalEarnedNetProfit)}
           </div>
+          {(workingCapitalBreakdown.baselineProfitOverride !== 0 ||
+            workingCapitalBreakdown.previousDaysCount > 0) && (
+            <div
+              data-testid="payout-profit-origin-split"
+              className="text-[11px] font-mono text-slate-400 mt-1 tabular-nums"
+            >
+              {workingCapitalBreakdown.baselineProfitOverride !== 0
+                ? `Baseline: ${formatCurrency(workingCapitalBreakdown.baselineProfitOverride)} · Live: ${
+                    workingCapitalBreakdown.liveRecordedNetProfit >= 0 ? '+' : ''
+                  }${formatCurrency(workingCapitalBreakdown.liveRecordedNetProfit)}`
+                : `Prior Days: ${
+                    workingCapitalBreakdown.livePreviousDaysNetProfit >= 0 ? '+' : ''
+                  }${formatCurrency(workingCapitalBreakdown.livePreviousDaysNetProfit)} · Today: ${
+                    workingCapitalBreakdown.todayNetProfit >= 0 ? '+' : ''
+                  }${formatCurrency(workingCapitalBreakdown.todayNetProfit)}`}
+            </div>
+          )}
         </div>
       </div>
 

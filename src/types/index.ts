@@ -121,6 +121,9 @@ export interface BuyerSale {
   dueDate: string;
   status: SalePaymentStatus;
   paymentHistory: CreditPaymentRecord[];
+  writeOffAmount?: number;
+  writeOffDate?: string;
+  writeOffReason?: string;
   buyerAdvanceId?: string;
   buyerAdvanceAppliedAmount?: number;
   notes?: string;
@@ -353,6 +356,7 @@ export interface PreservedLifetimeTotals {
   cashExpenses: number;
   shrinkageKg: number;
   shrinkageLossValue: number;
+  writeOffLossValue?: number;
   resetCount: number;
   lastResetAt: string | null;
 }
@@ -429,6 +433,7 @@ export interface DailyProfitSummary {
   operatingExpenses: number;
   cashExpenses?: number;
   shrinkageLosses?: number;
+  writeOffLosses?: number;
   netDailyProfit: number;
   profitMarginPercent: number;
   totalBagsSold: number;

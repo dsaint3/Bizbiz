@@ -229,3 +229,50 @@ test('computeActiveLifetimeStats and captureLifetimeTotalsForReset respect cumul
   assert.equal(statsNoOverride.netProfit, 12000);
 });
 
+test('computeActiveLifetimeStats adds previousDaysProfitOverride onto live prior-day and today transactions and deducts credit write-offs', () => {
+  const yesterdaySale: BuyerSale = {
+    ...sampleSale(100, 60000, 15000),
+    id: 'sal-yesterday',
+    date: '2026-04-09',
+  };
+  const todaySale: BuyerSale = {
+    ...sampleSale(50, 35000, 8000),
+    id: 'sal-today',
+    date: '2026-04-10',
+    writeOffAmount: 380,
+    writeOffDate: '2026-04-10',
+  };
+  const yesterdayExpense: CashTransaction = {
+    ...sampleExpense(3000),
+    id: 'exp-yesterday',
+    date: '2026-04-09',
+  };
+  const todayExpense: CashTransaction = {
+    ...sampleExpense(1000),
+    id: 'exp-today',
+    date: '2026-04-10',
+  };
+
+  const stats = computeActiveLifetimeStats({
+    farmerPurchases: [samplePurchase(150)],
+    buyerSales: [yesterdaySale, todaySale],
+    cashTransactions: [yesterdayExpense, todayExpense],
+    shrinkageLogs: [],
+    todayDate: '2026-04-10',
+    developerOverrides: {
+      enabled: true,
+      previousDaysProfitOverride: 50000,
+      baseCapitalOverride: null,
+      cumulativeKgSoldOverride: null,
+      cumulativeKgBoughtOverride: null,
+    },
+  });
+
+  // Yesterday live net = 15,000 - 3,000 = 12,000
+  // Today live net = 8,000 - 1,000 - 380 = 6,620
+  // Baseline = 50,000 -> Total = 68,620
+  assert.equal(stats.baselineProfitOverride, 50000);
+  assert.equal(stats.writeOffLossValue, 380);
+  assert.equal(stats.liveNetProfit, 18620);
+  assert.equal(stats.netProfit, 68620);
+});

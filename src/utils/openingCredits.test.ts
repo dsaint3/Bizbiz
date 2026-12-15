@@ -7,13 +7,16 @@ import {
   applyDeleteOpeningBuyerCredit,
   applyUpdateOpeningFarmerPayable,
   applyDeleteOpeningFarmerPayable,
+  applyBuyerCreditWriteOff,
 } from './openingCredits';
+import { getSalePaymentTotals } from './tradingMath';
 import { computeDayActivitySummary } from './todayDashboard';
 import { calculateWorkingCapitalBreakdown } from './treasuryMath';
 import { runFullLedgerMathAudit } from './ledgerAudit';
 import { DEFAULT_LOAN_CASH_BY_LOCATION } from './ledgerStorage';
 import { INITIAL_VARIETIES } from '../data/seedData';
 import { buildUnifiedRecordsFeed } from './recordsFeed';
+import { BuyerSale, CashTransaction } from '../types';
 
 test('createOpeningBuyerCreditSale and createOpeningFarmerPayablePurchase validate inputs and produce zero-kg zero-profit baselines', () => {
   assert.equal(
@@ -155,3 +158,128 @@ test('opening buyer credits and farmer payables do not create fake today sales/p
   assert.equal(feed.find((r) => r.entityId === buyerRes.sale!.id)?.badgeLabel, 'Opening Credit');
   assert.equal(feed.find((r) => r.entityId === farmerRes.purchase!.id)?.badgeLabel, 'Opening Payable');
 });
+
+test('applyBuyerCreditWriteOff settles remaining balance cleanly without altering collected cash buckets or paymentHistory', () => {
+  const dateStr = '2026-04-12';
+  const openingCreditRes = createOpeningBuyerCreditSale({
+    buyerName: 'Colombo Buyer',
+    amount: 29880,
+    date: dateStr,
+    now: new Date('2026-04-12T08:00:00.000Z'),
+  });
+  assert.ok(openingCreditRes.sale);
+
+  // Simulate Rs. 29,500 collected earlier to Bank Account
+  const partiallyPaidOpening: BuyerSale = {
+    ...openingCreditRes.sale,
+    status: 'PARTIAL',
+    paymentHistory: [
+      {
+        id: 'pay-col-1',
+        date: dateStr,
+        amount: 29500,
+        paymentMode: 'BANK_UPI',
+        notes: 'Bank transfer',
+      },
+    ],
+  };
+  const collectionTx: CashTransaction = {
+    id: 'tx-col-1',
+    date: dateStr,
+    time: '10:00',
+    type: 'CREDIT_COLLECTION',
+    category: 'Buyer Credit Repayment',
+    amount: 29500,
+    description: 'Collected from Colombo Buyer',
+    paymentMode: 'BANK_UPI',
+    relatedEntityId: partiallyPaidOpening.id,
+  };
+
+  // Validate reject > remaining (remaining = 380)
+  const overWriteOff = applyBuyerCreditWriteOff(
+    { buyerSales: [partiallyPaidOpening] },
+    { saleId: partiallyPaidOpening.id, amount: 500, date: dateStr }
+  );
+  assert.equal(overWriteOff.success, false);
+
+  // Write off exact Rs. 380 shortfall
+  const writeOffRes = applyBuyerCreditWriteOff(
+    { buyerSales: [partiallyPaidOpening] },
+    {
+      saleId: partiallyPaidOpening.id,
+      amount: 380,
+      reason: 'Buyer price reduction on quality',
+      date: dateStr,
+    }
+  );
+  assert.equal(writeOffRes.success, true);
+  assert.ok(writeOffRes.sale && writeOffRes.buyerSales);
+
+  const settled = writeOffRes.sale;
+  assert.equal(settled.status, 'PAID');
+  assert.equal(settled.writeOffAmount, 380);
+  assert.equal(settled.paymentHistory.length, 1);
+  assert.equal(settled.paymentHistory[0].amount, 29500);
+
+  const payTotals = getSalePaymentTotals(settled);
+  assert.equal(payTotals.totalPaid, 29500);
+  assert.equal(payTotals.writeOffAmount, 380);
+  assert.equal(payTotals.remainingCredit, 0);
+  assert.equal(payTotals.isPaidInFull, true);
+
+  // Editing opening total below (29,500 paid + 380 written off = 29,880) must be blocked
+  const invalidEdit = applyUpdateOpeningBuyerCredit(
+    { buyerSales: writeOffRes.buyerSales },
+    {
+      id: settled.id,
+      buyerName: settled.buyerName,
+      totalAmount: 29600,
+      dueDate: settled.dueDate,
+    }
+  );
+  assert.equal(invalidEdit.success, false);
+
+  // Full Ledger Math Audit must pass with Bank retaining Rs. 29,500 and write-off reflected in retained profit
+  const auditAfterWriteOff = runFullLedgerMathAudit({
+    todayDate: dateStr,
+    drawerCash: 0,
+    bankBalance: 29500,
+    walletBalance: 0,
+    loanCashByLocation: { ...DEFAULT_LOAN_CASH_BY_LOCATION },
+    heldUpBalance: 0,
+    varieties: INITIAL_VARIETIES.map((v) => ({ ...v, bagsInStock: 0, netKgInStock: 0 })),
+    stockLots: [],
+    farmerPurchases: [],
+    buyerSales: writeOffRes.buyerSales,
+    cashTransactions: [collectionTx],
+    moneyTransfers: [],
+    profitPayouts: [],
+    shrinkageLogs: [],
+    loans: [],
+    loanMovements: [],
+    lentLoans: [],
+    lentLoanMovements: [],
+  });
+  assert.equal(auditAfterWriteOff.allPassed, true);
+
+  // Working capital breakdown keeps Base Capital at 29,880 (initial opening credit baseline) and reflects -380 write-off loss
+  const wc = calculateWorkingCapitalBreakdown({
+    todayDate: dateStr,
+    drawerCash: 0,
+    bankBalance: 29500,
+    walletBalance: 0,
+    heldUpBalance: 0,
+    inventoryValue: 0,
+    uncollectedCredits: 0,
+    totalFarmerPayables: 0,
+    buyerSales: writeOffRes.buyerSales,
+    cashTransactions: [collectionTx],
+    profitPayouts: [],
+    shrinkageLogs: [],
+  });
+  assert.equal(wc.todayWriteOffLosses, 380);
+  assert.equal(wc.totalEarnedNetProfit, -380);
+  assert.equal(wc.baseWorkingCapital, 29880);
+  assert.equal(wc.totalWorkingCapital, 29500);
+});
+

@@ -123,9 +123,17 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       .filter((t) => t.type === 'OPERATING_EXPENSE')
       .reduce((acc, t) => acc + (Number(t.amount) || 0), 0)
   );
+  const totalWriteOffLosses = Math.round(
+    buyerSales.reduce(
+      (acc, s) => acc + (Number.isFinite(s.writeOffAmount) ? Math.max(0, s.writeOffAmount!) : 0),
+      0
+    )
+  );
   const totalAllExpenses = totalCashExpenses + totalShrinkageLossValue;
-  // Deduct moisture/shrinkage losses ONCE alongside cash expenses
-  const totalCumulativeNetProfit = Math.round(totalRealizedProfit - totalAllExpenses);
+  // Deduct moisture/shrinkage losses & credit write-offs from live recorded net profit
+  const totalCumulativeNetProfit = Math.round(
+    totalRealizedProfit - totalAllExpenses - totalWriteOffLosses
+  );
   const hasPreservedLifetime = hasAnyPreservedLifetimeTotals(lifetimeTotals);
   const activeLifetimeStats = computeActiveLifetimeStats({
     farmerPurchases,
@@ -135,8 +143,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     todayDate,
     developerOverrides,
   });
+  const hasPrevProfitOverride =
+    developerOverrides.enabled &&
+    typeof developerOverrides.previousDaysProfitOverride === 'number' &&
+    Number.isFinite(developerOverrides.previousDaysProfitOverride);
+  const combinedBaselineProfit = Math.round(
+    lifetimeTotals.netProfit + activeLifetimeStats.baselineProfitOverride
+  );
+  const combinedLiveProfit = activeLifetimeStats.liveNetProfit;
   const allTimeAllExpenses =
-    allTimeLifetimeTotals.cashExpenses + allTimeLifetimeTotals.shrinkageLossValue;
+    allTimeLifetimeTotals.cashExpenses +
+    allTimeLifetimeTotals.shrinkageLossValue +
+    (allTimeLifetimeTotals.writeOffLossValue || 0);
 
   const handleDownloadBackup = () => {
     const json = exportDataJson();
@@ -257,8 +275,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       {/* Header */}
       <h1 className="text-2xl font-bold text-white tracking-tight">Audit &amp; Business Analytics</h1>
 
-      {/* Preserved All-Time Lifetime Totals Summary (shown when carried over or manually set) */}
-      {hasPreservedLifetime && (
+      {/* Preserved / Override All-Time Lifetime Totals Summary */}
+      {(hasPreservedLifetime || hasPrevProfitOverride || hasBoughtKgOverride || hasSoldKgOverride) && (
         <div
           data-testid="preserved-lifetime-summary"
           className="bg-emerald-950/25 border border-emerald-700/50 rounded-xl p-4 space-y-3"
@@ -272,7 +290,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               {lifetimeTotals.resetCount > 0
                 ? `Preserved across ${lifetimeTotals.resetCount} ${
                     lifetimeTotals.resetCount === 1 ? 'reset' : 'resets'
-                  }`
+                  }${hasPrevProfitOverride ? ' + Override' : ''}`
+                : hasPrevProfitOverride
+                ? 'Baseline Override + Live Recorded'
                 : 'Preserved Lifetime Baseline'}
             </span>
           </div>
@@ -289,8 +309,17 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 {allTimeLifetimeTotals.netProfit >= 0 ? '+' : '-'}
                 {formatCurrency(Math.abs(allTimeLifetimeTotals.netProfit))}
               </div>
-              <span className="text-[11px] text-slate-400 font-mono block mt-0.5 tabular-nums">
-                Margin: {allTimeLifetimeTotals.grossProfit >= 0 ? '+' : '-'}
+              <span
+                data-testid="lifetime-profit-origin-split"
+                className="text-[11px] text-slate-300 font-mono block mt-0.5 tabular-nums"
+              >
+                Baseline: {combinedBaselineProfit >= 0 ? '+' : '-'}
+                {formatCurrency(Math.abs(combinedBaselineProfit))} · Live:{' '}
+                {combinedLiveProfit >= 0 ? '+' : '-'}
+                {formatCurrency(Math.abs(combinedLiveProfit))}
+              </span>
+              <span className="text-[10px] text-slate-400 font-mono block mt-0.5 tabular-nums">
+                Live Margin: {allTimeLifetimeTotals.grossProfit >= 0 ? '+' : '-'}
                 {formatCurrency(Math.abs(allTimeLifetimeTotals.grossProfit))}
               </span>
             </div>
@@ -334,6 +363,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <span className="text-[11px] text-slate-400 font-mono block mt-0.5 tabular-nums">
                 Cash: {formatCurrency(allTimeLifetimeTotals.cashExpenses)} · Loss:{' '}
                 {formatWeight(allTimeLifetimeTotals.shrinkageKg)}
+                {(allTimeLifetimeTotals.writeOffLossValue || 0) > 0
+                  ? ` · Adj: ${formatCurrency(allTimeLifetimeTotals.writeOffLossValue || 0)}`
+                  : ''}
               </span>
             </div>
           </div>
@@ -343,9 +375,33 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       {/* Capital Performance Summary */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
-          <span className="text-xs text-slate-400">Total Realized Margin</span>
-          <div className="text-xl font-bold text-emerald-400 font-mono mt-1 tabular-nums">
-            +{formatCurrency(totalRealizedProfit)}
+          <span className="text-xs text-slate-400">
+            {hasPrevProfitOverride || hasPreservedLifetime
+              ? 'All-Time Total Net Profit'
+              : 'Total Realized Margin'}
+          </span>
+          <div
+            data-testid="reports-primary-profit"
+            className={`text-xl font-bold font-mono mt-1 tabular-nums ${
+              (hasPrevProfitOverride || hasPreservedLifetime
+                ? allTimeLifetimeTotals.netProfit
+                : totalRealizedProfit) >= 0
+                ? 'text-emerald-400'
+                : 'text-rose-400'
+            }`}
+          >
+            {(hasPrevProfitOverride || hasPreservedLifetime
+              ? allTimeLifetimeTotals.netProfit
+              : totalRealizedProfit) >= 0
+              ? '+'
+              : '-'}
+            {formatCurrency(
+              Math.abs(
+                hasPrevProfitOverride || hasPreservedLifetime
+                  ? allTimeLifetimeTotals.netProfit
+                  : totalRealizedProfit
+              )
+            )}
           </div>
           <span
             data-testid="reports-net-after-expenses"
@@ -353,8 +409,19 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               totalCumulativeNetProfit >= 0 ? 'text-slate-400' : 'text-rose-400'
             }`}
           >
-            Net after expenses: {totalCumulativeNetProfit >= 0 ? '' : '-'}
-            {formatCurrency(Math.abs(totalCumulativeNetProfit))}
+            {hasPrevProfitOverride || hasPreservedLifetime ? (
+              <>
+                Baseline: {combinedBaselineProfit >= 0 ? '+' : '-'}
+                {formatCurrency(Math.abs(combinedBaselineProfit))} · Live:{' '}
+                {totalCumulativeNetProfit >= 0 ? '+' : '-'}
+                {formatCurrency(Math.abs(totalCumulativeNetProfit))}
+              </>
+            ) : (
+              <>
+                Net after expenses: {totalCumulativeNetProfit >= 0 ? '' : '-'}
+                {formatCurrency(Math.abs(totalCumulativeNetProfit))}
+              </>
+            )}
           </span>
         </div>
 
@@ -382,18 +449,19 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
-          <span className="text-xs text-slate-400">Total Expenses</span>
+          <span className="text-xs text-slate-400">Total Expenses &amp; Adjustments</span>
           <div
             data-testid="reports-total-expenses"
             className="text-xl font-bold text-rose-400 font-mono mt-1 tabular-nums"
           >
-            -{formatCurrency(totalAllExpenses)}
+            -{formatCurrency(totalAllExpenses + totalWriteOffLosses)}
           </div>
           <span
             data-testid="reports-expenses-breakdown"
             className="text-[11px] text-slate-400 font-mono mt-0.5 block tabular-nums"
           >
             Cash: {formatCurrency(totalCashExpenses)} · Loss: {formatCurrency(totalShrinkageLossValue)} ({totalShrinkageLostKg} kg)
+            {totalWriteOffLosses > 0 ? ` · Adj: ${formatCurrency(totalWriteOffLosses)}` : ''}
           </span>
         </div>
 
