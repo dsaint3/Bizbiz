@@ -22,9 +22,11 @@ import {
   BuyerAdvanceRecord,
   BuyerAdvanceMovement,
   BuyerAdvanceCashByLocation,
+  MoneyLocationHistoryEntry,
 } from '../types';
 import { normalizeLegacyNamesInSnapshot } from './legacyNameCleanup';
 import { DEFAULT_LIFETIME_TOTALS, normalizeLifetimeTotals } from './lifetimeTotals';
+import { normalizeLocationHistoryEntries } from './locationHistory';
 
 export const LEGACY_STORAGE_PREFIX = 'chilli_ledger_data_v6';
 export const UNIFIED_STORAGE_KEY = 'chilli_ledger_snapshot_v6';
@@ -66,6 +68,7 @@ export interface PersistedLedgerSnapshot {
   buyerAdvances?: BuyerAdvanceRecord[];
   buyerAdvanceMovements?: BuyerAdvanceMovement[];
   buyerAdvanceCashByLocation?: BuyerAdvanceCashByLocation;
+  moneyLocationHistory?: MoneyLocationHistoryEntry[];
 }
 
 export interface StorageLike {
@@ -102,6 +105,7 @@ const LEGACY_KEYS = [
   'buyerAdvances',
   'buyerAdvanceMovements',
   'buyerAdvanceCashByLocation',
+  'moneyLocationHistory',
 ] as const;
 
 export const DEFAULT_LOAN_CASH_BY_LOCATION: LoanCashByLocation = {
@@ -195,6 +199,7 @@ export function createEmptyLedgerSnapshot(
     buyerAdvances: [],
     buyerAdvanceMovements: [],
     buyerAdvanceCashByLocation: { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION },
+    moneyLocationHistory: [],
   };
 }
 
@@ -342,6 +347,7 @@ export function normalizeLedgerSnapshot(
         WALLET: clampAdv(src.WALLET, typeof raw.walletBalance === 'number' ? raw.walletBalance : 0, loan.WALLET),
       };
     })(),
+    moneyLocationHistory: normalizeLocationHistoryEntries(raw.moneyLocationHistory),
   };
   return normalizeLegacyNamesInSnapshot(normalized);
 }
@@ -381,7 +387,8 @@ export function isValidLedgerSnapshot(data: unknown): data is PersistedLedgerSna
     (candidate.buyerAdvances === undefined || Array.isArray(candidate.buyerAdvances)) &&
     (candidate.buyerAdvanceMovements === undefined || Array.isArray(candidate.buyerAdvanceMovements)) &&
     (candidate.buyerAdvanceCashByLocation === undefined ||
-      (typeof candidate.buyerAdvanceCashByLocation === 'object' && candidate.buyerAdvanceCashByLocation !== null))
+      (typeof candidate.buyerAdvanceCashByLocation === 'object' && candidate.buyerAdvanceCashByLocation !== null)) &&
+    (candidate.moneyLocationHistory === undefined || Array.isArray(candidate.moneyLocationHistory))
   );
 }
 
@@ -531,6 +538,10 @@ export function readSnapshotFromLocalStorage(
         'buyerAdvanceCashByLocation',
         fallbackDefaults.buyerAdvanceCashByLocation ?? { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION }
       ),
+      moneyLocationHistory: readKey(
+        'moneyLocationHistory',
+        fallbackDefaults.moneyLocationHistory ?? []
+      ),
     };
 
     return isValidLedgerSnapshot(assembled) ? normalizeLedgerSnapshot(assembled) : null;
@@ -607,6 +618,10 @@ export function writeSnapshotToLocalStorage(
     storage.setItem(
       `${LEGACY_STORAGE_PREFIX}_buyerAdvanceCashByLocation`,
       JSON.stringify(snapshot.buyerAdvanceCashByLocation ?? DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION)
+    );
+    storage.setItem(
+      `${LEGACY_STORAGE_PREFIX}_moneyLocationHistory`,
+      JSON.stringify(snapshot.moneyLocationHistory ?? [])
     );
     return true;
   } catch (err) {

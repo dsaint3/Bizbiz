@@ -479,3 +479,76 @@ export interface ManualMarketRateEntry {
   updatedAt: string;
 }
 
+export type AuditMoneyLocation = MoneyLocation | 'HELD_UP';
+
+export type LocationHistorySourceType =
+  | 'PURCHASE'
+  | 'PURCHASE_BILL'
+  | 'PURCHASE_EDIT'
+  | 'PURCHASE_DELETE'
+  | 'FARMER_SETTLEMENT'
+  | 'OPENING_PAYABLE_DELETE'
+  | 'SALE'
+  | 'SALE_EDIT'
+  | 'SALE_DELETE'
+  | 'CREDIT_COLLECTION'
+  | 'OPENING_CREDIT_DELETE'
+  | 'EXPENSE'
+  | 'SPOILAGE_DISPOSAL_FEE'
+  | 'EXPENSE_EDIT'
+  | 'EXPENSE_DELETE'
+  | 'CAPITAL_IN'
+  | 'CAPITAL_IN_EDIT'
+  | 'CAPITAL_IN_DELETE'
+  | 'CAPITAL_OUT'
+  | 'CAPITAL_OUT_EDIT'
+  | 'CAPITAL_OUT_DELETE'
+  | 'TRANSFER_OUT'
+  | 'TRANSFER_IN'
+  | 'TRANSFER_EDIT'
+  | 'TRANSFER_DELETE'
+  | 'PROFIT_PAYOUT'
+  | 'PROFIT_PAYOUT_EDIT'
+  | 'PROFIT_PAYOUT_DELETE'
+  | 'LOAN_ALLOCATION'
+  | 'LOAN_REPAYMENT'
+  | 'LOAN_EDIT'
+  | 'LOAN_DELETE'
+  | 'LENT_OUT'
+  | 'LENT_RECOVERY'
+  | 'LENT_DELETE'
+  | 'HELD_UP_WRITE_OFF'
+  | 'BUYER_ADVANCE_IN'
+  | 'BUYER_ADVANCE_EDIT'
+  | 'BUYER_ADVANCE_DELETE'
+  | 'MANUAL_OVERRIDE'
+  | 'DEV_STOCK_PURCHASE'
+  | 'DEMO_RESET'
+  | 'FULL_RESET';
+
+export interface MoneyLocationHistoryEntry {
+  id: string;
+  timestamp: number;
+  createdAt: string;
+  date: string;
+  time: string;
+  location: AuditMoneyLocation;
+  actionType: LocationHistorySourceType;
+  actionLabel: string;
+  linkedId?: string;
+  linkedLabel?: string;
+  description: string;
+  amountDelta: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  ownCashDelta?: number;
+  loanMoneyDelta?: number;
+  buyerAdvanceDelta?: number;
+  ownCashBefore?: number;
+  ownCashAfter?: number;
+  loanMoneyBefore?: number;
+  loanMoneyAfter?: number;
+  buyerAdvanceBefore?: number;
+  buyerAdvanceAfter?: number;
+  cashSplitSummary?: string;
+}

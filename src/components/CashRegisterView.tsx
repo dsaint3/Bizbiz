@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { useChili } from '../context/ChiliContext';
 import { formatCurrency } from '../utils/tradingMath';
-import { CashTransaction, LoanMovement, MoneyLocation, MoneyTransfer } from '../types';
+import { AuditMoneyLocation, CashTransaction, LoanMovement, MoneyLocation, MoneyTransfer } from '../types';
 import { ALL_MONEY_LOCATIONS, EXPENSE_CATEGORIES, MONEY_LOCATION_LABELS, channelToLocation, getOwnCashAtLocation, roundMoney } from '../utils/treasuryMath';
 import { buildEodBackupFilename } from '../utils/ledgerStorage';
 import { formatTime24h, formatTransferSnapshotLine, sortRecordsNewestFirst } from '../utils/recordsFeed';
 import { handleFocusCenterScroll } from '../utils/scrollHelpers';
 import { MoneyLocationModal } from './MoneyLocationModal';
+import { LocationHistoryModal } from './LocationHistoryModal';
 import { DailyExpenseModal } from './DailyExpenseModal';
 import { EditEntryModal, EditableLedgerEntry } from './EditEntryModal';
 import { LoansModal } from './LoansModal';
@@ -28,6 +29,7 @@ import {
   CalendarClock,
   Briefcase,
   RotateCcw,
+  History,
 } from 'lucide-react';
 
 type CashRegisterDeleteTarget =
@@ -61,6 +63,7 @@ export const CashRegisterView: React.FC = () => {
     heldUpBalance,
     lentLoans,
     dailyCashHistory,
+    moneyLocationHistory,
     recordCashExpense,
     deleteCashExpense,
     recordCapitalInjection,
@@ -83,6 +86,7 @@ export const CashRegisterView: React.FC = () => {
   const [isLoansOpen, setIsLoansOpen] = useState(false);
   const [loansInitialTab, setLoansInitialTab] = useState<'BORROWED' | 'LENT_OUT'>('BORROWED');
   const [isBuyerAdvanceOpen, setIsBuyerAdvanceOpen] = useState(false);
+  const [historyModalLocation, setHistoryModalLocation] = useState<AuditMoneyLocation | 'ALL' | null>(null);
 
   // Opened Money Location modal (hosts Send & Fill actions inside each location)
   const [openedLocation, setOpenedLocation] = useState<MoneyLocation | null>(null);
@@ -144,6 +148,20 @@ export const CashRegisterView: React.FC = () => {
     () => sortRecordsNewestFirst(moneyTransfers),
     [moneyTransfers]
   );
+  const locationHistoryCounts = useMemo(() => {
+    const counts: Record<AuditMoneyLocation, number> = {
+      DRAWER: 0,
+      BANK: 0,
+      WALLET: 0,
+      HELD_UP: 0,
+    };
+    for (const entry of moneyLocationHistory) {
+      if (entry.location in counts) {
+        counts[entry.location] += 1;
+      }
+    }
+    return counts;
+  }, [moneyLocationHistory]);
 
   const buildTransferForTx = (tx: CashTransaction): MoneyTransfer => {
     const existing = moneyTransfers.find((t) => t.id === tx.relatedEntityId || t.id === tx.id);
@@ -665,55 +683,68 @@ export const CashRegisterView: React.FC = () => {
           const ownBal = getOwnCashAtLocation(drawerCash, loanBal, advBal);
           return (
             <div
-              role="button"
-              tabIndex={0}
               data-testid="location-card-DRAWER"
-              onClick={() => openLocationModal('DRAWER', 'SEND')}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  openLocationModal('DRAWER', 'SEND');
-                }
-              }}
-              className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-emerald-500/50 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
+              className="bg-slate-900 border border-slate-800 hover:border-emerald-500/50 rounded-xl p-3.5 transition-colors flex flex-col justify-between"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Banknote className="w-4 h-4 text-emerald-400" />
-                  <span className="text-sm font-bold text-white">Drawer</span>
-                </div>
-                <span className="text-[11px] font-semibold text-emerald-400 group-hover:underline">
-                  Send / Fill →
-                </span>
-              </div>
-              <div
-                data-testid="balance-DRAWER"
-                className="text-2xl font-bold text-emerald-400 font-mono mt-1.5 tabular-nums"
+              <button
+                type="button"
+                data-testid="open-location-DRAWER"
+                onClick={() => openLocationModal('DRAWER', 'SEND')}
+                className="w-full text-left cursor-pointer group focus:outline-none"
               >
-                {formatCurrency(drawerCash)}
-              </div>
-              <div className="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums">
-                <span data-testid="own-cash-DRAWER" className="text-slate-300">
-                  Own Cash: <strong className="text-white">{formatCurrency(ownBal)}</strong>
-                </span>
-                <span
-                  data-testid="loan-cash-DRAWER"
-                  className={
-                    loanBal > 0
-                      ? 'px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 font-semibold'
-                      : 'text-slate-500'
-                  }
-                >
-                  Loan Money: {formatCurrency(loanBal)}
-                </span>
-                {advBal > 0 && (
-                  <span
-                    data-testid="adv-cash-DRAWER"
-                    className="px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/60 text-cyan-300 font-semibold"
-                  >
-                    Buyer Adv: {formatCurrency(advBal)}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Banknote className="w-4 h-4 text-emerald-400" />
+                    <span className="text-sm font-bold text-white">Drawer</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-emerald-400 group-hover:underline">
+                    Send / Fill →
                   </span>
-                )}
+                </div>
+                <div
+                  data-testid="balance-DRAWER"
+                  className="text-2xl font-bold text-emerald-400 font-mono mt-1.5 tabular-nums"
+                >
+                  {formatCurrency(drawerCash)}
+                </div>
+                <div className="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums">
+                  <span data-testid="own-cash-DRAWER" className="text-slate-300">
+                    Own Cash: <strong className="text-white">{formatCurrency(ownBal)}</strong>
+                  </span>
+                  <span
+                    data-testid="loan-cash-DRAWER"
+                    className={
+                      loanBal > 0
+                        ? 'text-amber-300 font-semibold'
+                        : 'text-slate-500'
+                    }
+                  >
+                    Loan Money: {formatCurrency(loanBal)}
+                  </span>
+                  {advBal > 0 && (
+                    <span
+                      data-testid="adv-cash-DRAWER"
+                      className="text-cyan-300 font-semibold"
+                    >
+                      Buyer Adv: {formatCurrency(advBal)}
+                    </span>
+                  )}
+                </div>
+              </button>
+              <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  {locationHistoryCounts.DRAWER} logged
+                </span>
+                <button
+                  type="button"
+                  data-testid="history-btn-DRAWER"
+                  onClick={() => setHistoryModalLocation('DRAWER')}
+                  aria-label="View Drawer balance history"
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <History className="w-3 h-3 text-emerald-400" />
+                  <span>History</span>
+                </button>
               </div>
             </div>
           );
@@ -726,55 +757,68 @@ export const CashRegisterView: React.FC = () => {
           const ownBal = getOwnCashAtLocation(bankBalance, loanBal, advBal);
           return (
             <div
-              role="button"
-              tabIndex={0}
               data-testid="location-card-BANK"
-              onClick={() => openLocationModal('BANK', 'SEND')}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  openLocationModal('BANK', 'SEND');
-                }
-              }}
-              className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-blue-500/50 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
+              className="bg-slate-900 border border-slate-800 hover:border-blue-500/50 rounded-xl p-3.5 transition-colors flex flex-col justify-between"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Landmark className="w-4 h-4 text-blue-400" />
-                  <span className="text-sm font-bold text-white">Bank Account</span>
-                </div>
-                <span className="text-[11px] font-semibold text-blue-400 group-hover:underline">
-                  Send / Fill →
-                </span>
-              </div>
-              <div
-                data-testid="balance-BANK"
-                className="text-2xl font-bold text-blue-400 font-mono mt-1.5 tabular-nums"
+              <button
+                type="button"
+                data-testid="open-location-BANK"
+                onClick={() => openLocationModal('BANK', 'SEND')}
+                className="w-full text-left cursor-pointer group focus:outline-none"
               >
-                {formatCurrency(bankBalance)}
-              </div>
-              <div className="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums">
-                <span data-testid="own-cash-BANK" className="text-slate-300">
-                  Own Cash: <strong className="text-white">{formatCurrency(ownBal)}</strong>
-                </span>
-                <span
-                  data-testid="loan-cash-BANK"
-                  className={
-                    loanBal > 0
-                      ? 'px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 font-semibold'
-                      : 'text-slate-500'
-                  }
-                >
-                  Loan Money: {formatCurrency(loanBal)}
-                </span>
-                {advBal > 0 && (
-                  <span
-                    data-testid="adv-cash-BANK"
-                    className="px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/60 text-cyan-300 font-semibold"
-                  >
-                    Buyer Adv: {formatCurrency(advBal)}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Landmark className="w-4 h-4 text-blue-400" />
+                    <span className="text-sm font-bold text-white">Bank Account</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-blue-400 group-hover:underline">
+                    Send / Fill →
                   </span>
-                )}
+                </div>
+                <div
+                  data-testid="balance-BANK"
+                  className="text-2xl font-bold text-blue-400 font-mono mt-1.5 tabular-nums"
+                >
+                  {formatCurrency(bankBalance)}
+                </div>
+                <div className="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums">
+                  <span data-testid="own-cash-BANK" className="text-slate-300">
+                    Own Cash: <strong className="text-white">{formatCurrency(ownBal)}</strong>
+                  </span>
+                  <span
+                    data-testid="loan-cash-BANK"
+                    className={
+                      loanBal > 0
+                        ? 'text-amber-300 font-semibold'
+                        : 'text-slate-500'
+                    }
+                  >
+                    Loan Money: {formatCurrency(loanBal)}
+                  </span>
+                  {advBal > 0 && (
+                    <span
+                      data-testid="adv-cash-BANK"
+                      className="text-cyan-300 font-semibold"
+                    >
+                      Buyer Adv: {formatCurrency(advBal)}
+                    </span>
+                  )}
+                </div>
+              </button>
+              <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  {locationHistoryCounts.BANK} logged
+                </span>
+                <button
+                  type="button"
+                  data-testid="history-btn-BANK"
+                  onClick={() => setHistoryModalLocation('BANK')}
+                  aria-label="View Bank Account balance history"
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <History className="w-3 h-3 text-blue-400" />
+                  <span>History</span>
+                </button>
               </div>
             </div>
           );
@@ -787,55 +831,68 @@ export const CashRegisterView: React.FC = () => {
           const ownBal = getOwnCashAtLocation(walletBalance, loanBal, advBal);
           return (
             <div
-              role="button"
-              tabIndex={0}
               data-testid="location-card-WALLET"
-              onClick={() => openLocationModal('WALLET', 'SEND')}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  openLocationModal('WALLET', 'SEND');
-                }
-              }}
-              className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-violet-500/50 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
+              className="bg-slate-900 border border-slate-800 hover:border-violet-500/50 rounded-xl p-3.5 transition-colors flex flex-col justify-between"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Wallet className="w-4 h-4 text-violet-400" />
-                  <span className="text-sm font-bold text-white">Wallet</span>
-                </div>
-                <span className="text-[11px] font-semibold text-violet-400 group-hover:underline">
-                  Send / Fill →
-                </span>
-              </div>
-              <div
-                data-testid="balance-WALLET"
-                className="text-2xl font-bold text-violet-400 font-mono mt-1.5 tabular-nums"
+              <button
+                type="button"
+                data-testid="open-location-WALLET"
+                onClick={() => openLocationModal('WALLET', 'SEND')}
+                className="w-full text-left cursor-pointer group focus:outline-none"
               >
-                {formatCurrency(walletBalance)}
-              </div>
-              <div className="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums">
-                <span data-testid="own-cash-WALLET" className="text-slate-300">
-                  Own Cash: <strong className="text-white">{formatCurrency(ownBal)}</strong>
-                </span>
-                <span
-                  data-testid="loan-cash-WALLET"
-                  className={
-                    loanBal > 0
-                      ? 'px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 font-semibold'
-                      : 'text-slate-500'
-                  }
-                >
-                  Loan Money: {formatCurrency(loanBal)}
-                </span>
-                {advBal > 0 && (
-                  <span
-                    data-testid="adv-cash-WALLET"
-                    className="px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/60 text-cyan-300 font-semibold"
-                  >
-                    Buyer Adv: {formatCurrency(advBal)}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Wallet className="w-4 h-4 text-violet-400" />
+                    <span className="text-sm font-bold text-white">Wallet</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-violet-400 group-hover:underline">
+                    Send / Fill →
                   </span>
-                )}
+                </div>
+                <div
+                  data-testid="balance-WALLET"
+                  className="text-2xl font-bold text-violet-400 font-mono mt-1.5 tabular-nums"
+                >
+                  {formatCurrency(walletBalance)}
+                </div>
+                <div className="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums">
+                  <span data-testid="own-cash-WALLET" className="text-slate-300">
+                    Own Cash: <strong className="text-white">{formatCurrency(ownBal)}</strong>
+                  </span>
+                  <span
+                    data-testid="loan-cash-WALLET"
+                    className={
+                      loanBal > 0
+                        ? 'text-amber-300 font-semibold'
+                        : 'text-slate-500'
+                    }
+                  >
+                    Loan Money: {formatCurrency(loanBal)}
+                  </span>
+                  {advBal > 0 && (
+                    <span
+                      data-testid="adv-cash-WALLET"
+                      className="text-cyan-300 font-semibold"
+                    >
+                      Buyer Adv: {formatCurrency(advBal)}
+                    </span>
+                  )}
+                </div>
+              </button>
+              <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  {locationHistoryCounts.WALLET} logged
+                </span>
+                <button
+                  type="button"
+                  data-testid="history-btn-WALLET"
+                  onClick={() => setHistoryModalLocation('WALLET')}
+                  aria-label="View Wallet balance history"
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <History className="w-3 h-3 text-violet-400" />
+                  <span>History</span>
+                </button>
               </div>
             </div>
           );
@@ -843,42 +900,54 @@ export const CashRegisterView: React.FC = () => {
 
         {/* Held Up (Money Lent Out) */}
         <div
-          role="button"
-          tabIndex={0}
           data-testid="location-card-HELD_UP"
-          onClick={() => {
-            setLoansInitialTab('LENT_OUT');
-            setIsLoansOpen(true);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
+          className="bg-slate-900 border border-amber-500/35 hover:border-amber-400/70 rounded-xl p-3.5 transition-colors flex flex-col justify-between"
+        >
+          <button
+            type="button"
+            data-testid="open-location-HELD_UP"
+            onClick={() => {
               setLoansInitialTab('LENT_OUT');
               setIsLoansOpen(true);
-            }
-          }}
-          className="bg-slate-900 hover:bg-slate-900/80 border border-amber-500/35 hover:border-amber-400/70 rounded-xl p-3.5 transition-colors cursor-pointer group text-left"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <HandCoins className="w-4 h-4 text-amber-400" />
-              <span className="text-sm font-bold text-white">Held Up</span>
-            </div>
-            <span className="text-[11px] font-semibold text-amber-300 group-hover:underline">
-              Give / Recover →
-            </span>
-          </div>
-          <div
-            data-testid="balance-HELD_UP"
-            className="text-2xl font-bold text-amber-400 font-mono mt-1.5 tabular-nums"
+            }}
+            className="w-full text-left cursor-pointer group focus:outline-none"
           >
-            {formatCurrency(heldUpBalance)}
-          </div>
-          <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 text-[11px] font-mono">
-            <span className="text-slate-400">Money Lent Out</span>
-            <span className="text-amber-300 font-semibold">
-              {activeLentLoans.length} active
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <HandCoins className="w-4 h-4 text-amber-400" />
+                <span className="text-sm font-bold text-white">Held Up</span>
+              </div>
+              <span className="text-[11px] font-semibold text-amber-300 group-hover:underline">
+                Give / Recover →
+              </span>
+            </div>
+            <div
+              data-testid="balance-HELD_UP"
+              className="text-2xl font-bold text-amber-400 font-mono mt-1.5 tabular-nums"
+            >
+              {formatCurrency(heldUpBalance)}
+            </div>
+            <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 text-[11px] font-mono">
+              <span className="text-slate-400">Money Lent Out</span>
+              <span className="text-amber-300 font-semibold">
+                {activeLentLoans.length} active
+              </span>
+            </div>
+          </button>
+          <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+              {locationHistoryCounts.HELD_UP} logged
             </span>
+            <button
+              type="button"
+              data-testid="history-btn-HELD_UP"
+              onClick={() => setHistoryModalLocation('HELD_UP')}
+              aria-label="View Held Up balance history"
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <History className="w-3 h-3 text-amber-400" />
+              <span>History</span>
+            </button>
           </div>
         </div>
       </div>
@@ -948,6 +1017,15 @@ export const CashRegisterView: React.FC = () => {
             >
               <CalendarClock className="w-3 h-3" />
               <span>Daily Cash History ({dailyCashHistory.length})</span>
+            </button>
+            <button
+              type="button"
+              data-testid="daybook-open-location-history-btn"
+              onClick={() => setHistoryModalLocation('ALL')}
+              className="px-2.5 py-1.5 rounded transition-colors cursor-pointer flex items-center gap-1 text-slate-200 hover:bg-slate-700"
+            >
+              <History className="w-3 h-3 text-emerald-400" />
+              <span>Location History ({moneyLocationHistory.length})</span>
             </button>
           </div>
         </div>
@@ -2054,6 +2132,18 @@ export const CashRegisterView: React.FC = () => {
         location={openedLocation}
         initialMode={openedLocationMode}
         onClose={() => setOpenedLocation(null)}
+        onOpenHistory={(loc) => setHistoryModalLocation(loc)}
+      />
+
+      {/* Per-Location Money Audit History Modal */}
+      <LocationHistoryModal
+        isOpen={historyModalLocation !== null}
+        initialLocation={historyModalLocation || 'ALL'}
+        onClose={() => setHistoryModalLocation(null)}
+        onOpenLocationTransfer={(loc) => {
+          setHistoryModalLocation(null);
+          openLocationModal(loc, 'SEND');
+        }}
       />
 
       {/* Standalone External Loans & Held Up Modal */}

@@ -29,6 +29,7 @@ import {
   BuyerAdvanceCashByLocation,
   BuyerAdvanceRecord,
   BuyerAdvanceMovement,
+  MoneyLocationHistoryEntry,
 } from '../types';
 import {
   INITIAL_VARIETIES,
@@ -162,6 +163,13 @@ import {
   applyBuyerCreditWriteOff,
 } from '../utils/openingCredits';
 import { deleteStockBatchSafely } from '../utils/developerStock';
+import {
+  LocationBucketSnapshot,
+  LocationHistoryTransitionMeta,
+  captureBucketSnapshot,
+  diffBucketSnapshotsToHistoryEntries,
+  normalizeLocationHistoryEntries,
+} from '../utils/locationHistory';
 
 function formatTime24(dateObj: Date = new Date()): string {
   const hh = String(dateObj.getHours()).padStart(2, '0');
@@ -199,6 +207,7 @@ interface ChiliContextType {
   lifetimeTotals: PreservedLifetimeTotals;
   allTimeLifetimeTotals: PreservedLifetimeTotals;
   dailyCashHistory: DailyCashHistoryEntry[];
+  moneyLocationHistory: MoneyLocationHistoryEntry[];
   todayDate: string;
 
   // Derived metrics
@@ -703,6 +712,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       buyerAdvanceCashByLocation: { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION },
       developerOverrides: { ...DEFAULT_DEVELOPER_OVERRIDES },
       lifetimeTotals: { ...DEFAULT_LIFETIME_TOTALS },
+      moneyLocationHistory: [] as MoneyLocationHistoryEntry[],
     }),
     []
   );
@@ -810,6 +820,9 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [storedDailyCashHistory, setStoredDailyCashHistory] = useState<DailyCashHistoryEntry[]>(
     () => initialSeedOrEmpty.dailyCashHistory ?? []
   );
+  const [moneyLocationHistory, setMoneyLocationHistory] = useState<MoneyLocationHistoryEntry[]>(
+    () => initialSeedOrEmpty.moneyLocationHistory ?? []
+  );
 
   // Guard flags: never overwrite IndexedDB until initial IDB hydration finishes,
   // never overwrite live user mutations during async hydration, and never re-write while wiped.
@@ -822,6 +835,46 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (isWipedRef.current) {
       isWipedRef.current = false;
       setLedgerWipedFlag(false);
+    }
+  };
+
+  const currentBucketSnap = (): LocationBucketSnapshot =>
+    captureBucketSnapshot({
+      drawerCash,
+      bankBalance,
+      walletBalance,
+      heldUpBalance,
+      loanCashByLocation,
+      buyerAdvanceCashByLocation,
+    });
+
+  const recordBucketTransition = (
+    before: LocationBucketSnapshot,
+    afterInput: {
+      drawerCash: number;
+      bankBalance: number;
+      walletBalance: number;
+      heldUpBalance?: number;
+      loanCashByLocation?: Partial<LoanCashByLocation>;
+      buyerAdvanceCashByLocation?: Partial<BuyerAdvanceCashByLocation>;
+    },
+    meta: LocationHistoryTransitionMeta
+  ) => {
+    const after = captureBucketSnapshot({
+      drawerCash: afterInput.drawerCash,
+      bankBalance: afterInput.bankBalance,
+      walletBalance: afterInput.walletBalance,
+      heldUpBalance:
+        typeof afterInput.heldUpBalance === 'number'
+          ? afterInput.heldUpBalance
+          : before.heldUpBalance,
+      loanCashByLocation: afterInput.loanCashByLocation ?? before.loanCashByLocation,
+      buyerAdvanceCashByLocation:
+        afterInput.buyerAdvanceCashByLocation ?? before.buyerAdvanceCashByLocation,
+    });
+    const newEntries = diffBucketSnapshotsToHistoryEntries(before, after, meta);
+    if (newEntries.length > 0) {
+      setMoneyLocationHistory((prev) => [...newEntries.reverse(), ...prev]);
     }
   };
 
@@ -872,6 +925,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         );
         setLifetimeTotalsState(normalizeLifetimeTotals(snapshot.lifetimeTotals));
         setStoredDailyCashHistory(snapshot.dailyCashHistory ?? []);
+        setMoneyLocationHistory(snapshot.moneyLocationHistory ?? []);
         writeSnapshotToLocalStorage(snapshot);
       }
 
@@ -944,6 +998,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       developerOverrides,
       lifetimeTotals,
       dailyCashHistory,
+      moneyLocationHistory,
     };
 
     writeSnapshotToLocalStorage(snapshot);
@@ -977,6 +1032,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     developerOverrides,
     lifetimeTotals,
     dailyCashHistory,
+    moneyLocationHistory,
   ]);
 
   // Derived Calculations
@@ -1646,6 +1702,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
 
     if (actualCashPaid > 0 && loc && channel) {
+      const beforeSnap = currentBucketSnap();
       if (nextAdvState) {
         setDrawerCash(nextAdvState.balances.DRAWER);
         setBankBalance(nextAdvState.balances.BANK);
@@ -1655,20 +1712,67 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (nextAdvState.buyerAdvanceCashByLocation) {
           setBuyerAdvanceCashByLocation(nextAdvState.buyerAdvanceCashByLocation);
         }
+        recordBucketTransition(
+          beforeSnap,
+          {
+            drawerCash: nextAdvState.balances.DRAWER,
+            bankBalance: nextAdvState.balances.BANK,
+            walletBalance: nextAdvState.balances.WALLET,
+            buyerAdvanceCashByLocation: nextAdvState.buyerAdvanceCashByLocation,
+          },
+          {
+            actionType: 'PURCHASE',
+            actionLabel: 'Farmer Purchase (Advance Fund)',
+            linkedId: newPurchase.id,
+            linkedLabel: newPurchase.invoiceNo,
+            description: `Purchase from ${resolvedFarmerName} (${netWeightKg} kg ${variety.name}) paid via Buyer Advance`,
+            timestamp: baseTs,
+            createdAt: nowIso,
+            date: currentDay,
+            time: timeLabel,
+          }
+        );
       } else {
-        if (loc === 'DRAWER') {
-          setDrawerCash((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
-        } else if (loc === 'BANK') {
-          setBankBalance((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
-        } else {
-          setWalletBalance((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
-        }
+        const nextDrawer =
+          loc === 'DRAWER' ? roundMoney(Math.max(0, drawerCash - actualCashPaid)) : drawerCash;
+        const nextBank =
+          loc === 'BANK' ? roundMoney(Math.max(0, bankBalance - actualCashPaid)) : bankBalance;
+        const nextWallet =
+          loc === 'WALLET' ? roundMoney(Math.max(0, walletBalance - actualCashPaid)) : walletBalance;
+        const nextLoanCash =
+          loanMoneyPaid > 0
+            ? {
+                ...loanCashByLocation,
+                [loc]: roundMoney(Math.max(0, (loanCashByLocation[loc] || 0) - loanMoneyPaid)),
+              }
+            : loanCashByLocation;
+
+        setDrawerCash(nextDrawer);
+        setBankBalance(nextBank);
+        setWalletBalance(nextWallet);
         if (loanMoneyPaid > 0) {
-          setLoanCashByLocation((prev) => ({
-            ...prev,
-            [loc!]: roundMoney(Math.max(0, (prev[loc!] || 0) - loanMoneyPaid)),
-          }));
+          setLoanCashByLocation(nextLoanCash);
         }
+        recordBucketTransition(
+          beforeSnap,
+          {
+            drawerCash: nextDrawer,
+            bankBalance: nextBank,
+            walletBalance: nextWallet,
+            loanCashByLocation: nextLoanCash,
+          },
+          {
+            actionType: 'PURCHASE',
+            actionLabel: 'Farmer Purchase',
+            linkedId: newPurchase.id,
+            linkedLabel: newPurchase.invoiceNo,
+            description: `Purchase from ${resolvedFarmerName} (${netWeightKg} kg ${variety.name})`,
+            timestamp: baseTs,
+            createdAt: nowIso,
+            date: currentDay,
+            time: timeLabel,
+          }
+        );
       }
 
       const sacksText = cleanBagsCount > 0 ? `${cleanBagsCount} sacks / ` : '';
@@ -2041,6 +2145,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     if (actualCashPaid > 0 && loc) {
+      const beforeSnap = currentBucketSnap();
       if (buyerAdvanceUsed) {
         setDrawerCash(workingAdvState.balances.DRAWER);
         setBankBalance(workingAdvState.balances.BANK);
@@ -2048,20 +2153,66 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setBuyerAdvances(workingAdvState.buyerAdvances);
         setBuyerAdvanceMovements(workingAdvState.buyerAdvanceMovements);
         setBuyerAdvanceCashByLocation(workingAdvState.buyerAdvanceCashByLocation);
+        recordBucketTransition(
+          beforeSnap,
+          {
+            drawerCash: workingAdvState.balances.DRAWER,
+            bankBalance: workingAdvState.balances.BANK,
+            walletBalance: workingAdvState.balances.WALLET,
+            buyerAdvanceCashByLocation: workingAdvState.buyerAdvanceCashByLocation,
+          },
+          {
+            actionType: 'PURCHASE_BILL',
+            actionLabel: 'Purchase Voucher (Advance Fund)',
+            linkedId: newPurchases[0]?.id,
+            linkedLabel: billCode,
+            description: `${newPurchases.length}-item purchase bill from ${resolvedFarmerName} (${billCode})`,
+            timestamp: baseTs,
+            createdAt: nowIso,
+            date: currentDay,
+            time: timeLabel,
+          }
+        );
       } else {
-        if (loc === 'DRAWER') {
-          setDrawerCash((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
-        } else if (loc === 'BANK') {
-          setBankBalance((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
-        } else {
-          setWalletBalance((prev) => roundMoney(Math.max(0, prev - actualCashPaid)));
-        }
+        const nextDrawer =
+          loc === 'DRAWER' ? roundMoney(Math.max(0, drawerCash - actualCashPaid)) : drawerCash;
+        const nextBank =
+          loc === 'BANK' ? roundMoney(Math.max(0, bankBalance - actualCashPaid)) : bankBalance;
+        const nextWallet =
+          loc === 'WALLET' ? roundMoney(Math.max(0, walletBalance - actualCashPaid)) : walletBalance;
+        const nextLoanCash =
+          totalLoanMoneyPaid > 0
+            ? {
+                ...loanCashByLocation,
+                [loc]: roundMoney(Math.max(0, (loanCashByLocation[loc] || 0) - totalLoanMoneyPaid)),
+              }
+            : loanCashByLocation;
+        setDrawerCash(nextDrawer);
+        setBankBalance(nextBank);
+        setWalletBalance(nextWallet);
         if (totalLoanMoneyPaid > 0) {
-          setLoanCashByLocation((prev) => ({
-            ...prev,
-            [loc!]: roundMoney(Math.max(0, (prev[loc!] || 0) - totalLoanMoneyPaid)),
-          }));
+          setLoanCashByLocation(nextLoanCash);
         }
+        recordBucketTransition(
+          beforeSnap,
+          {
+            drawerCash: nextDrawer,
+            bankBalance: nextBank,
+            walletBalance: nextWallet,
+            loanCashByLocation: nextLoanCash,
+          },
+          {
+            actionType: 'PURCHASE_BILL',
+            actionLabel: 'Purchase Voucher',
+            linkedId: newPurchases[0]?.id,
+            linkedLabel: billCode,
+            description: `${newPurchases.length}-item purchase bill from ${resolvedFarmerName} (${billCode})`,
+            timestamp: baseTs,
+            createdAt: nowIso,
+            date: currentDay,
+            time: timeLabel,
+          }
+        );
       }
       if (newTxs.length > 0) {
         setCashTransactions((prev) => [...newTxs.reverse(), ...prev]);
@@ -2084,6 +2235,8 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Action: Edit existing Farmer Purchase and recalculate stock, cash, payables & profit
   const updateFarmerPurchase = (input: PurchaseEditInput) => {
+    const beforeSnap = currentBucketSnap();
+    const existingPur = farmerPurchases.find((p) => p.id === input.id);
     const res = applyPurchaseEdit(
       {
         varieties,
@@ -2125,11 +2278,32 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (res.nextState.buyerAdvanceCashByLocation) {
       setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
     }
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.drawerCash,
+        bankBalance: res.nextState.bankBalance,
+        walletBalance: res.nextState.walletBalance,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+        buyerAdvanceCashByLocation: res.nextState.buyerAdvanceCashByLocation,
+      },
+      {
+        actionType: 'PURCHASE_EDIT',
+        actionLabel: 'Purchase Edit',
+        linkedId: input.id,
+        linkedLabel: existingPur?.invoiceNo || input.id,
+        description: `Updated purchase from ${input.farmerName || existingPur?.farmerName || 'Farmer'}`,
+        isEdit: true,
+        normalDirection: 'OUTFLOW',
+      }
+    );
     return { success: true, message: res.message };
   };
 
   // Action: Delete existing Farmer Purchase
   const deleteFarmerPurchase = (purchaseId: string) => {
+    const beforeSnap = currentBucketSnap();
+    const existingPur = farmerPurchases.find((p) => p.id === purchaseId);
     const res = applyDeletePurchase(
       {
         varieties,
@@ -2171,11 +2345,30 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (res.nextState.buyerAdvanceCashByLocation) {
       setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
     }
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.drawerCash,
+        bankBalance: res.nextState.bankBalance,
+        walletBalance: res.nextState.walletBalance,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+        buyerAdvanceCashByLocation: res.nextState.buyerAdvanceCashByLocation,
+      },
+      {
+        actionType: 'PURCHASE_DELETE',
+        actionLabel: 'Delete Reversal · Purchase',
+        linkedId: purchaseId,
+        linkedLabel: existingPur?.invoiceNo || purchaseId,
+        description: `Deleted purchase (${existingPur?.farmerName || purchaseId}) and reversed cash paid`,
+      }
+    );
     return { success: true, message: res.message };
   };
 
   // Action: Edit existing Buyer Sale and recalculate stock, credits, cash & profits
   const updateBuyerSale = (input: SaleEditInput) => {
+    const beforeSnap = currentBucketSnap();
+    const existingSale = buyerSales.find((s) => s.id === input.id);
     const res = applySaleEdit(
       {
         varieties,
@@ -2217,11 +2410,32 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (res.nextState.buyerAdvanceCashByLocation) {
       setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
     }
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.drawerCash,
+        bankBalance: res.nextState.bankBalance,
+        walletBalance: res.nextState.walletBalance,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+        buyerAdvanceCashByLocation: res.nextState.buyerAdvanceCashByLocation,
+      },
+      {
+        actionType: 'SALE_EDIT',
+        actionLabel: 'Sale Edit',
+        linkedId: input.id,
+        linkedLabel: existingSale?.invoiceNo || input.id,
+        description: `Updated sale for ${input.buyerName || existingSale?.buyerName || 'Buyer'}`,
+        isEdit: true,
+        normalDirection: 'INFLOW',
+      }
+    );
     return { success: true, message: res.message };
   };
 
   // Action: Delete existing Buyer Sale
   const deleteBuyerSale = (saleId: string) => {
+    const beforeSnap = currentBucketSnap();
+    const existingSale = buyerSales.find((s) => s.id === saleId);
     const res = applyDeleteSale(
       {
         varieties,
@@ -2263,6 +2477,23 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (res.nextState.buyerAdvanceCashByLocation) {
       setBuyerAdvanceCashByLocation(res.nextState.buyerAdvanceCashByLocation);
     }
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.drawerCash,
+        bankBalance: res.nextState.bankBalance,
+        walletBalance: res.nextState.walletBalance,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+        buyerAdvanceCashByLocation: res.nextState.buyerAdvanceCashByLocation,
+      },
+      {
+        actionType: 'SALE_DELETE',
+        actionLabel: 'Delete Reversal · Sale',
+        linkedId: saleId,
+        linkedLabel: existingSale?.invoiceNo || saleId,
+        description: `Deleted sale (${existingSale?.buyerName || saleId}) and reversed cash collected`,
+      }
+    );
     return { success: true, message: res.message };
   };
 
@@ -2322,19 +2553,27 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
     }
 
+    const beforeSnap = currentBucketSnap();
     markActiveLedger();
-    if (paymentMode === 'CASH_DRAWER') {
-      setDrawerCash((prev) => roundMoney(Math.max(0, prev - cleanAmount)));
-    } else if (paymentMode === 'BANK_UPI') {
-      setBankBalance((prev) => roundMoney(Math.max(0, prev - cleanAmount)));
-    } else {
-      setWalletBalance((prev) => roundMoney(Math.max(0, prev - cleanAmount)));
-    }
+    const nextDrawer =
+      paymentMode === 'CASH_DRAWER' ? roundMoney(Math.max(0, drawerCash - cleanAmount)) : drawerCash;
+    const nextBank =
+      paymentMode === 'BANK_UPI' ? roundMoney(Math.max(0, bankBalance - cleanAmount)) : bankBalance;
+    const nextWallet =
+      paymentMode === 'WALLET' ? roundMoney(Math.max(0, walletBalance - cleanAmount)) : walletBalance;
+    const nextLoanCash =
+      split.loanMoneyPaid > 0
+        ? {
+            ...loanCashByLocation,
+            [loc]: roundMoney(Math.max(0, (loanCashByLocation[loc] || 0) - split.loanMoneyPaid)),
+          }
+        : loanCashByLocation;
+
+    setDrawerCash(nextDrawer);
+    setBankBalance(nextBank);
+    setWalletBalance(nextWallet);
     if (split.loanMoneyPaid > 0) {
-      setLoanCashByLocation((prev) => ({
-        ...prev,
-        [loc]: roundMoney(Math.max(0, (prev[loc] || 0) - split.loanMoneyPaid)),
-      }));
+      setLoanCashByLocation(nextLoanCash);
     }
 
     const newRemaining = Math.max(0, roundMoney(remainingDue - cleanAmount));
@@ -2377,6 +2616,26 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       loanMoneyPortion: split.loanMoneyPaid,
     };
     setCashTransactions((prev) => [newTx, ...prev]);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: nextDrawer,
+        bankBalance: nextBank,
+        walletBalance: nextWallet,
+        loanCashByLocation: nextLoanCash,
+      },
+      {
+        actionType: 'FARMER_SETTLEMENT',
+        actionLabel: 'Farmer Pay-Later Settlement',
+        linkedId: purchase.id,
+        linkedLabel: purchase.invoiceNo,
+        description: `Settled ${isFullyPaid ? 'full' : 'partial'} payable to ${purchase.farmerName}`,
+        timestamp: baseTs,
+        createdAt: nowDateObj.toISOString(),
+        date: currentDay,
+        time: formatTime24(nowDateObj),
+      }
+    );
 
     return {
       success: true,
@@ -2673,13 +2932,37 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     // If cash received immediately (non-advance sale), credit to explicitly chosen drawer, bank, or wallet
     if (cashNow > 0 && data.paymentModeForCash) {
-      if (data.paymentModeForCash === 'CASH') {
-        setDrawerCash((prev) => roundMoney(prev + cashNow));
-      } else if (data.paymentModeForCash === 'BANK_UPI') {
-        setBankBalance((prev) => roundMoney(prev + cashNow));
-      } else {
-        setWalletBalance((prev) => roundMoney(prev + cashNow));
-      }
+      const beforeSnap = currentBucketSnap();
+      const nextDrawer =
+        data.paymentModeForCash === 'CASH' ? roundMoney(drawerCash + cashNow) : drawerCash;
+      const nextBank =
+        data.paymentModeForCash === 'BANK_UPI' ? roundMoney(bankBalance + cashNow) : bankBalance;
+      const nextWallet =
+        data.paymentModeForCash === 'WALLET' ? roundMoney(walletBalance + cashNow) : walletBalance;
+
+      setDrawerCash(nextDrawer);
+      setBankBalance(nextBank);
+      setWalletBalance(nextWallet);
+
+      recordBucketTransition(
+        beforeSnap,
+        {
+          drawerCash: nextDrawer,
+          bankBalance: nextBank,
+          walletBalance: nextWallet,
+        },
+        {
+          actionType: 'SALE',
+          actionLabel: 'Buyer Sale Receipt',
+          linkedId: newSale.id,
+          linkedLabel: newSale.invoiceNo,
+          description: `Sale cash received from ${data.buyerName.trim()} (${formatWeight(totalNetKg)} ${varietyName})`,
+          timestamp: baseTs,
+          createdAt: nowIso,
+          date: currentDay,
+          time: timeLabel,
+        }
+      );
 
       setCashTransactions((prev) => [
         {
@@ -2773,22 +3056,43 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     // Deposit to Drawer, Bank, or Wallet
-    if (paymentMode === 'CASH') {
-      setDrawerCash((prev) => roundMoney(prev + appliedAmount));
-    } else if (paymentMode === 'BANK_UPI') {
-      setBankBalance((prev) => roundMoney(prev + appliedAmount));
-    } else {
-      setWalletBalance((prev) => roundMoney(prev + appliedAmount));
-    }
+    const beforeSnap = currentBucketSnap();
+    const nextDrawer = paymentMode === 'CASH' ? roundMoney(drawerCash + appliedAmount) : drawerCash;
+    const nextBank = paymentMode === 'BANK_UPI' ? roundMoney(bankBalance + appliedAmount) : bankBalance;
+    const nextWallet = paymentMode === 'WALLET' ? roundMoney(walletBalance + appliedAmount) : walletBalance;
+    setDrawerCash(nextDrawer);
+    setBankBalance(nextBank);
+    setWalletBalance(nextWallet);
 
     // Add Cash Transaction Log
     const baseTs = nowDateObj.getTime();
+    const timeLabel = formatTime24(nowDateObj);
+    const nowIso = nowDateObj.toISOString();
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: nextDrawer,
+        bankBalance: nextBank,
+        walletBalance: nextWallet,
+      },
+      {
+        actionType: 'CREDIT_COLLECTION',
+        actionLabel: 'Buyer Credit Collection',
+        linkedId: sale.id,
+        linkedLabel: sale.invoiceNo,
+        description: `Collected credit from ${sale.buyerName} (${sale.invoiceNo})`,
+        timestamp: baseTs,
+        createdAt: nowIso,
+        date: currentDay,
+        time: timeLabel,
+      }
+    );
     setCashTransactions((prev) => [
       {
         id: `tx-${baseTs}`,
         date: currentDay,
-        time: formatTime24(nowDateObj),
-        createdAt: nowDateObj.toISOString(),
+        time: timeLabel,
+        createdAt: nowIso,
         timestamp: baseTs,
         type: 'CREDIT_COLLECTION',
         category: 'Buyer Credit Collection',
@@ -3029,6 +3333,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
 
       if (disposalExpenseRes?.nextState) {
+        const beforeSnap = currentBucketSnap();
         setDrawerCash(disposalExpenseRes.nextState.balances.DRAWER);
         setBankBalance(disposalExpenseRes.nextState.balances.BANK);
         setWalletBalance(disposalExpenseRes.nextState.balances.WALLET);
@@ -3036,6 +3341,26 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setLoanCashByLocation(disposalExpenseRes.nextState.loanCashByLocation);
         }
         setCashTransactions(disposalExpenseRes.nextState.cashTransactions);
+        recordBucketTransition(
+          beforeSnap,
+          {
+            drawerCash: disposalExpenseRes.nextState.balances.DRAWER,
+            bankBalance: disposalExpenseRes.nextState.balances.BANK,
+            walletBalance: disposalExpenseRes.nextState.balances.WALLET,
+            loanCashByLocation: disposalExpenseRes.nextState.loanCashByLocation,
+          },
+          {
+            actionType: 'SPOILAGE_DISPOSAL_FEE',
+            actionLabel: 'Spoilage Disposal Fee',
+            linkedId: `sp-${baseTs}`,
+            linkedLabel: input.itemName,
+            description: `Spoilage disposal fee for ${input.itemName} (${formatWeight(clampedWeightKg)})`,
+            timestamp: baseTs,
+            createdAt: nowIso,
+            date: currentDay,
+            time: timeLabel,
+          }
+        );
       }
 
       const newLog: ShrinkageLog = {
@@ -3102,6 +3427,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     if (disposalExpenseRes?.nextState) {
+      const beforeSnap = currentBucketSnap();
       setDrawerCash(disposalExpenseRes.nextState.balances.DRAWER);
       setBankBalance(disposalExpenseRes.nextState.balances.BANK);
       setWalletBalance(disposalExpenseRes.nextState.balances.WALLET);
@@ -3109,6 +3435,26 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setLoanCashByLocation(disposalExpenseRes.nextState.loanCashByLocation);
       }
       setCashTransactions(disposalExpenseRes.nextState.cashTransactions);
+      recordBucketTransition(
+        beforeSnap,
+        {
+          drawerCash: disposalExpenseRes.nextState.balances.DRAWER,
+          bankBalance: disposalExpenseRes.nextState.balances.BANK,
+          walletBalance: disposalExpenseRes.nextState.balances.WALLET,
+          loanCashByLocation: disposalExpenseRes.nextState.loanCashByLocation,
+        },
+        {
+          actionType: 'SPOILAGE_DISPOSAL_FEE',
+          actionLabel: 'Spoilage Disposal Fee',
+          linkedId: `sp-${baseTs}`,
+          linkedLabel: input.itemName,
+          description: `Spoilage disposal fee for ${input.itemName} (${formatWeight(clampedWeightKg)})`,
+          timestamp: baseTs,
+          createdAt: nowIso,
+          date: currentDay,
+          time: timeLabel,
+        }
+      );
     }
 
     const newLog: ShrinkageLog = {
@@ -3215,6 +3561,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { success: false, message: res.message };
     }
 
+    const beforeSnap = currentBucketSnap();
     markActiveLedger();
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
@@ -3223,10 +3570,31 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLoanCashByLocation(res.nextState.loanCashByLocation);
     }
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'EXPENSE',
+        actionLabel: `Expense · ${category}`,
+        linkedId: res.expense?.id,
+        linkedLabel: category,
+        description: description?.trim() || category,
+        timestamp: res.expense?.timestamp,
+        createdAt: res.expense?.createdAt,
+        date: res.expense?.date,
+        time: res.expense?.time,
+      }
+    );
     return { success: true, message: res.message, expense: res.expense };
   };
 
   const updateCashExpense: ChiliContextType['updateCashExpense'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyUpdateExpense(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3258,10 +3626,30 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLoanCashByLocation(res.nextState.loanCashByLocation);
     }
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'EXPENSE_EDIT',
+        actionLabel: `Expense Edit (${input.category})`,
+        linkedId: input.id,
+        linkedLabel: input.category,
+        description: input.description?.trim() || input.category,
+        isEdit: true,
+        normalDirection: 'OUTFLOW',
+      }
+    );
     return { success: true, message: res.message, expense: res.expense };
   };
 
   const deleteCashExpense = (expenseId: string) => {
+    const beforeSnap = currentBucketSnap();
+    const existingExp = cashTransactions.find((t) => t.id === expenseId);
     const res = applyDeleteExpense(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3284,6 +3672,22 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLoanCashByLocation(res.nextState.loanCashByLocation);
     }
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'EXPENSE_DELETE',
+        actionLabel: 'Delete Reversal · Expense',
+        linkedId: expenseId,
+        linkedLabel: existingExp?.category || 'Expense',
+        description: existingExp?.description || 'Deleted operating expense',
+      }
+    );
     return { success: true, message: res.message };
   };
 
@@ -3295,26 +3699,30 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   ) => {
     if (amount <= 0) return;
     if (mode !== 'CASH_DRAWER' && mode !== 'BANK_UPI' && mode !== 'WALLET') return;
+    const beforeSnap = currentBucketSnap();
     markActiveLedger();
     const nowDateObj = new Date();
     const baseTs = nowDateObj.getTime();
+    const nowIso = nowDateObj.toISOString();
+    const timeLabel = formatTime24(nowDateObj);
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
 
-    if (mode === 'CASH_DRAWER') {
-      setDrawerCash((prev) => roundMoney(prev + amount));
-    } else if (mode === 'BANK_UPI') {
-      setBankBalance((prev) => roundMoney(prev + amount));
-    } else {
-      setWalletBalance((prev) => roundMoney(prev + amount));
-    }
+    const nextDrawer = mode === 'CASH_DRAWER' ? roundMoney(drawerCash + amount) : drawerCash;
+    const nextBank = mode === 'BANK_UPI' ? roundMoney(bankBalance + amount) : bankBalance;
+    const nextWallet = mode === 'WALLET' ? roundMoney(walletBalance + amount) : walletBalance;
 
+    setDrawerCash(nextDrawer);
+    setBankBalance(nextBank);
+    setWalletBalance(nextWallet);
+
+    const txId = `tx-${baseTs}`;
     setCashTransactions((prev) => [
       {
-        id: `tx-${baseTs}`,
+        id: txId,
         date: currentDay,
-        time: formatTime24(nowDateObj),
-        createdAt: nowDateObj.toISOString(),
+        time: timeLabel,
+        createdAt: nowIso,
         timestamp: baseTs,
         type: 'CAPITAL_IN',
         category: 'Capital Addition',
@@ -3324,9 +3732,29 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
       ...prev,
     ]);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: nextDrawer,
+        bankBalance: nextBank,
+        walletBalance: nextWallet,
+      },
+      {
+        actionType: 'CAPITAL_IN',
+        actionLabel: 'Capital Deposit',
+        linkedId: txId,
+        linkedLabel: 'Capital Addition',
+        description: description?.trim() || 'Capital Addition',
+        timestamp: baseTs,
+        createdAt: nowIso,
+        date: currentDay,
+        time: timeLabel,
+      }
+    );
   };
 
   const updateCapitalDeposit: ChiliContextType['updateCapitalDeposit'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyUpdateCapitalDeposit(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3351,10 +3779,29 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+      },
+      {
+        actionType: 'CAPITAL_IN_EDIT',
+        actionLabel: 'Capital Deposit Edit',
+        linkedId: input.id,
+        linkedLabel: input.category || 'Capital Addition',
+        description: input.description?.trim() || 'Updated capital deposit',
+        isEdit: true,
+        normalDirection: 'INFLOW',
+      }
+    );
     return { success: true, message: res.message };
   };
 
   const deleteCapitalDeposit: ChiliContextType['deleteCapitalDeposit'] = (txId) => {
+    const beforeSnap = currentBucketSnap();
+    const existingCap = cashTransactions.find((t) => t.id === txId);
     const res = applyDeleteCapitalDeposit(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3372,10 +3819,26 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+      },
+      {
+        actionType: 'CAPITAL_IN_DELETE',
+        actionLabel: 'Delete Reversal · Capital Deposit',
+        linkedId: txId,
+        linkedLabel: existingCap?.category || 'Capital Deposit',
+        description: existingCap?.description || 'Deleted capital deposit',
+      }
+    );
     return { success: true, message: res.message };
   };
 
   const recordCapitalWithdrawal: ChiliContextType['recordCapitalWithdrawal'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
@@ -3403,10 +3866,30 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+      },
+      {
+        actionType: 'CAPITAL_OUT',
+        actionLabel: 'Capital Withdrawal',
+        linkedId: res.expense?.id,
+        linkedLabel: 'Capital Return',
+        description: input.description?.trim() || 'Returning Base Capital',
+        timestamp: res.expense?.timestamp,
+        createdAt: res.expense?.createdAt,
+        date: res.expense?.date,
+        time: res.expense?.time,
+      }
+    );
     return { success: true, message: res.message, withdrawal: res.expense };
   };
 
   const updateCapitalWithdrawal: ChiliContextType['updateCapitalWithdrawal'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyUpdateCapitalWithdrawal(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3424,10 +3907,29 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+      },
+      {
+        actionType: 'CAPITAL_OUT_EDIT',
+        actionLabel: 'Capital Withdrawal Edit',
+        linkedId: input.id,
+        linkedLabel: 'Capital Return',
+        description: input.description?.trim() || 'Updated capital withdrawal',
+        isEdit: true,
+        normalDirection: 'OUTFLOW',
+      }
+    );
     return { success: true, message: res.message };
   };
 
   const deleteCapitalWithdrawal: ChiliContextType['deleteCapitalWithdrawal'] = (txId) => {
+    const beforeSnap = currentBucketSnap();
+    const existingCapOut = cashTransactions.find((t) => t.id === txId);
     const res = applyDeleteCapitalWithdrawal(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3445,6 +3947,21 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+      },
+      {
+        actionType: 'CAPITAL_OUT_DELETE',
+        actionLabel: 'Delete Reversal · Capital Withdrawal',
+        linkedId: txId,
+        linkedLabel: 'Capital Return',
+        description: existingCapOut?.description || 'Deleted capital withdrawal',
+      }
+    );
     return { success: true, message: res.message };
   };
 
@@ -3455,6 +3972,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     amount: number,
     description?: string
   ) => {
+    const beforeSnap = currentBucketSnap();
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
@@ -3491,10 +4009,34 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     setMoneyTransfers(res.nextState.moneyTransfers);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'TRANSFER_OUT',
+        actionLabel: 'Internal Transfer',
+        linkedId: res.transfer?.id,
+        linkedLabel: `${MONEY_LOCATION_LABELS[fromLocation]} → ${MONEY_LOCATION_LABELS[toLocation]}`,
+        description:
+          description?.trim() ||
+          `Transfer from ${MONEY_LOCATION_LABELS[fromLocation]} to ${MONEY_LOCATION_LABELS[toLocation]}`,
+        timestamp: res.transfer?.timestamp,
+        createdAt: res.transfer?.createdAt,
+        date: res.transfer?.date || currentDay,
+        time: res.transfer?.time || timeNow,
+        isTransfer: true,
+      }
+    );
     return { success: true, message: res.message, transfer: res.transfer };
   };
 
   const updateMoneyTransfer: ChiliContextType['updateMoneyTransfer'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyUpdateMoneyTransfer(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3517,10 +4059,35 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     setMoneyTransfers(res.nextState.moneyTransfers);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'TRANSFER_EDIT',
+        actionLabel: 'Transfer Edit',
+        linkedId: input.id,
+        linkedLabel: `${MONEY_LOCATION_LABELS[input.fromLocation]} → ${MONEY_LOCATION_LABELS[input.toLocation]}`,
+        description:
+          input.description?.trim() ||
+          `Edited transfer ${MONEY_LOCATION_LABELS[input.fromLocation]} → ${MONEY_LOCATION_LABELS[input.toLocation]}`,
+        isTransfer: true,
+        isEdit: true,
+      }
+    );
     return { success: true, message: res.message, transfer: res.transfer };
   };
 
   const deleteMoneyTransfer: ChiliContextType['deleteMoneyTransfer'] = (idOrTxId) => {
+    const beforeSnap = currentBucketSnap();
+    const relatedTx = cashTransactions.find((c) => c.id === idOrTxId);
+    const existingTrf = moneyTransfers.find(
+      (t) => t.id === idOrTxId || (relatedTx?.relatedEntityId && t.id === relatedTx.relatedEntityId)
+    );
     const res = applyDeleteMoneyTransfer(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3543,6 +4110,24 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     setMoneyTransfers(res.nextState.moneyTransfers);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'TRANSFER_DELETE',
+        actionLabel: 'Delete Reversal · Transfer',
+        linkedId: existingTrf?.id || idOrTxId,
+        linkedLabel: existingTrf
+          ? `${MONEY_LOCATION_LABELS[existingTrf.fromLocation]} → ${MONEY_LOCATION_LABELS[existingTrf.toLocation]}`
+          : 'Transfer',
+        description: existingTrf?.description || 'Deleted internal transfer',
+      }
+    );
     return { success: true, message: res.message };
   };
 
@@ -3553,6 +4138,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     date: string;
     description?: string;
   }) => {
+    const beforeSnap = currentBucketSnap();
     const nowDateObj = new Date();
     const timeNow = formatTime24(nowDateObj);
     const res = applyCreatePayout(
@@ -3580,9 +4166,30 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
-    setLoanCashByLocation((prev) => clampLoanCashByLocation(res.nextState!.balances, prev));
+    const nextLoanCash = clampLoanCashByLocation(res.nextState.balances, loanCashByLocation);
+    setLoanCashByLocation(nextLoanCash);
     setProfitPayouts(res.nextState.profitPayouts);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: nextLoanCash,
+      },
+      {
+        actionType: 'PROFIT_PAYOUT',
+        actionLabel: 'Owner Profit Payout',
+        linkedId: res.payout?.id,
+        linkedLabel: MONEY_LOCATION_LABELS[input.location],
+        description: input.description?.trim() || 'Owner profit payout',
+        timestamp: res.payout?.timestamp,
+        createdAt: res.payout?.createdAt,
+        date: res.payout?.date || input.date,
+        time: res.payout?.time || timeNow,
+      }
+    );
     return { success: true, message: res.message, payout: res.payout };
   };
 
@@ -3594,6 +4201,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     date: string;
     description?: string;
   }) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyUpdatePayout(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3615,14 +4223,35 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
     setWalletBalance(res.nextState.balances.WALLET);
-    setLoanCashByLocation((prev) => clampLoanCashByLocation(res.nextState!.balances, prev));
+    const nextLoanCash = clampLoanCashByLocation(res.nextState.balances, loanCashByLocation);
+    setLoanCashByLocation(nextLoanCash);
     setProfitPayouts(res.nextState.profitPayouts);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: nextLoanCash,
+      },
+      {
+        actionType: 'PROFIT_PAYOUT_EDIT',
+        actionLabel: 'Profit Payout Edit',
+        linkedId: input.id,
+        linkedLabel: MONEY_LOCATION_LABELS[input.location],
+        description: input.description?.trim() || 'Updated owner profit payout',
+        isEdit: true,
+        normalDirection: 'OUTFLOW',
+      }
+    );
     return { success: true, message: res.message, payout: res.payout };
   };
 
   // Action: Delete Owner Profit Payout (restores cash balance and retained profit)
   const deleteProfitPayout = (payoutId: string) => {
+    const beforeSnap = currentBucketSnap();
+    const existingPayout = profitPayouts.find((p) => p.id === payoutId);
     const res = applyDeletePayout(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3642,6 +4271,23 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setWalletBalance(res.nextState.balances.WALLET);
     setProfitPayouts(res.nextState.profitPayouts);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+      },
+      {
+        actionType: 'PROFIT_PAYOUT_DELETE',
+        actionLabel: 'Delete Reversal · Profit Payout',
+        linkedId: payoutId,
+        linkedLabel: existingPayout
+          ? MONEY_LOCATION_LABELS[existingPayout.location]
+          : 'Profit Payout',
+        description: existingPayout?.description || 'Deleted owner profit payout',
+      }
+    );
     return { success: true, message: res.message };
   };
 
@@ -3671,6 +4317,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!res.success || !res.nextState) {
       return { success: false, message: res.message };
     }
+    const beforeSnap = currentBucketSnap();
     markActiveLedger();
     setDrawerCash(res.nextState.balances.DRAWER);
     setBankBalance(res.nextState.balances.BANK);
@@ -3681,10 +4328,33 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'LOAN_ALLOCATION',
+        actionLabel: 'Loan Received',
+        linkedId: res.loan?.id,
+        linkedLabel: input.lenderName,
+        description: input.notes?.trim()
+          ? `Loan from ${input.lenderName}: ${input.notes.trim()}`
+          : `Loan funds from ${input.lenderName}`,
+        timestamp: res.movement?.timestamp,
+        createdAt: res.movement?.createdAt,
+        date: res.movement?.date,
+        time: res.movement?.time,
+      }
+    );
     return { success: true, message: res.message, loan: res.loan };
   };
 
   const sendLoanToLocation: ChiliContextType['sendLoanToLocation'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
@@ -3719,10 +4389,31 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'LOAN_ALLOCATION',
+        actionLabel: 'Loan Allocated',
+        linkedId: res.loan?.id || input.loanId,
+        linkedLabel: res.loan?.lenderName || 'Loan',
+        description: `Sent loan funds (${res.loan?.lenderName || 'Lender'}) to ${MONEY_LOCATION_LABELS[input.location]}`,
+        timestamp: res.movement?.timestamp,
+        createdAt: res.movement?.createdAt,
+        date: res.movement?.date,
+        time: res.movement?.time,
+      }
+    );
     return { success: true, message: res.message };
   };
 
   const repayLoan: ChiliContextType['repayLoan'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
@@ -3760,6 +4451,26 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'LOAN_REPAYMENT',
+        actionLabel: 'Loan Repayment',
+        linkedId: res.loan?.id || input.loanId,
+        linkedLabel: res.loan?.lenderName || 'Loan',
+        description: `Repaid loan to ${res.loan?.lenderName || 'Lender'} from ${MONEY_LOCATION_LABELS[input.location]}`,
+        timestamp: res.movement?.timestamp,
+        createdAt: res.movement?.createdAt,
+        date: res.movement?.date,
+        time: res.movement?.time,
+      }
+    );
     return { success: true, message: res.message };
   };
 
@@ -3785,6 +4496,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteLoan: ChiliContextType['deleteLoan'] = (loanId) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyDeleteLoan(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3808,10 +4520,27 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'LOAN_DELETE',
+        actionLabel: 'Delete Reversal · Loan',
+        linkedId: loanId,
+        linkedLabel: res.loan?.lenderName || loanId,
+        description: res.message,
+      }
+    );
     return { success: true, message: res.message };
   };
 
   const updateLoanMovement: ChiliContextType['updateLoanMovement'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyUpdateLoanMovement(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3835,10 +4564,28 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'LOAN_EDIT',
+        actionLabel: 'Loan Movement Edit',
+        linkedId: res.movement?.id || input.id,
+        linkedLabel: res.loan?.lenderName || 'Loan',
+        description: res.message,
+        isEdit: true,
+      }
+    );
     return { success: true, message: res.message };
   };
 
   const deleteLoanMovement: ChiliContextType['deleteLoanMovement'] = (idOrTxId) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyDeleteLoanMovement(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3862,11 +4609,28 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLoans(res.nextState.loans);
     setLoanMovements(res.nextState.loanMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'LOAN_DELETE',
+        actionLabel: 'Delete Reversal · Loan Movement',
+        linkedId: res.movement?.id || idOrTxId,
+        linkedLabel: res.movement?.lenderName || 'Loan',
+        description: res.message,
+      }
+    );
     return { success: true, message: res.message };
   };
 
   // Actions: Money Lent Out ("Held Up" 4th Money Location)
   const giveLoanOut: ChiliContextType['giveLoanOut'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
@@ -3906,10 +4670,33 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLentLoans(res.nextState.lentLoans);
     setLentLoanMovements(res.nextState.lentLoanMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        heldUpBalance: res.nextState.heldUpBalance,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'LENT_OUT',
+        actionLabel: 'Money Lent Out',
+        perLocationActionLabel: { HELD_UP: 'Lent Out → Held Up' },
+        linkedId: res.lentLoan?.id,
+        linkedLabel: input.borrowerName.trim(),
+        description: `Lent to ${input.borrowerName.trim()} from ${MONEY_LOCATION_LABELS[input.location]} (Held Up)`,
+        timestamp: res.movement?.timestamp,
+        createdAt: res.movement?.createdAt,
+        date: res.movement?.date,
+        time: res.movement?.time,
+      }
+    );
     return { success: true, message: res.message, lentLoan: res.lentLoan };
   };
 
   const recoverLentLoan: ChiliContextType['recoverLentLoan'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
@@ -3946,10 +4733,33 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLentLoans(res.nextState.lentLoans);
     setLentLoanMovements(res.nextState.lentLoanMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        heldUpBalance: res.nextState.heldUpBalance,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'LENT_RECOVERY',
+        actionLabel: 'Lent Loan Recovered',
+        perLocationActionLabel: { HELD_UP: 'Held Up Recovered' },
+        linkedId: res.lentLoan?.id || input.lentLoanId,
+        linkedLabel: res.lentLoan?.borrowerName || 'Borrower',
+        description: `Recovered from ${res.lentLoan?.borrowerName || 'Borrower'} into ${MONEY_LOCATION_LABELS[input.location]}`,
+        timestamp: res.movement?.timestamp,
+        createdAt: res.movement?.createdAt,
+        date: res.movement?.date,
+        time: res.movement?.time,
+      }
+    );
     return { success: true, message: res.message };
   };
 
   const deleteLentLoan: ChiliContextType['deleteLentLoan'] = (lentLoanId) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyDeleteLentLoan(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -3975,11 +4785,29 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLentLoans(res.nextState.lentLoans);
     setLentLoanMovements(res.nextState.lentLoanMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        heldUpBalance: res.nextState.heldUpBalance,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'LENT_DELETE',
+        actionLabel: 'Delete Reversal · Lent Loan',
+        linkedId: lentLoanId,
+        linkedLabel: res.lentLoan?.borrowerName || lentLoanId,
+        description: res.message,
+      }
+    );
     return { success: true, message: res.message };
   };
 
   // Actions: Dedicated Buyer Advance Funds
   const createBuyerAdvance: ChiliContextType['createBuyerAdvance'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const nowDateObj = new Date();
     const currentDay = getLocalDateString(nowDateObj);
     if (currentDay !== todayDate) setTodayDate(currentDay);
@@ -4016,10 +4844,31 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBuyerAdvances(res.nextState.buyerAdvances);
     setBuyerAdvanceMovements(res.nextState.buyerAdvanceMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        buyerAdvanceCashByLocation: res.nextState.buyerAdvanceCashByLocation,
+      },
+      {
+        actionType: 'BUYER_ADVANCE_IN',
+        actionLabel: 'Buyer Advance Deposit',
+        linkedId: res.advance?.id,
+        linkedLabel: input.buyerName.trim(),
+        description: `Advance received from ${input.buyerName.trim()} into ${MONEY_LOCATION_LABELS[input.location]}`,
+        timestamp: res.movement?.timestamp,
+        createdAt: res.movement?.createdAt,
+        date: res.movement?.date,
+        time: res.movement?.time,
+      }
+    );
     return { success: true, message: res.message, advance: res.advance };
   };
 
   const updateBuyerAdvance: ChiliContextType['updateBuyerAdvance'] = (input) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyUpdateBuyerAdvance(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -4044,10 +4893,30 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBuyerAdvances(res.nextState.buyerAdvances);
     setBuyerAdvanceMovements(res.nextState.buyerAdvanceMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        buyerAdvanceCashByLocation: res.nextState.buyerAdvanceCashByLocation,
+      },
+      {
+        actionType: 'BUYER_ADVANCE_EDIT',
+        actionLabel: 'Buyer Advance Edit',
+        linkedId: input.id,
+        linkedLabel: input.buyerName || res.advance?.buyerName || 'Buyer Advance',
+        description: res.message,
+        isEdit: true,
+        normalDirection: 'INFLOW',
+      }
+    );
     return { success: true, message: res.message, advance: res.advance };
   };
 
   const deleteBuyerAdvance: ChiliContextType['deleteBuyerAdvance'] = (advanceId) => {
+    const beforeSnap = currentBucketSnap();
+    const existingAdv = buyerAdvances.find((a) => a.id === advanceId);
     const res = applyDeleteBuyerAdvance(
       {
         balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
@@ -4072,6 +4941,22 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBuyerAdvances(res.nextState.buyerAdvances);
     setBuyerAdvanceMovements(res.nextState.buyerAdvanceMovements);
     setCashTransactions(res.nextState.cashTransactions);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.balances.DRAWER,
+        bankBalance: res.nextState.balances.BANK,
+        walletBalance: res.nextState.balances.WALLET,
+        buyerAdvanceCashByLocation: res.nextState.buyerAdvanceCashByLocation,
+      },
+      {
+        actionType: 'BUYER_ADVANCE_DELETE',
+        actionLabel: 'Delete Reversal · Buyer Advance',
+        linkedId: advanceId,
+        linkedLabel: existingAdv?.buyerName || advanceId,
+        description: res.message,
+      }
+    );
     return { success: true, message: res.message };
   };
 
@@ -4108,19 +4993,42 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (fields.some((n) => !Number.isFinite(n) || n < 0)) {
       return { success: false, message: 'All manual balance override fields must be 0 or greater.' };
     }
+    const beforeSnap = currentBucketSnap();
     markActiveLedger();
     const drawerAdv = roundMoney(buyerAdvanceCashByLocation.DRAWER || 0);
     const bankAdv = roundMoney(buyerAdvanceCashByLocation.BANK || 0);
     const walletAdv = roundMoney(buyerAdvanceCashByLocation.WALLET || 0);
-    setDrawerCash(roundMoney(input.drawerOwn + input.drawerLoan + drawerAdv));
-    setBankBalance(roundMoney(input.bankOwn + input.bankLoan + bankAdv));
-    setWalletBalance(roundMoney(input.walletOwn + input.walletLoan + walletAdv));
-    setLoanCashByLocation({
+    const nextDrawer = roundMoney(input.drawerOwn + input.drawerLoan + drawerAdv);
+    const nextBank = roundMoney(input.bankOwn + input.bankLoan + bankAdv);
+    const nextWallet = roundMoney(input.walletOwn + input.walletLoan + walletAdv);
+    const nextLoanCash = {
       DRAWER: roundMoney(input.drawerLoan),
       BANK: roundMoney(input.bankLoan),
       WALLET: roundMoney(input.walletLoan),
-    });
-    setHeldUpBalance(roundMoney(input.heldUpBalance));
+    };
+    const nextHeldUp = roundMoney(input.heldUpBalance);
+
+    setDrawerCash(nextDrawer);
+    setBankBalance(nextBank);
+    setWalletBalance(nextWallet);
+    setLoanCashByLocation(nextLoanCash);
+    setHeldUpBalance(nextHeldUp);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: nextDrawer,
+        bankBalance: nextBank,
+        walletBalance: nextWallet,
+        heldUpBalance: nextHeldUp,
+        loanCashByLocation: nextLoanCash,
+      },
+      {
+        actionType: 'MANUAL_OVERRIDE',
+        actionLabel: 'Manual Override',
+        linkedLabel: 'Developer Mode',
+        description: 'Manual bucket balance / split override applied in Developer Mode',
+      }
+    );
     return {
       success: true,
       message: 'Applied Developer Mode manual bucket & Held Up balance overrides.',
@@ -4222,6 +5130,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
 
     if (!openingBaseline && totalBatchCost > 0 && input.paymentLocation) {
+      const beforeSnap = currentBucketSnap();
       const loc = input.paymentLocation;
       const locTotal = loc === 'DRAWER' ? drawerCash : loc === 'BANK' ? bankBalance : walletBalance;
       const locLoan = Math.min(locTotal, loanCashByLocation[loc] || 0);
@@ -4229,19 +5138,46 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const loanUsed = totalBatchCost > locOwn ? roundMoney(Math.min(locLoan, totalBatchCost - locOwn)) : 0;
       const ownUsed = roundMoney(totalBatchCost - loanUsed);
 
-      if (loc === 'DRAWER') {
-        setDrawerCash((prev) => roundMoney(Math.max(0, prev - totalBatchCost)));
-      } else if (loc === 'BANK') {
-        setBankBalance((prev) => roundMoney(Math.max(0, prev - totalBatchCost)));
-      } else {
-        setWalletBalance((prev) => roundMoney(Math.max(0, prev - totalBatchCost)));
-      }
+      const nextDrawer =
+        loc === 'DRAWER' ? roundMoney(Math.max(0, drawerCash - totalBatchCost)) : drawerCash;
+      const nextBank =
+        loc === 'BANK' ? roundMoney(Math.max(0, bankBalance - totalBatchCost)) : bankBalance;
+      const nextWallet =
+        loc === 'WALLET' ? roundMoney(Math.max(0, walletBalance - totalBatchCost)) : walletBalance;
+      const nextLoanCash =
+        loanUsed > 0
+          ? {
+              ...loanCashByLocation,
+              [loc]: roundMoney(Math.max(0, (loanCashByLocation[loc] || 0) - loanUsed)),
+            }
+          : loanCashByLocation;
+
+      setDrawerCash(nextDrawer);
+      setBankBalance(nextBank);
+      setWalletBalance(nextWallet);
       if (loanUsed > 0) {
-        setLoanCashByLocation((prev) => ({
-          ...prev,
-          [loc]: roundMoney(Math.max(0, (prev[loc] || 0) - loanUsed)),
-        }));
+        setLoanCashByLocation(nextLoanCash);
       }
+      recordBucketTransition(
+        beforeSnap,
+        {
+          drawerCash: nextDrawer,
+          bankBalance: nextBank,
+          walletBalance: nextWallet,
+          loanCashByLocation: nextLoanCash,
+        },
+        {
+          actionType: 'DEV_STOCK_PURCHASE',
+          actionLabel: 'Developer Stock Purchase',
+          linkedId: newLot.id,
+          linkedLabel: invoiceNo,
+          description: `Developer stock batch (${cleanWeight} kg ${resolvedVar.name}) from ${supplierNote}`,
+          timestamp: baseTs,
+          createdAt: nowDateObj.toISOString(),
+          date: cleanDate,
+          time: timeLabel,
+        }
+      );
       setCashTransactions((prev) => [
         {
           id: `tx-dev-${baseTs}`,
@@ -4312,6 +5248,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteOpeningBuyerCredit: ChiliContextType['deleteOpeningBuyerCredit'] = (saleId) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyDeleteOpeningBuyerCredit(
       {
         buyerSales,
@@ -4333,6 +5270,21 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDrawerCash(res.nextState.drawerCash);
     setBankBalance(res.nextState.bankBalance);
     setWalletBalance(res.nextState.walletBalance);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.drawerCash,
+        bankBalance: res.nextState.bankBalance,
+        walletBalance: res.nextState.walletBalance,
+      },
+      {
+        actionType: 'OPENING_CREDIT_DELETE',
+        actionLabel: 'Delete Reversal · Opening Credit',
+        linkedId: saleId,
+        linkedLabel: saleId,
+        description: res.message,
+      }
+    );
     return { success: true, message: res.message };
   };
 
@@ -4347,6 +5299,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteOpeningFarmerPayable: ChiliContextType['deleteOpeningFarmerPayable'] = (purchaseId) => {
+    const beforeSnap = currentBucketSnap();
     const res = applyDeleteOpeningFarmerPayable(
       {
         farmerPurchases,
@@ -4368,6 +5321,22 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBankBalance(res.nextState.bankBalance);
     setWalletBalance(res.nextState.walletBalance);
     setLoanCashByLocation(res.nextState.loanCashByLocation);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: res.nextState.drawerCash,
+        bankBalance: res.nextState.bankBalance,
+        walletBalance: res.nextState.walletBalance,
+        loanCashByLocation: res.nextState.loanCashByLocation,
+      },
+      {
+        actionType: 'OPENING_PAYABLE_DELETE',
+        actionLabel: 'Delete Reversal · Opening Payable',
+        linkedId: purchaseId,
+        linkedLabel: purchaseId,
+        description: res.message,
+      }
+    );
     return { success: true, message: res.message };
   };
 
@@ -4610,6 +5579,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const resetToDemoData = () => {
+    const beforeSnap = currentBucketSnap();
     markActiveLedger();
     setVarieties(INITIAL_VARIETIES);
     setStockLots(INITIAL_STOCK_LOTS);
@@ -4638,6 +5608,23 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDeveloperOverridesState({ ...DEFAULT_DEVELOPER_OVERRIDES });
     setLifetimeTotalsState({ ...DEFAULT_LIFETIME_TOTALS });
     setStoredDailyCashHistory([]);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash: INITIAL_DRAWER_CASH,
+        bankBalance: 1250000,
+        walletBalance: 0,
+        heldUpBalance: 0,
+        loanCashByLocation: { ...DEFAULT_LOAN_CASH_BY_LOCATION },
+        buyerAdvanceCashByLocation: { ...DEFAULT_BUYER_ADVANCE_CASH_BY_LOCATION },
+      },
+      {
+        actionType: 'DEMO_RESET',
+        actionLabel: 'Demo Data Reset',
+        linkedLabel: 'System Reset',
+        description: 'Reset ledger balances to Demo Data baseline',
+      }
+    );
   };
 
   const wipeAllLedgerData = async (options?: { keepLifetimeTotals?: boolean }) => {
@@ -4664,6 +5651,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         version: LEDGER_SCHEMA_VERSION,
         updatedAt: Date.now(),
         lifetimeTotals: nextLifetimeBaseline,
+        moneyLocationHistory: [],
       };
       writeSnapshotToLocalStorage(resetSnapshot);
       await writeSnapshotToIndexedDB(resetSnapshot);
@@ -4705,6 +5693,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
     setLifetimeTotalsState(nextLifetimeBaseline);
     setStoredDailyCashHistory(empty.dailyCashHistory ?? []);
+    setMoneyLocationHistory([]);
   };
 
   const exportDataJson = (overrides?: { eodHistory?: EodReconciliation[] }) => {
@@ -4747,6 +5736,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       developerOverrides,
       lifetimeTotals,
       dailyCashHistory,
+      moneyLocationHistory,
     };
     return JSON.stringify(dump, null, 2);
   };
@@ -4811,6 +5801,11 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
     setLifetimeTotalsState(normalizeLifetimeTotals(data.lifetimeTotals));
     setStoredDailyCashHistory(Array.isArray(data.dailyCashHistory) ? data.dailyCashHistory : []);
+    setMoneyLocationHistory(
+      Array.isArray(data.moneyLocationHistory)
+        ? normalizeLocationHistoryEntries(data.moneyLocationHistory)
+        : []
+    );
     return { success: true, message: parsed.message };
   };
 
@@ -4846,6 +5841,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         lifetimeTotals,
         allTimeLifetimeTotals,
         dailyCashHistory,
+        moneyLocationHistory,
         todayDate,
         totalLiquidCash,
         totalEarnedNetProfit: retainedProfitSummary.totalEarnedNetProfit,

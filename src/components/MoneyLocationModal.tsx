@@ -10,6 +10,7 @@ import {
 import { formatCurrency } from '../utils/tradingMath';
 import { formatTime24h, formatTransferSnapshotLine, sortRecordsNewestFirst } from '../utils/recordsFeed';
 import { handleFocusCenterScroll } from '../utils/scrollHelpers';
+import { LocationHistoryModal } from './LocationHistoryModal';
 import {
   X,
   ArrowUpRight,
@@ -29,6 +30,7 @@ interface MoneyLocationModalProps {
   location: MoneyLocation | null;
   initialMode?: 'SEND' | 'FILL';
   onClose: () => void;
+  onOpenHistory?: (loc: MoneyLocation) => void;
 }
 
 const LOCATION_STYLES: Record<
@@ -64,6 +66,7 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
   location,
   initialMode = 'SEND',
   onClose,
+  onOpenHistory,
 }) => {
   const {
     drawerCash,
@@ -72,12 +75,14 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
     loanCashByLocation,
     buyerAdvanceCashByLocation,
     moneyTransfers,
+    moneyLocationHistory,
     transferMoney,
     updateMoneyTransfer,
     deleteMoneyTransfer,
   } = useChili();
 
   const [mode, setMode] = useState<'SEND' | 'FILL'>(initialMode);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [counterparty, setCounterparty] = useState<MoneyLocation>('BANK');
   const [amountInput, setAmountInput] = useState<string>('');
   const [description, setDescription] = useState<string>('');
@@ -110,6 +115,7 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
     setFeedback(null);
     setEditingTransfer(null);
     setDeletingTransferId(null);
+    setIsHistoryOpen(false);
   }, [location, initialMode]);
 
   const relatedTransfers = useMemo(() => {
@@ -119,6 +125,11 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
     );
     return sortRecordsNewestFirst(list);
   }, [moneyTransfers, location]);
+
+  const locationHistoryCount = useMemo(() => {
+    if (!location) return 0;
+    return moneyLocationHistory.filter((e) => e.location === location).length;
+  }, [moneyLocationHistory, location]);
 
   if (!location) return null;
 
@@ -216,14 +227,31 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
               {MONEY_LOCATION_LABELS[location]}
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close money location dialog"
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="modal-location-history-btn"
+              onClick={() => {
+                if (onOpenHistory) {
+                  onOpenHistory(location);
+                } else {
+                  setIsHistoryOpen(true);
+                }
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <History className={`w-3.5 h-3.5 ${locationMeta.accentText}`} />
+              <span>History ({locationHistoryCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close money location dialog"
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Live Balance Card */}
@@ -623,6 +651,14 @@ export const MoneyLocationModal: React.FC<MoneyLocationModalProps> = ({
           )}
         </div>
       </div>
+
+      {!onOpenHistory && (
+        <LocationHistoryModal
+          isOpen={isHistoryOpen}
+          initialLocation={location}
+          onClose={() => setIsHistoryOpen(false)}
+        />
+      )}
     </div>
   );
 };
