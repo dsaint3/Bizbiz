@@ -25,6 +25,7 @@ import {
   History,
   ArrowUpRight,
   ArrowDownLeft,
+  Ban,
 } from 'lucide-react';
 
 interface LoansModalProps {
@@ -60,6 +61,7 @@ export const LoansModal: React.FC<LoansModalProps> = ({
     deleteLoanMovement,
     giveLoanOut,
     recoverLentLoan,
+    writeOffLentLoan,
     deleteLentLoan,
   } = useChili();
 
@@ -124,6 +126,7 @@ export const LoansModal: React.FC<LoansModalProps> = ({
   // Inline action on a specific Lent Out card
   const [activeLentAction, setActiveLentAction] = useState<
     | { type: 'RECOVER'; lentLoanId: string }
+    | { type: 'NEVER_RECEIVED'; lentLoanId: string }
     | { type: 'DELETE_LENT'; lentLoanId: string }
     | null
   >(null);
@@ -131,6 +134,9 @@ export const LoansModal: React.FC<LoansModalProps> = ({
   const [recoverAmount, setRecoverAmount] = useState('');
   const [recoverDate, setRecoverDate] = useState(todayDate);
   const [recoverNotes, setRecoverNotes] = useState('');
+  const [writeOffAmount, setWriteOffAmount] = useState('');
+  const [writeOffDate, setWriteOffDate] = useState(todayDate);
+  const [writeOffNotes, setWriteOffNotes] = useState('');
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null
@@ -539,6 +545,41 @@ export const LoansModal: React.FC<LoansModalProps> = ({
     setRecoverLocation('');
     setRecoverAmount('');
     setRecoverNotes('');
+  };
+
+  const openWriteOffForm = (ll: LentLoanRecord) => {
+    setFeedback(null);
+    setActiveLentAction({ type: 'NEVER_RECEIVED', lentLoanId: ll.id });
+    setWriteOffAmount(String(ll.remainingBalance));
+    setWriteOffDate(todayDate);
+    setWriteOffNotes('');
+  };
+
+  const handleWriteOffSubmit = (e: React.FormEvent, ll: LentLoanRecord) => {
+    e.preventDefault();
+    setFeedback(null);
+    const amt = parseFloat(writeOffAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setFeedback({ type: 'error', message: 'Enter a write-off amount greater than zero.' });
+      return;
+    }
+
+    const res = writeOffLentLoan({
+      lentLoanId: ll.id,
+      amount: amt,
+      date: writeOffDate || todayDate,
+      reason: writeOffNotes,
+    });
+
+    if (!res.success) {
+      setFeedback({ type: 'error', message: res.message });
+      return;
+    }
+
+    setFeedback({ type: 'success', message: res.message });
+    setActiveLentAction(null);
+    setWriteOffAmount('');
+    setWriteOffNotes('');
   };
 
   const handleDeleteLentConfirm = (lentLoanId: string) => {
@@ -1878,11 +1919,23 @@ export const LoansModal: React.FC<LoansModalProps> = ({
                 </div>
               ) : (
                 sortedLentLoans.map((ll) => {
+                  const writtenOffTotal = roundMoney(ll.writtenOffAmount || 0);
                   const isSettled = ll.status === 'SETTLED' || ll.remainingBalance <= 0;
                   const isRecovering =
                     activeLentAction?.type === 'RECOVER' && activeLentAction.lentLoanId === ll.id;
+                  const isWritingOff =
+                    activeLentAction?.type === 'NEVER_RECEIVED' && activeLentAction.lentLoanId === ll.id;
                   const isDeleting =
                     activeLentAction?.type === 'DELETE_LENT' && activeLentAction.lentLoanId === ll.id;
+                  const statusLabel = isSettled
+                    ? writtenOffTotal > 0
+                      ? ll.repaidAmount > 0
+                        ? 'Closed · Written Off'
+                        : 'Never Received'
+                      : 'Recovered'
+                    : writtenOffTotal > 0
+                    ? 'Held Up · Partial Write-Off'
+                    : 'Held Up';
                   return (
                     <div
                       key={ll.id}
@@ -1898,18 +1951,22 @@ export const LoansModal: React.FC<LoansModalProps> = ({
                               {ll.borrowerName}
                             </span>
                             <span
+                              data-testid={`lent-status-${ll.id}`}
                               className={`text-[10px] font-bold px-2 py-0.5 rounded border uppercase tracking-wide ${
                                 isSettled
-                                  ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60'
+                                  ? writtenOffTotal > 0
+                                    ? 'bg-rose-950/70 text-rose-300 border-rose-700/60'
+                                    : 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60'
                                   : 'bg-amber-950/70 text-amber-300 border-amber-700/60'
                               }`}
                             >
-                              {isSettled ? 'Recovered' : 'Held Up'}
+                              {statusLabel}
                             </span>
                           </div>
                           <div className="text-[11px] font-mono text-slate-400 mt-0.5">
                             {ll.date} · From {MONEY_LOCATION_LABELS[ll.sourceLocation]}
                             {ll.notes ? ` · ${ll.notes}` : ''}
+                            {ll.writeOffReason ? ` · Write-Off: ${ll.writeOffReason}` : ''}
                           </div>
                         </div>
 
@@ -1927,7 +1984,7 @@ export const LoansModal: React.FC<LoansModalProps> = ({
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className={`grid gap-2 text-xs ${writtenOffTotal > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
                         <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
                           <span className="text-[10px] text-slate-400 block">Total Lent</span>
                           <span className="font-bold text-white font-mono tabular-nums">
@@ -1940,6 +1997,17 @@ export const LoansModal: React.FC<LoansModalProps> = ({
                             {formatCurrency(ll.repaidAmount)}
                           </span>
                         </div>
+                        {writtenOffTotal > 0 && (
+                          <div className="bg-slate-900 border border-rose-900/50 rounded-lg p-2">
+                            <span className="text-[10px] text-slate-400 block">Never Received</span>
+                            <span
+                              data-testid={`lent-written-off-${ll.id}`}
+                              className="font-bold text-rose-400 font-mono tabular-nums"
+                            >
+                              {formatCurrency(writtenOffTotal)}
+                            </span>
+                          </div>
+                        )}
                         <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
                           <span className="text-[10px] text-slate-400 block">Still Held Up</span>
                           <span
@@ -1952,21 +2020,39 @@ export const LoansModal: React.FC<LoansModalProps> = ({
                       </div>
 
                       {!isSettled && (
-                        <button
-                          type="button"
-                          data-testid={`lent-recover-btn-${ll.id}`}
-                          onClick={() =>
-                            isRecovering ? setActiveLentAction(null) : openRecoverForm(ll)
-                          }
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
-                            isRecovering
-                              ? 'bg-emerald-700 border-emerald-500 text-white'
-                              : 'bg-emerald-950/60 hover:bg-emerald-900/70 border-emerald-700/70 text-emerald-200'
-                          }`}
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Recover Money</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid={`lent-recover-btn-${ll.id}`}
+                            onClick={() =>
+                              isRecovering ? setActiveLentAction(null) : openRecoverForm(ll)
+                            }
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                              isRecovering
+                                ? 'bg-emerald-700 border-emerald-500 text-white'
+                                : 'bg-emerald-950/60 hover:bg-emerald-900/70 border-emerald-700/70 text-emerald-200'
+                            }`}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Recover Money</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid={`lent-never-received-btn-${ll.id}`}
+                            onClick={() =>
+                              isWritingOff ? setActiveLentAction(null) : openWriteOffForm(ll)
+                            }
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                              isWritingOff
+                                ? 'bg-rose-700 border-rose-500 text-white'
+                                : 'bg-rose-950/50 hover:bg-rose-900/70 border-rose-700/70 text-rose-200'
+                            }`}
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>Never Received</span>
+                          </button>
+                        </div>
                       )}
 
                       {isDeleting && (
@@ -2088,6 +2174,92 @@ export const LoansModal: React.FC<LoansModalProps> = ({
                           </div>
                         </form>
                       )}
+                      {isWritingOff && (
+                        <form
+                          onSubmit={(e) => handleWriteOffSubmit(e, ll)}
+                          data-testid={`lent-writeoff-form-${ll.id}`}
+                          className="p-3 rounded-lg bg-slate-900 border border-rose-700/60 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between text-xs gap-2">
+                            <span className="font-bold text-rose-300 flex items-center gap-1.5">
+                              <Ban className="w-3.5 h-3.5 shrink-0" />
+                              <span>Confirm Never Received (Write-Off)</span>
+                            </span>
+                            <span className="font-mono text-slate-400 shrink-0">
+                              Open: {formatCurrency(ll.remainingBalance)}
+                            </span>
+                          </div>
+
+                          <div className="p-2 rounded-lg bg-rose-950/40 border border-rose-800/60 text-[11px] text-rose-200 leading-snug">
+                            Reduces Held Up &amp; {ll.borrowerName}&apos;s open balance without adding cash to Drawer, Bank Account, or Wallet. Logged in Money Location History.
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label htmlFor={`writeoff-amt-${ll.id}`} className="text-[11px] text-slate-300">
+                                Write-Off Amount (Rs.) *
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => setWriteOffAmount(String(ll.remainingBalance))}
+                                className="text-[11px] font-semibold text-rose-300 hover:text-rose-200 cursor-pointer"
+                              >
+                                Full ({formatCurrency(ll.remainingBalance)})
+                              </button>
+                            </div>
+                            <input
+                              id={`writeoff-amt-${ll.id}`}
+                              data-testid={`lent-writeoff-amount-${ll.id}`}
+                              type="number"
+                              inputMode="decimal"
+                              step="any"
+                              min="0"
+                              max={ll.remainingBalance}
+                              required
+                              value={writeOffAmount}
+                              onChange={(e) => setWriteOffAmount(e.target.value)}
+                              className="w-full px-2.5 py-2 bg-slate-950 border-2 border-slate-700 focus:border-rose-400 rounded-lg text-xs font-bold text-white font-mono focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <input
+                              type="date"
+                              required
+                              aria-label="Write-off date"
+                              value={writeOffDate}
+                              onChange={(e) => setWriteOffDate(e.target.value)}
+                              className="px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white font-mono"
+                            />
+                            <input
+                              type="text"
+                              data-testid={`lent-writeoff-note-${ll.id}`}
+                              placeholder="Reason / note (optional)"
+                              aria-label="Write-off reason or note"
+                              value={writeOffNotes}
+                              onChange={(e) => setWriteOffNotes(e.target.value)}
+                              className="px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white"
+                            />
+                          </div>
+
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setActiveLentAction(null)}
+                              className="px-3 py-1.5 bg-slate-800 text-slate-300 rounded-lg text-xs cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              data-testid={`lent-writeoff-submit-${ll.id}`}
+                              className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+                            >
+                              Confirm Never Received
+                            </button>
+                          </div>
+                        </form>
+                      )}
                     </div>
                   );
                 })
@@ -2108,6 +2280,7 @@ export const LoansModal: React.FC<LoansModalProps> = ({
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                   {sortedLentMovements.map((mov) => {
                     const isGive = mov.kind === 'GIVE_LOAN';
+                    const isWriteOff = mov.kind === 'WRITE_OFF_LOAN';
                     const locLabel = MONEY_LOCATION_LABELS[mov.location];
                     const time24 = formatTime24h(mov);
                     return (
@@ -2118,7 +2291,9 @@ export const LoansModal: React.FC<LoansModalProps> = ({
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
                             <div className="font-semibold text-white truncate">
-                              {isGive
+                              {isWriteOff
+                                ? `Held-Up Write-Off · ${mov.borrowerName} (Never Received)`
+                                : isGive
                                 ? `Lent to ${mov.borrowerName} (from ${locLabel})`
                                 : `Recovered from ${mov.borrowerName} (into ${locLabel})`}
                             </div>
@@ -2130,14 +2305,27 @@ export const LoansModal: React.FC<LoansModalProps> = ({
                           </div>
                           <span
                             className={`font-mono font-bold shrink-0 ${
-                              isGive ? 'text-rose-400' : 'text-emerald-400'
+                              isWriteOff
+                                ? 'text-amber-400'
+                                : isGive
+                                ? 'text-rose-400'
+                                : 'text-emerald-400'
                             }`}
                           >
-                            {isGive ? '-' : '+'}
+                            {isWriteOff || isGive ? '-' : '+'}
                             {formatCurrency(mov.amount)}
                           </span>
                         </div>
-                        {typeof mov.locationBefore === 'number' &&
+                        {isWriteOff ? (
+                          typeof mov.heldUpBefore === 'number' &&
+                          typeof mov.heldUpAfter === 'number' && (
+                            <div className="text-[11px] font-mono text-rose-300/90 bg-rose-950/30 border border-rose-900/50 rounded px-2 py-0.5 inline-block">
+                              Held Up: {formatCurrency(mov.heldUpBefore)} →{' '}
+                              {formatCurrency(mov.heldUpAfter)} · No Cash Added
+                            </div>
+                          )
+                        ) : (
+                          typeof mov.locationBefore === 'number' &&
                           typeof mov.locationAfter === 'number' && (
                             <div className="text-[11px] font-mono text-cyan-300/90 bg-cyan-950/30 border border-cyan-900/50 rounded px-2 py-0.5 inline-block">
                               {locLabel}: {formatCurrency(mov.locationBefore)} →{' '}
@@ -2145,7 +2333,8 @@ export const LoansModal: React.FC<LoansModalProps> = ({
                               {formatCurrency(mov.heldUpBefore ?? 0)} →{' '}
                               {formatCurrency(mov.heldUpAfter ?? 0)}
                             </div>
-                          )}
+                          )
+                        )}
                       </div>
                     );
                   })}

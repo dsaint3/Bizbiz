@@ -181,6 +181,7 @@ export function computeDailyCashHistory(input: {
   }
 
   for (const lmov of input.lentLoanMovements || []) {
+    if (lmov.kind === 'WRITE_OFF_LOAN') continue;
     const cleanDate = (lmov.date || '').trim();
     if (!cleanDate) continue;
     activeDates.add(cleanDate);

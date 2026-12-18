@@ -240,7 +240,8 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
         res = deleteLoanMovement(deletingEntry.entityId);
         break;
       case 'LENT_OUT':
-      case 'LENT_REPAYMENT': {
+      case 'LENT_REPAYMENT':
+      case 'LENT_WRITE_OFF': {
         const lentId =
           deletingEntry.lentLoan?.id ||
           deletingEntry.lentLoanMovement?.lentLoanId ||
@@ -373,6 +374,13 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
             <span>Lent In</span>
           </span>
         );
+      case 'LENT_WRITE_OFF':
+        return (
+          <span className={`${baseCls} bg-amber-950/70 text-amber-300 border-amber-700/60`}>
+            <AlertCircle className="w-3 h-3 shrink-0" />
+            <span>Held-Up Write-Off</span>
+          </span>
+        );
     }
   };
 
@@ -389,7 +397,7 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
     if (row.kind === 'TRANSFER' || row.kind === 'LOAN') {
       return { text: formatCurrency(row.amount), cls: row.kind === 'LOAN' ? 'text-amber-300' : 'text-cyan-300' };
     }
-    if (row.kind === 'MOISTURE_LOSS') {
+    if (row.kind === 'MOISTURE_LOSS' || row.kind === 'LENT_WRITE_OFF') {
       return { text: `-${formatCurrency(row.amount)}`, cls: 'text-amber-400' };
     }
     return { text: `-${formatCurrency(row.amount)}`, cls: 'text-rose-400' };
@@ -423,7 +431,8 @@ export const AllRecordsView: React.FC<AllRecordsViewProps> = ({ onOpenReceipt })
         return `Deleting this loan repayment (${formatCurrency(entry.amount)}) will return the cash to ${entry.locationLabel || 'the location'} and restore the Remaining Loan Balance.`;
       case 'LENT_OUT':
       case 'LENT_REPAYMENT':
-        return `Deleting this Held Up lent-loan record (${entry.title}) will remove the entire lent-out loan and reverse its cash movements.`;
+      case 'LENT_WRITE_OFF':
+        return `Deleting this Held Up lent-loan record (${entry.title}) will remove the entire lent-out loan and reverse its cash & Held Up movements.`;
     }
   };
 

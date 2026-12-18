@@ -119,11 +119,15 @@ export function formatSignedRupees(amount: number): string {
 
 export function buildCashSplitSummary(input: {
   location: AuditMoneyLocation;
+  actionType?: LocationHistorySourceType;
   ownCashDelta: number;
   loanMoneyDelta: number;
   buyerAdvanceDelta: number;
 }): string {
   if (input.location === 'HELD_UP') {
+    if (input.actionType === 'HELD_UP_WRITE_OFF') {
+      return 'Held-Up Write-Off · No Cash Added';
+    }
     return 'Lent Out (Held Up)';
   }
   const parts: string[] = [];
@@ -224,6 +228,7 @@ export function diffBucketSnapshotsToHistoryEntries(
 
     const cashSplitSummary = buildCashSplitSummary({
       location: loc,
+      actionType: resolvedType,
       ownCashDelta,
       loanMoneyDelta,
       buyerAdvanceDelta,

@@ -8,6 +8,7 @@ import {
   applyDeleteLoanMovement,
   applyGiveLoanOut,
   applySettleLentLoan,
+  applyWriteOffLentLoan,
   applyDeleteLentLoan,
   computeLoanLocationUsage,
   LoanState,
@@ -304,6 +305,105 @@ test('Held Up (Lent Out) loans deduct from explicit bucket, update Held Up, reco
   assert.equal(deleted.success, true);
   assert.deepEqual(deleted.nextState!.balances, start.balances);
   assert.deepEqual(deleted.nextState!.loanCashByLocation, start.loanCashByLocation);
+  assert.equal(deleted.nextState!.heldUpBalance, 0);
+});
+
+test('applyWriteOffLentLoan supports partial and full Never Received write-offs with zero cash added and full audit pass', () => {
+  const start: LentLoanState = {
+    balances: { DRAWER: 40000, BANK: 100000, WALLET: 15000 },
+    loanCashByLocation: { DRAWER: 0, BANK: 20000, WALLET: 0 },
+    heldUpBalance: 0,
+    lentLoans: [],
+    lentLoanMovements: [],
+    cashTransactions: [],
+  };
+
+  const gave = applyGiveLoanOut(start, {
+    borrowerName: 'Ruwan Transport',
+    amount: 25000,
+    location: 'BANK',
+    date: '2026-12-10',
+    time: '09:00',
+    idSeed: 9101,
+  });
+  assert.equal(gave.success, true);
+  const s1 = gave.nextState!;
+  assert.equal(s1.balances.BANK, 75000);
+  assert.equal(s1.heldUpBalance, 25000);
+
+  // Reject over-limit write-off
+  const over = applyWriteOffLentLoan(s1, {
+    lentLoanId: gave.lentLoan!.id,
+    amount: 30000,
+    date: '2026-12-11',
+    time: '10:00',
+  });
+  assert.equal(over.success, false);
+
+  // Partial write-off Rs. 10,000
+  const partial = applyWriteOffLentLoan(s1, {
+    lentLoanId: gave.lentLoan!.id,
+    amount: 10000,
+    date: '2026-12-11',
+    time: '11:00',
+    reason: 'Shortage disputed',
+    idSeed: 9102,
+  });
+  assert.equal(partial.success, true);
+  const s2 = partial.nextState!;
+  assert.deepEqual(s2.balances, s1.balances); // Drawer, Bank, Wallet completely untouched!
+  assert.deepEqual(s2.loanCashByLocation, s1.loanCashByLocation);
+  assert.equal(s2.heldUpBalance, 15000);
+  assert.equal(s2.lentLoans[0].repaidAmount, 0);
+  assert.equal(s2.lentLoans[0].writtenOffAmount, 10000);
+  assert.equal(s2.lentLoans[0].remainingBalance, 15000);
+  assert.equal(s2.lentLoans[0].status, 'ACTIVE');
+  assert.equal(s2.cashTransactions.length, s1.cashTransactions.length); // No fake cash tx created
+
+  // Remaining Rs. 15,000 written off in full
+  const full = applyWriteOffLentLoan(s2, {
+    lentLoanId: gave.lentLoan!.id,
+    amount: 15000,
+    date: '2026-12-12',
+    time: '12:00',
+    reason: 'Borrower absconded',
+    idSeed: 9103,
+  });
+  assert.equal(full.success, true);
+  const s3 = full.nextState!;
+  assert.deepEqual(s3.balances, s1.balances);
+  assert.equal(s3.heldUpBalance, 0);
+  assert.equal(s3.lentLoans[0].writtenOffAmount, 25000);
+  assert.equal(s3.lentLoans[0].remainingBalance, 0);
+  assert.equal(s3.lentLoans[0].status, 'SETTLED');
+
+  // Full math audit passes cleanly with write-offs recorded
+  const audit = runFullLedgerMathAudit({
+    todayDate: '2026-12-12',
+    varieties: [],
+    stockLots: [],
+    farmerPurchases: [],
+    buyerSales: [],
+    cashTransactions: s3.cashTransactions,
+    moneyTransfers: [],
+    profitPayouts: [],
+    shrinkageLogs: [],
+    loans: [],
+    loanMovements: [],
+    lentLoans: s3.lentLoans,
+    lentLoanMovements: s3.lentLoanMovements,
+    loanCashByLocation: s3.loanCashByLocation!,
+    drawerCash: s3.balances.DRAWER,
+    bankBalance: s3.balances.BANK,
+    walletBalance: s3.balances.WALLET,
+    heldUpBalance: s3.heldUpBalance,
+  });
+  assert.equal(audit.allPassed, true);
+
+  // Deleting the written-off lent loan restores original cash & Held Up without phantom cash deduction
+  const deleted = applyDeleteLentLoan(s3, gave.lentLoan!.id);
+  assert.equal(deleted.success, true);
+  assert.deepEqual(deleted.nextState!.balances, start.balances);
   assert.equal(deleted.nextState!.heldUpBalance, 0);
 });
 

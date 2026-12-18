@@ -1261,6 +1261,109 @@ export function applySettleLentLoan(
   };
 }
 
+export function applyWriteOffLentLoan(
+  state: LentLoanState,
+  input: {
+    lentLoanId: string;
+    amount?: number;
+    date: string;
+    time: string;
+    reason?: string;
+    idSeed?: number;
+  }
+): LentLoanMutationResult {
+  const lentLoan = state.lentLoans.find((l) => l.id === input.lentLoanId);
+  if (!lentLoan) {
+    return { success: false, message: 'Lent loan record not found.' };
+  }
+
+  const remaining = roundMoney(Math.max(0, lentLoan.remainingBalance || 0));
+  if (remaining <= 0.001) {
+    return { success: false, message: 'This Held Up entry already has zero remaining balance.' };
+  }
+
+  const requestedAmount =
+    input.amount !== undefined && input.amount !== null ? roundMoney(input.amount) : remaining;
+  if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
+    return { success: false, message: 'Write-off amount must be greater than zero.' };
+  }
+  if (requestedAmount > remaining + 0.0001) {
+    return {
+      success: false,
+      message: `Write-off amount exceeds remaining Held Up balance (${formatRupees(remaining)}).`,
+    };
+  }
+
+  const amount = Math.min(remaining, requestedAmount);
+  const cleanDate = input.date.trim();
+  if (!cleanDate) {
+    return { success: false, message: 'Please select a valid date.' };
+  }
+
+  const seed = input.idSeed ?? Date.now();
+  const createdAt = new Date(seed).toISOString();
+  const cleanReason = input.reason?.trim() || undefined;
+
+  const heldUpBefore = roundMoney(Math.max(0, state.heldUpBalance || 0));
+  const heldUpAfter = roundMoney(Math.max(0, heldUpBefore - amount));
+
+  const nextWrittenOff = roundMoney((lentLoan.writtenOffAmount || 0) + amount);
+  const nextRemaining = Math.max(0, roundMoney(remaining - amount));
+  const nextStatus = nextRemaining <= 0.001 ? 'SETTLED' : 'ACTIVE';
+
+  const combinedReason = cleanReason
+    ? lentLoan.writeOffReason && lentLoan.writeOffReason !== cleanReason
+      ? `${lentLoan.writeOffReason}; ${cleanReason}`
+      : cleanReason
+    : lentLoan.writeOffReason;
+
+  const updatedLentLoan: LentLoanRecord = {
+    ...lentLoan,
+    writtenOffAmount: nextWrittenOff,
+    writeOffDate: cleanDate,
+    ...(combinedReason ? { writeOffReason: combinedReason } : {}),
+    remainingBalance: nextRemaining,
+    status: nextStatus,
+    updatedAt: createdAt,
+  };
+
+  const movement: LentLoanMovement = {
+    id: `lmov-wo-${seed}`,
+    lentLoanId: lentLoan.id,
+    borrowerName: lentLoan.borrowerName,
+    kind: 'WRITE_OFF_LOAN',
+    date: cleanDate,
+    time: input.time,
+    createdAt,
+    timestamp: seed,
+    location: lentLoan.sourceLocation,
+    amount,
+    ownCashPortion: 0,
+    loanMoneyPortion: 0,
+    heldUpBefore,
+    heldUpAfter,
+    notes: cleanReason,
+  };
+
+  return {
+    success: true,
+    message:
+      nextStatus === 'SETTLED'
+        ? `Marked ${lentLoan.borrowerName} (${formatRupees(amount)}) as Never Received. Held Up reduced with zero cash added.`
+        : `Wrote off ${formatRupees(amount)} from ${lentLoan.borrowerName} as Never Received (${formatRupees(nextRemaining)} still Held Up).`,
+    lentLoan: updatedLentLoan,
+    movement,
+    nextState: {
+      balances: { ...state.balances },
+      loanCashByLocation: clampLoanCashByLocation(state.balances, state.loanCashByLocation),
+      heldUpBalance: heldUpAfter,
+      lentLoans: state.lentLoans.map((l) => (l.id === lentLoan.id ? updatedLentLoan : l)),
+      lentLoanMovements: [movement, ...state.lentLoanMovements],
+      cashTransactions: state.cashTransactions,
+    },
+  };
+}
+
 export function applyDeleteLentLoan(
   state: LentLoanState,
   lentLoanId: string
@@ -1287,6 +1390,8 @@ export function applyDeleteLentLoan(
         nextLoanCash[mov.location] = roundMoney(nextLoanCash[mov.location] + mov.loanMoneyPortion);
       }
       nextHeldUp = roundMoney(Math.max(0, nextHeldUp - mov.amount));
+    } else if (mov.kind === 'WRITE_OFF_LOAN') {
+      nextHeldUp = roundMoney(nextHeldUp + mov.amount);
     } else {
       nextBalances[mov.location] = roundMoney((nextBalances[mov.location] ?? 0) - mov.amount);
       nextHeldUp = roundMoney(nextHeldUp + mov.amount);

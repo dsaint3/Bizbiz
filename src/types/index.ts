@@ -312,12 +312,15 @@ export interface LentLoanRecord {
   sourceLocation: MoneyLocation;
   sourceOwnCash: number;
   sourceLoanMoney: number;
+  writtenOffAmount?: number;
+  writeOffDate?: string;
+  writeOffReason?: string;
   status: LoanStatus;
   notes?: string;
   updatedAt?: string;
 }
 
-export type LentLoanMovementKind = 'GIVE_LOAN' | 'RECOVER_LOAN';
+export type LentLoanMovementKind = 'GIVE_LOAN' | 'RECOVER_LOAN' | 'WRITE_OFF_LOAN';
 
 export interface LentLoanMovement {
   id: string;

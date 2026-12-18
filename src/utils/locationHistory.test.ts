@@ -319,3 +319,39 @@ test('ledgerStorage normalizeLedgerSnapshot & createEmptyLedgerSnapshot handle m
   assert.equal(roundTrip.moneyLocationHistory?.length, 1);
   assert.equal(roundTrip.moneyLocationHistory?.[0].id, 'mlh-1');
 });
+
+test('diffBucketSnapshotsToHistoryEntries logs Held-Up Write-Off on HELD_UP only with zero cash bucket changes', () => {
+  const before = captureBucketSnapshot({
+    drawerCash: 25000,
+    bankBalance: 60000,
+    walletBalance: 10000,
+    heldUpBalance: 20000,
+  });
+  const after = captureBucketSnapshot({
+    drawerCash: 25000,
+    bankBalance: 60000,
+    walletBalance: 10000,
+    heldUpBalance: 12000,
+  });
+
+  const entries = diffBucketSnapshotsToHistoryEntries(before, after, {
+    actionType: 'HELD_UP_WRITE_OFF',
+    actionLabel: 'Held-Up Write-Off',
+    perLocationActionLabel: { HELD_UP: 'Held-Up Write-Off' },
+    linkedId: 'lent-1',
+    linkedLabel: 'Kamal Trader',
+    description: 'Never Received from Kamal Trader: Disputed (No cash added)',
+    timestamp: 1700000009000,
+    date: '2026-12-18',
+    time: '09:30',
+  });
+
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].location, 'HELD_UP');
+  assert.equal(entries[0].actionType, 'HELD_UP_WRITE_OFF');
+  assert.equal(entries[0].actionLabel, 'Held-Up Write-Off');
+  assert.equal(entries[0].amountDelta, -8000);
+  assert.equal(entries[0].balanceBefore, 20000);
+  assert.equal(entries[0].balanceAfter, 12000);
+  assert.equal(entries[0].cashSplitSummary, 'Held-Up Write-Off · No Cash Added');
+});

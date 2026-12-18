@@ -208,7 +208,15 @@ export function runFullLedgerMathAudit(input: {
     const recovered = input.lentLoanMovements
       .filter((m) => m.lentLoanId === l.id && m.kind === 'RECOVER_LOAN')
       .reduce((s, m) => s + m.amount, 0);
-    if (!approxEqual(given, l.totalAmount) || !approxEqual(recovered, l.repaidAmount) || !approxEqual(Math.max(0, given - recovered), l.remainingBalance)) {
+    const writtenOff = input.lentLoanMovements
+      .filter((m) => m.lentLoanId === l.id && m.kind === 'WRITE_OFF_LOAN')
+      .reduce((s, m) => s + m.amount, 0);
+    if (
+      !approxEqual(given, l.totalAmount) ||
+      !approxEqual(recovered, l.repaidAmount) ||
+      !approxEqual(writtenOff, l.writtenOffAmount || 0) ||
+      !approxEqual(Math.max(0, given - recovered - writtenOff), l.remainingBalance)
+    ) {
       lentLoanIssue = true;
     }
   }

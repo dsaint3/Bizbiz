@@ -135,6 +135,7 @@ import {
   applyDeleteLoanMovement,
   applyGiveLoanOut,
   applySettleLentLoan,
+  applyWriteOffLentLoan,
   applyDeleteLentLoan,
   computeLoanLocationUsage,
   LoansPortfolioUsageSummary,
@@ -540,6 +541,13 @@ interface ChiliContextType {
     amount: number;
     date?: string;
     notes?: string;
+  }) => { success: boolean; message: string };
+
+  writeOffLentLoan: (input: {
+    lentLoanId: string;
+    amount?: number;
+    date?: string;
+    reason?: string;
   }) => { success: boolean; message: string };
 
   deleteLentLoan: (lentLoanId: string) => { success: boolean; message: string };
@@ -4758,6 +4766,63 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { success: true, message: res.message };
   };
 
+  const writeOffLentLoan: ChiliContextType['writeOffLentLoan'] = (input) => {
+    const beforeSnap = currentBucketSnap();
+    const nowDateObj = new Date();
+    const currentDay = getLocalDateString(nowDateObj);
+    if (currentDay !== todayDate) setTodayDate(currentDay);
+    const res = applyWriteOffLentLoan(
+      {
+        balances: { DRAWER: drawerCash, BANK: bankBalance, WALLET: walletBalance },
+        loanCashByLocation,
+        heldUpBalance,
+        lentLoans,
+        lentLoanMovements,
+        cashTransactions,
+      },
+      {
+        lentLoanId: input.lentLoanId,
+        amount: input.amount,
+        date: input.date?.trim() || currentDay,
+        time: formatTime24(nowDateObj),
+        reason: input.reason,
+        idSeed: nowDateObj.getTime(),
+      }
+    );
+    if (!res.success || !res.nextState) {
+      return { success: false, message: res.message };
+    }
+    markActiveLedger();
+    setHeldUpBalance(res.nextState.heldUpBalance);
+    setLentLoans(res.nextState.lentLoans);
+    setLentLoanMovements(res.nextState.lentLoanMovements);
+    recordBucketTransition(
+      beforeSnap,
+      {
+        drawerCash,
+        bankBalance,
+        walletBalance,
+        heldUpBalance: res.nextState.heldUpBalance,
+        loanCashByLocation,
+      },
+      {
+        actionType: 'HELD_UP_WRITE_OFF',
+        actionLabel: 'Held-Up Write-Off',
+        perLocationActionLabel: { HELD_UP: 'Held-Up Write-Off' },
+        linkedId: res.lentLoan?.id || input.lentLoanId,
+        linkedLabel: res.lentLoan?.borrowerName || 'Borrower',
+        description: input.reason?.trim()
+          ? `Never Received from ${res.lentLoan?.borrowerName || 'Borrower'}: ${input.reason.trim()} (No cash added)`
+          : `Marked Never Received from ${res.lentLoan?.borrowerName || 'Borrower'} (No cash added)`,
+        timestamp: res.movement?.timestamp,
+        createdAt: res.movement?.createdAt,
+        date: res.movement?.date,
+        time: res.movement?.time,
+      }
+    );
+    return { success: true, message: res.message };
+  };
+
   const deleteLentLoan: ChiliContextType['deleteLentLoan'] = (lentLoanId) => {
     const beforeSnap = currentBucketSnap();
     const res = applyDeleteLentLoan(
@@ -5906,6 +5971,7 @@ export const ChiliProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteLoanMovement,
         giveLoanOut,
         recoverLentLoan,
+        writeOffLentLoan,
         deleteLentLoan,
         createBuyerAdvance,
         updateBuyerAdvance,

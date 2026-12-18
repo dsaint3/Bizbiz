@@ -40,7 +40,8 @@ export type UnifiedRecordKind =
   | 'LOAN_ALLOCATION'
   | 'LOAN_REPAYMENT'
   | 'LENT_OUT'
-  | 'LENT_REPAYMENT';
+  | 'LENT_REPAYMENT'
+  | 'LENT_WRITE_OFF';
 
 export interface UnifiedRecordEntry {
   uid: string;
@@ -788,14 +789,18 @@ export function buildUnifiedRecordsFeed(input: {
     const locLabel = MONEY_LOCATION_LABELS[lmov.location];
     const shortLocLabel = lmov.location === 'BANK' ? 'Bank' : locLabel;
     const isGive = lmov.kind === 'GIVE_LOAN';
-    const snapshotLine =
-      typeof lmov.locationBefore === 'number' && typeof lmov.locationAfter === 'number'
-        ? `${shortLocLabel}: ${formatRupees(lmov.locationBefore)} → ${formatRupees(lmov.locationAfter)} | Held Up: ${formatRupees(lmov.heldUpBefore ?? 0)} → ${formatRupees(lmov.heldUpAfter ?? 0)}`
-        : undefined;
+    const isWriteOff = lmov.kind === 'WRITE_OFF_LOAN';
+    const snapshotLine = isWriteOff
+      ? typeof lmov.heldUpBefore === 'number' && typeof lmov.heldUpAfter === 'number'
+        ? `Held Up: ${formatRupees(lmov.heldUpBefore)} → ${formatRupees(lmov.heldUpAfter)} (No Cash Added)`
+        : undefined
+      : typeof lmov.locationBefore === 'number' && typeof lmov.locationAfter === 'number'
+      ? `${shortLocLabel}: ${formatRupees(lmov.locationBefore)} → ${formatRupees(lmov.locationAfter)} | Held Up: ${formatRupees(lmov.heldUpBefore ?? 0)} → ${formatRupees(lmov.heldUpAfter ?? 0)}`
+      : undefined;
     entries.push({
       uid: `LENT_MOV:${lmov.id}`,
       entityId: lmov.id,
-      kind: isGive ? 'LENT_OUT' : 'LENT_REPAYMENT',
+      kind: isWriteOff ? 'LENT_WRITE_OFF' : isGive ? 'LENT_OUT' : 'LENT_REPAYMENT',
       filterGroup: 'LOANS',
       date: lmov.date,
       timeDisplay,
@@ -806,22 +811,27 @@ export function buildUnifiedRecordsFeed(input: {
         timestamp: lmov.timestamp,
         id: lmov.id,
       }),
-      title: isGive
+      title: isWriteOff
+        ? `Held-Up Write-Off · ${lmov.borrowerName}`
+        : isGive
         ? `Lent Out → ${lmov.borrowerName}`
         : `Recovered Lent · ${lmov.borrowerName}`,
-      subtitle:
-        lmov.notes ||
-        (isGive
-          ? `Lent from ${locLabel} to ${lmov.borrowerName} (Held Up)`
-          : `Recovered from ${lmov.borrowerName} into ${locLabel}`),
-      reference: isGive ? 'Held Up Out' : 'Held Up Recovered',
+      subtitle: isWriteOff
+        ? lmov.notes
+          ? `Never Received (${lmov.notes}) · No Cash Added`
+          : `Never Received — written off from Held Up (No Cash Added)`
+        : lmov.notes ||
+          (isGive
+            ? `Lent from ${locLabel} to ${lmov.borrowerName} (Held Up)`
+            : `Recovered from ${lmov.borrowerName} into ${locLabel}`),
+      reference: isWriteOff ? 'Never Received' : isGive ? 'Held Up Out' : 'Held Up Recovered',
       amount: lmov.amount,
-      amountTone: isGive ? 'outflow' : 'inflow',
-      badgeLabel: isGive ? 'Lent Out' : 'Lent In',
-      locationLabel: locLabel,
+      amountTone: isWriteOff ? 'loss' : isGive ? 'outflow' : 'inflow',
+      badgeLabel: isWriteOff ? 'Held-Up Write-Off' : isGive ? 'Lent Out' : 'Lent In',
+      locationLabel: isWriteOff ? 'Held Up' : locLabel,
       snapshotLine,
       notes: lmov.notes,
-      searchText: `lent held up ${lmov.borrowerName} ${locLabel} ${lmov.notes || ''}`.toLowerCase(),
+      searchText: `lent held up ${isWriteOff ? 'never received write off' : ''} ${lmov.borrowerName} ${isWriteOff ? 'held up' : locLabel} ${lmov.notes || ''}`.toLowerCase(),
       lentLoan: lentLoanById.get(lmov.lentLoanId),
       lentLoanMovement: lmov,
     });
